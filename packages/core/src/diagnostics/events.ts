@@ -107,6 +107,7 @@ export const DIAGNOSTIC_CATEGORY_OF = {
   "auth.bearer.rejected": "auth",
   "auth.signin.failed": "auth",
   "settings.changed": "settings",
+  "log.settings.changed": "settings",
   "trpc.mutation": "trpc",
   "trpc.query.failed": "trpc",
   "admin.tool.called": "admin",

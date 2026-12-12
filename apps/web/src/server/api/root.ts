@@ -24,6 +24,7 @@ import { llmRouter } from "~/server/api/routers/llm";
 import { oauthConsentRouter } from "~/server/api/routers/oauthConsent";
 import { projectRouter } from "~/server/api/routers/project";
 import { projectGitRemoteRouter } from "~/server/api/routers/projectGitRemote";
+import { logRouter } from "~/server/api/routers/log";
 import { wikiRouter } from "~/server/api/routers/wiki";
 import { projectApiKeyRouter } from "~/server/api/routers/projectApiKey";
 import { projectMemberRouter } from "~/server/api/routers/projectMember";
@@ -68,6 +69,7 @@ export const appRouter = createTRPCRouter({
   project: projectRouter,
   projectApiKey: projectApiKeyRouter,
   projectGitRemote: projectGitRemoteRouter,
+  log: logRouter,
   projectMember: projectMemberRouter,
   remoteInstance: remoteInstanceRouter,
   review: reviewRouter,

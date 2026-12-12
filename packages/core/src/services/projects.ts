@@ -103,20 +103,27 @@ export async function getProjectForActor(
     myRole: ProjectRoleName;
     myTrainingRole: TrainingRole | null;
     wikiEnabled: boolean;
+    logEnabled: boolean;
+    logAiCorrection: boolean;
   }
 > {
   const access = await assertProjectRole(db, projectId, actor, "Viewer");
+  const myTrainingRole = await trainingRoleFor(db, projectId, actor.userId);
+  const wikiSettings = await db.projectWikiSettings.findUnique({
+    where: { projectId },
+    select: { enabled: true },
+  });
+  const logSettings = await db.projectLogSettings.findUnique({
+    where: { projectId },
+    select: { enabled: true, correctWithAi: true },
+  });
   return {
     ...access.project,
     myRole: access.effectiveRole,
-    myTrainingRole: await trainingRoleFor(db, projectId, actor.userId),
-    wikiEnabled:
-      (
-        await db.projectWikiSettings.findUnique({
-          where: { projectId },
-          select: { enabled: true },
-        })
-      )?.enabled === true,
+    myTrainingRole,
+    wikiEnabled: wikiSettings?.enabled === true,
+    logEnabled: logSettings?.enabled === true,
+    logAiCorrection: logSettings?.correctWithAi === true,
   };
 }
 
