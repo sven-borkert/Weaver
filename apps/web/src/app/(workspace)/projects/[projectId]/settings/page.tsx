@@ -14,6 +14,7 @@ import { DocumentReviewCard } from "./_components/DocumentReviewCard";
 import { DocumentMaintenanceCard } from "./_components/DocumentMaintenanceCard";
 import { GitRemoteCard } from "./_components/GitRemoteCard";
 import { KnowledgeIndexCard } from "./_components/KnowledgeIndexCard";
+import { LogCard } from "./_components/LogCard";
 import { MachineApiKeysCard } from "./_components/MachineApiKeysCard";
 import { MembersSection } from "./_components/MembersSection";
 import { ProjectSettingsForm } from "./_components/ProjectSettingsForm";
@@ -113,6 +114,14 @@ export default function ProjectSettingsPage() {
       {canManageMembers ? (
         <WikiCard
           key={`wiki:${project.id}`}
+          projectId={project.id}
+          isOwner={isOwner}
+        />
+      ) : null}
+
+      {canManageMembers ? (
+        <LogCard
+          key={`log:${project.id}`}
           projectId={project.id}
           isOwner={isOwner}
         />

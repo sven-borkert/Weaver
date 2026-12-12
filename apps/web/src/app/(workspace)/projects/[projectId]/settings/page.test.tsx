@@ -41,6 +41,9 @@ vi.mock("./_components/DocumentMaintenanceCard", () => ({
   DocumentMaintenanceCard: () => null,
 }));
 vi.mock("./_components/WikiCard", () => ({ WikiCard: () => null }));
+vi.mock("./_components/LogCard", () => ({
+  LogCard: () => <section data-log-card />,
+}));
 vi.mock("./_components/GitRemoteCard", () => ({ GitRemoteCard: () => null }));
 vi.mock("./_components/KnowledgeIndexCard", () => ({
   KnowledgeIndexCard: () => null,
@@ -107,6 +110,22 @@ describe("ProjectSettingsPage", () => {
       renderToStaticMarkup(<ProjectSettingsPage />).includes(
         "data-project-api-keys",
       ),
+    ).toBe(visible);
+  });
+
+  it.each([
+    ["Owner", true],
+    ["Maintainer", true],
+    ["Editor", false],
+    ["Viewer", false],
+  ])("offers the log card to %s: %s", (myRole, visible) => {
+    mocked.query = {
+      data: { ...project, myRole },
+      error: null,
+      isLoading: false,
+    };
+    expect(
+      renderToStaticMarkup(<ProjectSettingsPage />).includes("data-log-card"),
     ).toBe(visible);
   });
 
