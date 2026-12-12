@@ -9,6 +9,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Ask the assistant about part of a document: select text, a formula, a plot or a diagram and choose **Ask the assistant** in the editor toolbar (formerly **Insert with assistant**). It answers questions about the selection, proposes a new version you can apply with **Replace selection**, or writes content to insert after it, and follow-up questions continue the conversation. The assistant sees the selection and the page around it.
 - **Ask the assistant** also works in the Markdown source view and edits the raw Markdown there; undo in the field reverts it.
 - Assistant answers show LaTeX formulas, including ones written with `\(…\)` and `\[…\]`, and **Save as page** keeps them as formulas.
+- Project log: a project Owner can enable a per-project Log with a target documents folder. Editors append timestamped entries to one Markdown page per day, either under `year/month/` folders or flat in the folder; the page appears in Documents with normal history and search. Optional settings add the submitter's name, correct each entry silently with AI before saving when the Assistant model route is available, and choose the folder structure. Viewers read the day pages in Documents but cannot append.
 
 ### Fixed
 

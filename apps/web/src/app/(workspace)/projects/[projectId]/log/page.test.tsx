@@ -13,9 +13,13 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "p1" }),
 }));
 vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
-    <a href={href}>{children}</a>
-  ),
+  default: ({
+    href,
+    children,
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => <a href={href}>{children}</a>,
 }));
 vi.mock("~/trpc/react", () => ({
   api: {

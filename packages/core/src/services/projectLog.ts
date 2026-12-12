@@ -33,10 +33,7 @@ import { resolveLlmRoute } from "./llmRoutes";
 import { notifyProjectContentChanged } from "./projectGitRemoteJobs";
 import { assertProjectRole } from "./projectAccess";
 import { correctLogEntry } from "./projectLogAi";
-import {
-  withExistingProjectRepoReader,
-  withProjectRepo,
-} from "./projectRepo";
+import { withExistingProjectRepoReader, withProjectRepo } from "./projectRepo";
 
 type Actor = UserSecurityContext;
 
@@ -266,7 +263,8 @@ export async function updateProjectLogSettings(
   const existing = await db.projectLogSettings.findUnique({
     where: { projectId: input.projectId },
   });
-  if (!existing) throw new CoreError("NOT_FOUND", "The log has not been enabled");
+  if (!existing)
+    throw new CoreError("NOT_FOUND", "The log has not been enabled");
   if (
     input.folderPath !== undefined &&
     input.folderPath !== existing.folderPath
@@ -520,10 +518,7 @@ export async function appendProjectLogEntry(
       if (target) {
         const file = await repo.readCommittedFile(target.path);
         if (!file)
-          throw new CoreError(
-            "PRECONDITION_FAILED",
-            "The log page is missing",
-          );
+          throw new CoreError("PRECONDITION_FAILED", "The log page is missing");
         const parsed = parseDocumentFile(file.content, "markdown");
         const body = parsed.body.trimEnd();
         result = await writeDocumentInRepo(

@@ -220,7 +220,7 @@ parts must stay unit-testable).
 
 - `getProjectLogSettings(db, actor, projectId)` — Maintainer and above. Returns
   `{ enabled, folderPath, yearMonth, timestamps, includeAuthor, correctWithAi, revision,
-  enabledAt, routeReady, folderExists }`. `routeReady` is
+enabledAt, routeReady, folderExists }`. `routeReady` is
   `resolveLlmRoute(db, "assistant") !== null`; `folderExists` checks the configured folder
   against the tree (root always exists).
 - `enableProjectLog(db, actor, { projectId, expectedRevision, folderPath })` — Owner.
@@ -229,7 +229,7 @@ parts must stay unit-testable).
   checkboxes (defaults only for a brand-new row), and `revision + 1`, under the wiki-style
   row lock/revision guard. Emits the `log.settings.changed` diagnostic.
 - `updateProjectLogSettings(db, actor, { projectId, expectedRevision, folderPath?,
-  yearMonth?, timestamps?, includeAuthor?, correctWithAi? })` — Owner. Same guards. A
+yearMonth?, timestamps?, includeAuthor?, correctWithAi? })` — Owner. Same guards. A
   changed `folderPath` is validated like enable; an unchanged path is not re-validated
   (so a deleted folder does not block toggling another checkbox).
 - `disableProjectLog(db, actor, { projectId, expectedRevision })` — Owner. Sets
@@ -324,7 +324,7 @@ New `apps/web/src/server/api/routers/log.ts`, registered in `root.ts`:
 - `settings` — Maintainer; returns the settings view.
 - `enable` — Owner; `{ projectId, expectedRevision, folderPath }`.
 - `update` — Owner; `{ projectId, expectedRevision, folderPath?, yearMonth?, timestamps?,
-  includeAuthor?, correctWithAi? }`.
+includeAuthor?, correctWithAi? }`.
 - `disable` — Owner; `{ projectId, expectedRevision }`.
 - `append` — Editor; `{ projectId, text (trimmed, 1..20,000), localDate, localTime }`;
   returns the append result. Passes `ctx.encryptionKeys`, `ctx.llmFetch` and `signal` to
@@ -357,7 +357,7 @@ style. Field errors use the existing `CoreError` field mapping.
 
 ## 11. Edge cases
 
-- **Folder renamed or deleted:** the stored slug path goes stale for *new* day pages.
+- **Folder renamed or deleted:** the stored slug path goes stale for _new_ day pages.
   Appends fail with a clear `PRECONDITION_FAILED`; the settings card flags
   `folderExists: false` and asks the Owner to pick again. Existing day rows still resolve
   their pages, so today's entries keep working. No silent recreation.

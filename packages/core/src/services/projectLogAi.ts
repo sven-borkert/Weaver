@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@weaver/db/client";
 
 import { emptyUsage } from "../ai/http";
-import { createAdapterForSnapshot, createDbCredentialSource } from "../ai/registry";
+import {
+  createAdapterForSnapshot,
+  createDbCredentialSource,
+} from "../ai/registry";
 import { AiProviderError, type TextCompletionResult } from "../ai/types";
 import { withDiagnosticContext } from "../diagnostics/context";
 import type { EncryptionKeyRing } from "../security/encryption";
@@ -111,5 +114,7 @@ export async function correctLogEntry(
   });
   if (deps.signal?.aborted) return { text, corrected: false };
   const corrected = normalizeLogCorrection(completion.text);
-  return corrected ? { text: corrected, corrected: true } : { text, corrected: false };
+  return corrected
+    ? { text: corrected, corrected: true }
+    : { text, corrected: false };
 }

@@ -39,10 +39,12 @@
 ### Task 1: Database model and migration
 
 **Files:**
+
 - Modify: `packages/db/prisma/schema.prisma` (Project relations near line 446; models after `ProjectWikiSettings` near line 702)
 - Create: `packages/db/prisma/migrations/20261212100000_project_log_settings/migration.sql`
 
 **Interfaces:**
+
 - Produces: Prisma models `ProjectLogSettings` and `ProjectLogDay`, plus `Project.logSettings` / `Project.logDays`.
 
 - [ ] **Step 1: Add the two models to `schema.prisma`**
@@ -127,10 +129,12 @@ git commit -m "feat(db): add project log settings and day identity"
 ### Task 2: Pure log helpers
 
 **Files:**
+
 - Create: `packages/core/src/documents/log.ts`
 - Test: `packages/core/src/documents/log.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `logPageTitle(date: string): string` → `Log YYYY-MM-DD`
   - `logPageFileName(date: string): string` → `log-YYYY-MM-DD.md`
@@ -146,7 +150,11 @@ In `log.test.ts`, cover:
 expect(logPageTitle("2026-12-12")).toBe("Log 2026-12-12");
 expect(logPageFileName("2026-12-12")).toBe("log-2026-12-12.md");
 expect(logDayFolder("", "2026-12-12", true)).toEqual(["2026", "12"]);
-expect(logDayFolder("logs", "2026-12-12", true)).toEqual(["logs", "2026", "12"]);
+expect(logDayFolder("logs", "2026-12-12", true)).toEqual([
+  "logs",
+  "2026",
+  "12",
+]);
 expect(logDayFolder("", "2026-12-12", false)).toEqual([]);
 expect(logDayFolder("logs", "2026-12-12", false)).toEqual(["logs"]);
 
@@ -197,6 +205,7 @@ git commit -m "feat(core): add project log formatting helpers"
 ### Task 3: Settings service, flags and tRPC
 
 **Files:**
+
 - Create: `packages/core/src/services/projectLog.ts`
 - Modify: `packages/core/src/services/projects.ts` (`getProjectForActor`, lines 97-121)
 - Create: `apps/web/src/server/api/schemas/log.ts`
@@ -205,6 +214,7 @@ git commit -m "feat(core): add project log formatting helpers"
 - Test: `apps/web/tests/integration/projectLogSettings.spec.ts`
 
 **Interfaces:**
+
 - Produces:
   - `type ProjectLogSettingsView = { projectId: string; enabled: boolean; revision: number; folderPath: string; yearMonth: boolean; timestamps: boolean; includeAuthor: boolean; correctWithAi: boolean; enabledAt: Date | null; routeReady: boolean; folderExists: boolean }`
   - `getProjectLogSettings(db: PrismaClient, actor: UserSecurityContext, projectId: string): Promise<ProjectLogSettingsView>`
@@ -234,6 +244,7 @@ Expected: FAIL — `log` router/procedures missing.
 - [ ] **Step 3: Implement the settings service**
 
 In `projectLog.ts`, mirror `wikiSettings.ts`:
+
 - `sessionOnly(actor)` guard, `stale()`, `lockSettingsRow(tx, projectId)` using `SELECT 1 FROM "ProjectLogSettings" ... FOR UPDATE`, `guarded(tx, projectId, expectedRevision, data)` with `updateMany` + `revision: { increment: 1 }`, and `requireRow`.
 - `currentView(db, projectId)` returns revision 0 and the defaults when no row exists; otherwise the row values plus `routeReady: (await resolveLlmRoute(db, "assistant")) !== null` and `folderExists`.
 - `folderExists`: `""` is true; otherwise `await withExistingProjectRepoReader(projectId, (repo) => repo.fileExistsInWorktree(folderPath)) === true`.
@@ -269,12 +280,14 @@ git commit -m "feat: add project log settings api"
 ### Task 4: Settings card
 
 **Files:**
+
 - Create: `apps/web/src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.tsx`
 - Test: `apps/web/src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.test.tsx`
 - Modify: `apps/web/src/app/(workspace)/projects/[projectId]/settings/page.tsx`
 - Modify: `apps/web/src/app/(workspace)/projects/[projectId]/settings/page.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `api.log.settings`, `api.log.enable`, `api.log.update`, `api.log.disable`, `api.folder.tree`.
 - Produces: `<LogCard projectId={string} isOwner={boolean} />` and exported `<LogSettings projectId isOwner settings />` for tests.
 
@@ -326,10 +339,12 @@ git commit -m "feat: add project log settings card"
 ### Task 5: AI correction helper
 
 **Files:**
+
 - Create: `packages/core/src/services/projectLogAi.ts`
 - Test: `packages/core/src/services/projectLogAi.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `type LogCorrectionResult = { text: string; corrected: boolean }`
   - `LOG_CORRECTION_SYSTEM_PROMPT: string`
@@ -339,12 +354,14 @@ git commit -m "feat: add project log settings card"
 
 - [ ] **Step 1: Write the failing unit tests**
 
-```ts
-expect(logCorrectionPrompt("Teh cat sat.")).toContain("<entry>\nTeh cat sat.\n</entry>");
+````ts
+expect(logCorrectionPrompt("Teh cat sat.")).toContain(
+  "<entry>\nTeh cat sat.\n</entry>",
+);
 expect(normalizeLogCorrection("```\nFixed text\n```")).toBe("Fixed text");
 expect(normalizeLogCorrection("  \n ")).toBeNull();
 expect(normalizeLogCorrection("Fixed text\n")).toBe("Fixed text");
-```
+````
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -360,10 +377,33 @@ const route = await resolveLlmRoute(db, "assistant");
 if (!route) return { text, corrected: false };
 const completion = await withDiagnosticContext(
   { suppressProviderBodies: true, projectId },
-  () => createAdapterForSnapshot(route, createDbCredentialSource(db, ring), fetchImpl)
-    .completeText(route.providerModelId, { system: LOG_CORRECTION_SYSTEM_PROMPT, prompt: logCorrectionPrompt(text), maxOutputTokens }, { signal, reasoning }),
+  () =>
+    createAdapterForSnapshot(
+      route,
+      createDbCredentialSource(db, ring),
+      fetchImpl,
+    ).completeText(
+      route.providerModelId,
+      {
+        system: LOG_CORRECTION_SYSTEM_PROMPT,
+        prompt: logCorrectionPrompt(text),
+        maxOutputTokens,
+      },
+      { signal, reasoning },
+    ),
 );
-await recordAiUsageSafely(db, { projectId, operation: "log.correct_entry", connectionId: route.connectionId, provider: route.providerType, model: route.providerModelId, configFingerprint, pricing: route, currency: route.currency, usage: completion.usage, outcome: "success" });
+await recordAiUsageSafely(db, {
+  projectId,
+  operation: "log.correct_entry",
+  connectionId: route.connectionId,
+  provider: route.providerType,
+  model: route.providerModelId,
+  configFingerprint,
+  pricing: route,
+  currency: route.currency,
+  usage: completion.usage,
+  outcome: "success",
+});
 ```
 
 Catch `AiProviderError` (record the failure usage with the route's accounting) and every other error; return `{ text, corrected: false }`. Use `modelOutputFailure`-style checks locally: `finishReason !== "stop"` or empty output is a failure. The system prompt must fix spelling/grammar/punctuation, preserve wording/language/format/meaning, add or remove nothing, and return only the text.
@@ -385,12 +425,14 @@ git commit -m "feat(core): add log entry ai correction"
 ### Task 6: Append service, tRPC and integration tests
 
 **Files:**
+
 - Modify: `packages/core/src/services/projectLog.ts`
 - Modify: `apps/web/src/server/api/schemas/log.ts`
 - Modify: `apps/web/src/server/api/routers/log.ts`
 - Test: `apps/web/tests/integration/projectLogAppend.spec.ts`
 
 **Interfaces:**
+
 - Consumes: Task 2 helpers, Task 3 settings, Task 5 `correctLogEntry`.
 - Produces:
   - `type ProjectLogAppendResult = { documentId: string; documentPath: string; title: string; date: string; corrected: boolean; correctionWarning: boolean }`
@@ -426,6 +468,7 @@ Expected: FAIL — `log.append` missing.
 - [ ] **Step 3: Implement `appendProjectLogEntry`**
 
 In `projectLog.ts`:
+
 - Validate Editor with `assertProjectRole(db, projectId, actor, "Editor", { capability: "content:write" })`.
 - Read settings; require `enabled`; validate `text.trim()` (1–20,000), `isValidLogDate(localDate, new Date())`, and `localTime` (`HH:MM`, hours 00–23, minutes 00–59).
 - Compute `entryMarkdown = formatLogEntry({ text: trimmed, localTime, authorName: actor.name?.trim() || actor.email || null, timestamps, includeAuthor })`.
@@ -461,12 +504,14 @@ git commit -m "feat: append daily project log entries"
 ### Task 7: Compose page and sidebar
 
 **Files:**
+
 - Create: `apps/web/src/app/(workspace)/projects/[projectId]/log/page.tsx`
 - Create: `apps/web/src/app/(workspace)/projects/[projectId]/log/page.test.tsx`
 - Modify: `apps/web/src/app/(workspace)/_components/ProjectSections.tsx`
 - Test: `apps/web/src/app/(workspace)/_components/ProjectSections.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `project.get.logEnabled`, `project.get.logAiCorrection`, `api.log.append`.
 - Produces: the `/projects/[projectId]/log` route and the sidebar section.
 
@@ -495,6 +540,7 @@ Import `NotebookPen` into `ProjectSections.tsx`, add `Log: NotebookPen` to `SECT
 - [ ] **Step 4: Build the compose page**
 
 `page.tsx` is a client component. Gate with `api.project.get`: disabled → the "not enabled" message; role below Editor → the write-access message. Otherwise render `LogCompose`:
+
 - Heading "Log", short description "Append an update to today's log page."
 - Labeled `<textarea>` (max 20,000), "Add to log" button, `Ctrl/Cmd+Enter` submit, busy state.
 - Note "AI correction is on" when `logAiCorrection`.
@@ -526,6 +572,7 @@ git commit -m "feat: add project log compose page and sidebar"
 ### Task 8: Documentation, skill and version
 
 **Files:**
+
 - Modify: `docs/IMPLEMENTATION.md`
 - Modify: `docs/CHANGELOG.md`
 - Create: `.claude/skills/weaver-log/SKILL.md`

@@ -48,9 +48,9 @@ describe("isValidLogDate", () => {
   });
 
   it("accepts the adjacent date across a year boundary", () => {
-    expect(
-      isValidLogDate("2027-01-01", new Date("2026-12-31T23:00:00Z")),
-    ).toBe(true);
+    expect(isValidLogDate("2027-01-01", new Date("2026-12-31T23:00:00Z"))).toBe(
+      true,
+    );
   });
 });
 

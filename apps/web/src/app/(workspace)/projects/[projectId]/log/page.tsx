@@ -76,10 +76,7 @@ export default function ProjectLogPage() {
     );
 
   return (
-    <LogCompose
-      projectId={projectId}
-      aiCorrection={project.logAiCorrection}
-    />
+    <LogCompose projectId={projectId} aiCorrection={project.logAiCorrection} />
   );
 }
 
@@ -92,9 +89,10 @@ export function LogCompose({
 }) {
   const utils = api.useUtils();
   const [text, setText] = useState("");
-  const [last, setLast] = useState<{ documentId: string; title: string } | null>(
-    null,
-  );
+  const [last, setLast] = useState<{
+    documentId: string;
+    title: string;
+  } | null>(null);
   const append = api.log.append.useMutation({
     onSuccess: (result) => {
       setText("");

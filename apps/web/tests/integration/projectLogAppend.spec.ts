@@ -100,10 +100,7 @@ describe("project log append", () => {
       expect(result.documentPath).toBe(
         `logs/${date.slice(0, 4)}/${date.slice(5, 7)}/log-${date}.md`,
       );
-      const { parsed } = await readDayDocument(
-        project.id,
-        result.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
       expect(parsed.meta.title).toBe(`Log ${date}`);
       expect(parsed.body).toContain("## 14:32");
       expect(parsed.body).toContain("First entry");
@@ -137,10 +134,7 @@ describe("project log append", () => {
         localTime: "17:00",
       });
       expect(second.documentId).toBe(first.documentId);
-      const { parsed } = await readDayDocument(
-        project.id,
-        second.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, second.documentPath);
       expect(parsed.body.indexOf("First entry")).toBeLessThan(
         parsed.body.indexOf("Second entry"),
       );
@@ -205,10 +199,7 @@ describe("project log append", () => {
         localTime: "11:15",
       });
       expect(result.documentPath).toBe(`logs/log-${date}.md`);
-      const { parsed } = await readDayDocument(
-        project.id,
-        result.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
       expect(parsed.body).toContain("**User test user:**");
       expect(parsed.body).toContain("Flat entry");
     },
@@ -456,22 +447,19 @@ describe("project log append", () => {
         }),
       );
       const date = today();
-      const result = await callerFor(editor, { llmFetch: fetchImpl }).log.append(
-        {
-          projectId: project.id,
-          text: "teh entry",
-          localDate: date,
-          localTime: "09:00",
-        },
-      );
+      const result = await callerFor(editor, {
+        llmFetch: fetchImpl,
+      }).log.append({
+        projectId: project.id,
+        text: "teh entry",
+        localDate: date,
+        localTime: "09:00",
+      });
       expect(result).toMatchObject({
         corrected: true,
         correctionWarning: false,
       });
-      const { parsed } = await readDayDocument(
-        project.id,
-        result.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
       expect(parsed.body).toContain("Corrected entry.");
       expect(parsed.body).not.toContain("teh entry");
       const usage = await getPrisma().aiUsage.findFirst({
@@ -499,22 +487,19 @@ describe("project log append", () => {
         throw new Error("provider down");
       });
       const date = today();
-      const result = await callerFor(editor, { llmFetch: fetchImpl }).log.append(
-        {
-          projectId: project.id,
-          text: "Original entry",
-          localDate: date,
-          localTime: "09:00",
-        },
-      );
+      const result = await callerFor(editor, {
+        llmFetch: fetchImpl,
+      }).log.append({
+        projectId: project.id,
+        text: "Original entry",
+        localDate: date,
+        localTime: "09:00",
+      });
       expect(result).toMatchObject({
         corrected: false,
         correctionWarning: true,
       });
-      const { parsed } = await readDayDocument(
-        project.id,
-        result.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
       expect(parsed.body).toContain("Original entry");
     },
     TIMEOUT,
@@ -543,10 +528,7 @@ describe("project log append", () => {
         corrected: false,
         correctionWarning: true,
       });
-      const { parsed } = await readDayDocument(
-        project.id,
-        result.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
       expect(parsed.body).toContain("Original entry");
     },
     TIMEOUT,
@@ -572,10 +554,7 @@ describe("project log append", () => {
         }),
       ]);
       expect(second.documentId).toBe(first.documentId);
-      const { parsed } = await readDayDocument(
-        project.id,
-        first.documentPath,
-      );
+      const { parsed } = await readDayDocument(project.id, first.documentPath);
       expect(parsed.body).toContain("Alpha entry");
       expect(parsed.body).toContain("Beta entry");
       const rows = await getPrisma().projectLogDay.count({

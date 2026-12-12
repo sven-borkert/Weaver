@@ -159,9 +159,7 @@ export function LogSettings({
         <Label htmlFor="log-folder">Target folder</Label>
         <Select
           value={folderPath === "" ? ROOT : folderPath}
-          onValueChange={(value) =>
-            setFolderPath(value === ROOT ? "" : value)
-          }
+          onValueChange={(value) => setFolderPath(value === ROOT ? "" : value)}
           disabled={busy || !isOwner}
         >
           <SelectTrigger id="log-folder" className="w-64">
