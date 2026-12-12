@@ -31,7 +31,7 @@ test.describe("wiki agent", () => {
     const queue = page.getByRole("region", { name: "Queue" });
     await expect(queue.getByText("e2e-wiki-input.md")).toBeVisible();
 
-    await page.getByRole("button", { name: /^Process all/ }).click();
+    await page.getByRole("button", { name: "Process 2", exact: true }).click();
     // The tick prepares sources, then the worker runs the mock agent to finish_run.
     await expect(queue.getByText("e2e-wiki-input.md")).toBeHidden({
       timeout: 180_000,
@@ -50,23 +50,24 @@ test.describe("wiki agent", () => {
     ).toBeVisible();
     await expect(drawer.getByText("Wiki agent").first()).toBeVisible();
     await drawer.getByRole("button", { name: "Revert run" }).click();
-    await page
-      .getByRole("dialog", { name: "Revert this run?" })
-      .getByRole("button", { name: "Revert run" })
-      .click();
+    const confirm = page.getByRole("dialog", { name: "Revert this run?" });
+    await confirm.getByRole("button", { name: "Revert run" }).click();
+    await expect(confirm).toBeHidden();
     await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
 
-    await expect(page.getByText("revert · manual")).toBeVisible({
-      timeout: 60_000,
-    });
-    await expect(page.getByText("Succeeded")).toHaveCount(2, {
-      timeout: 120_000,
-    });
+    // The drawer shows a status too, so wait for the revert's own row.
+    await expect(
+      page
+        .getByRole("listitem")
+        .filter({ hasText: "revert · manual" })
+        .getByText("Succeeded"),
+    ).toBeVisible({ timeout: 120_000 });
     await page.goto(`/projects/${projectId}/wiki`);
     await expect(
       page
         .getByRole("region", { name: "Needs attention" })
-        .getByText("Reverted"),
+        .getByText("Reverted", { exact: true }),
     ).toHaveCount(2);
   });
 

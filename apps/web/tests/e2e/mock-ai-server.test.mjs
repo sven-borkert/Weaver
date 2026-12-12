@@ -409,6 +409,14 @@ describe("wiki agent persona", () => {
     });
   });
 
+  it("ingests when only the project guide mentions the lint protocol", async () => {
+    const chunks = await chatWithSystem(
+      `${WIKI_SYSTEM}\nIngest protocol.\n\n## Lint protocol\n\nCheck links.`,
+      [{ role: "user", content: "Start the ingest run." }],
+    );
+    assert.match(JSON.stringify(chunks), /"list_inputs"/);
+  });
+
   it("lint creates the report once, then finishes", async () => {
     const LINT = `${WIKI_SYSTEM}\nLint protocol. This run has no inputs.`;
     const next = async (start, messages) => {

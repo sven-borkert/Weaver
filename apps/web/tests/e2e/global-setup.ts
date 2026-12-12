@@ -41,6 +41,8 @@ export default async function globalSetup() {
       ["editor@weaver.local", "Emma Editor"],
       ["viewer@weaver.local", "Victor Viewer"],
       ["personal@weaver.local", "Pat Personal"],
+      // Exams count this user's unseen results, so no other spec signs in as them.
+      ["trainee@weaver.local", "Tina Trainee"],
     ] as const) {
       await createCredentialUser(auth, { email, password, name, role: "User" });
     }

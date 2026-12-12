@@ -317,11 +317,14 @@ for (const viewport of [
     for (const name of ["Bold", "Insert", "Undo", "Redo"]) {
       await expect(await toolbarControl(page, name)).toBeDisabled();
     }
+    // The assistant also edits raw Markdown, so it stays available here.
+    const sourceControls = ["View formatted document", "Ask the assistant"];
+    await expect(
+      toolbar.getByRole("button", { name: "Ask the assistant", exact: true }),
+    ).toBeEnabled();
     for (const control of await toolbar.getByRole("button").all()) {
-      if (
-        (await control.getAttribute("aria-label")) === "View formatted document"
-      )
-        continue;
+      const label = await control.getAttribute("aria-label");
+      if (label && sourceControls.includes(label)) continue;
       await expect(control).toBeDisabled();
     }
     if (viewport.name === "desktop") {

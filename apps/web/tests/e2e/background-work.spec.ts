@@ -131,7 +131,7 @@ test.describe("background work", () => {
     await expect(row).toBeVisible();
   });
 
-  test("the mobile tray acknowledges only its ten displayed imports and retries failed acknowledgements", async ({
+  test("the mobile tray acknowledges only the imports it shows and retries failed acknowledgements", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -177,23 +177,30 @@ test.describe("background work", () => {
       exact: true,
     });
     const recent = tray.getByRole("region", { name: "Recent results" });
+    // The tray shows one of its ten results at a time.
     await expect(
       recent.getByRole("link", { name: /^background-\d+\.md$/ }),
-    ).toHaveCount(10);
-    await expect(
-      tray.getByText("Couldn’t mark these results as seen.", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      recent.getByText("Unseen result", { exact: true }),
-    ).toHaveCount(10);
+    ).toHaveCount(1);
+    await expect(recent.getByText("1 / 10", { exact: true })).toBeVisible();
+    const failure = tray.getByText("Couldn’t mark these results as seen.", {
+      exact: true,
+    });
+    const unseen = recent.getByText("Unseen result", { exact: true });
+    await expect(failure).toBeVisible();
+    await expect(unseen).toHaveCount(1);
     rejectAcknowledgement = false;
     await tray.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(
-      recent.getByText("Unseen result", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      tray.getByText("Couldn’t mark these results as seen.", { exact: true }),
-    ).toBeHidden();
+    await expect(unseen).toHaveCount(0);
+    await expect(failure).toBeHidden();
+    for (let position = 2; position <= 10; position++) {
+      await recent
+        .getByRole("button", { name: "Next recent results item", exact: true })
+        .click();
+      await expect(
+        recent.getByText(`${position} / 10`, { exact: true }),
+      ).toBeVisible();
+      await expect(unseen).toHaveCount(0);
+    }
     await page.keyboard.press("Escape");
     await expect(tray).toBeHidden();
     await expect(bell).toBeFocused();

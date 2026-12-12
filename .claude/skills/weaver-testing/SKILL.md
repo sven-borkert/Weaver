@@ -156,6 +156,11 @@ data directory to one absolute path for all runtimes, and never reuses a
 server. Never invoke the browser runner directly. Preparation runs before application startup, clears pg-boss and paired Git/upload roots, and creates login users; specs create
 feature data through the UI.
 
+`WEAVER_WORKER_ROLES` and `WEAVER_ENABLED_WORKER_ROLES` in `.env.e2e` must list every role in
+`.env.example`; without `wiki`, wiki runs stay queued until the spec times out. Spec files run in
+parallel and share the login users, so never assert an exact per-user count (such as unseen results)
+for a shared user. `trainee@weaver.local` belongs to `exams.spec.ts` alone.
+
 - `apps/web/tests/e2e/documents.spec.ts` covers document organization, direct
   editing on desktop/phone, permanent header toolbar/Context layout, editable raw
   Markdown without a source panel, literal-text/rich-content round trips, invalid
@@ -178,6 +183,8 @@ feature data through the UI.
 - `apps/web/tests/e2e/mcp.spec.ts` covers an API key driving the running
   mcp-server and a browser OAuth consent whose token the server accepts until
   it is revoked.
+- `apps/web/tests/e2e/log.spec.ts` covers the project Log: an Owner enables it,
+  adds updates from the keyboard, sees the over-length error and opens the day page.
 - `apps/web/tests/e2e/assistant.spec.ts` is the canonical serial assistant
   panel flow: scope selection from a document page, streaming, citations, a
   proposal accept whose commit and status persist across reload, mid-run

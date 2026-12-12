@@ -132,7 +132,7 @@ pnpm exec vitest run -c apps/web/vitest.config.ts \
   'apps/web/src/app/(workspace)/projects/[projectId]/log/page.test.tsx'
 ```
 
-Full integration/e2e remains Tier 3 (ask first, `RUN_FULL_TESTS=1`).
+Browser flow: `apps/web/tests/e2e/log.spec.ts`. Full integration/e2e remains Tier 3 (ask first, `RUN_FULL_TESTS=1`).
 
 ## See also
 

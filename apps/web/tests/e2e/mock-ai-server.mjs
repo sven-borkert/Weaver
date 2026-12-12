@@ -504,9 +504,10 @@ function handleWikiLint(body, response) {
 
 function handleWiki(body, response) {
   const system = body.messages.find((m) => m.role === "system");
+  // The project guide in every wiki prompt has a "Lint protocol" heading too.
   if (
     typeof system?.content === "string" &&
-    system.content.includes("Lint protocol")
+    system.content.includes("Lint protocol. This run has no inputs")
   ) {
     handleWikiLint(body, response);
     return;

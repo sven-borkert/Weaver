@@ -21,11 +21,11 @@ test.describe("exams", () => {
     await page.goto(`/projects/${projectId}/settings`);
     await page.getByRole("button", { name: "Add member" }).click();
     const add = page.getByRole("dialog", { name: "Add member" });
-    await add.getByLabel("Email").fill("viewer@weaver.local");
+    await add.getByLabel("Email").fill("trainee@weaver.local");
     await add.getByLabel("Role", { exact: true }).click();
     await page.getByRole("option", { name: "Viewer", exact: true }).click();
     await add.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByLabel("Training for viewer@weaver.local").click();
+    await page.getByLabel("Training for trainee@weaver.local").click();
     await page.getByRole("option", { name: "Trainee", exact: true }).click();
     await page.getByLabel("Training for owner@weaver.local").click();
     await page.getByRole("option", { name: "Trainer", exact: true }).click();
@@ -71,7 +71,7 @@ test.describe("exams", () => {
       page.getByRole("button", { name: "Publish", exact: true }),
     ).toHaveCount(0);
     await logout(page);
-    await login(page, "viewer@weaver.local");
+    await login(page, "trainee@weaver.local");
     await page.goto(`/projects/${projectId}/exams`);
     await page.getByRole("button", { name: "Start", exact: true }).click();
     await page
@@ -189,7 +189,7 @@ test.describe("exams", () => {
         .getByRole("button", { name: "Close", exact: true })
         .click();
       await logout(page);
-      await login(page, "viewer@weaver.local");
+      await login(page, "trainee@weaver.local");
       await page
         .getByRole("button", { name: /Background work:.*1 unseen results/ })
         .click();

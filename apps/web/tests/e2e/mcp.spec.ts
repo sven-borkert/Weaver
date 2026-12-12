@@ -59,6 +59,9 @@ test.describe("MCP runtime", () => {
 
     await page.getByRole("button", { name: "Switch project" }).click();
     await page.getByRole("menuitem", { name: "MCP Project" }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${project!.id}/`));
+    // The list loaded before the external write stays cached for 30 seconds.
+    await page.goto(`/projects/${project!.id}/documents`);
     await expect(page.getByText("From MCP").first()).toBeVisible();
   });
 

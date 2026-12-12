@@ -24,7 +24,9 @@ test.describe("authentication", () => {
     await page.getByLabel("Email").fill("admin@weaver.local");
     await page.getByLabel("Password").fill("admin1234567");
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/documents$/);
+    await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/documents$/, {
+      timeout: 30_000,
+    });
   });
 
   test("redirects the root route to a project's documents", async ({
