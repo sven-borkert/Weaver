@@ -12,6 +12,7 @@ type GetQuery = {
         myRole: "Owner" | "Maintainer" | "Editor" | "Viewer";
         myTrainingRole?: "trainer" | "trainee" | null;
         wikiEnabled?: boolean;
+        logEnabled?: boolean;
       }
     | undefined;
   error: unknown;
@@ -235,6 +236,80 @@ describe("ProjectSections", () => {
       "Activity",
       "Settings",
     ]);
+  });
+
+  it("shows Log after Wiki for an Editor when the log is enabled", () => {
+    mocked.navigation = {
+      projectId: P1,
+      pathname: `/projects/${P1}/documents`,
+    };
+    mocked.query.data = {
+      id: P1,
+      name: "Demo",
+      myRole: "Editor",
+      logEnabled: true,
+    };
+    const html = renderToStaticMarkup(<ProjectSections />);
+    expect(sectionLabelOrder(html)).toEqual([
+      "Documents",
+      "Tables",
+      "Files",
+      "Graph",
+      "Imports",
+      "Log",
+      "Tasks",
+      "Activity",
+      "Settings",
+    ]);
+    expect(html).toContain(`href="/projects/${P1}/log"`);
+  });
+
+  it("hides Log from a Viewer even when it is enabled", () => {
+    mocked.navigation = {
+      projectId: P1,
+      pathname: `/projects/${P1}/documents`,
+    };
+    mocked.query.data = {
+      id: P1,
+      name: "Demo",
+      myRole: "Viewer",
+      logEnabled: true,
+    };
+    const html = renderToStaticMarkup(<ProjectSections />);
+    expect(html).not.toContain(`href="/projects/${P1}/log"`);
+    expect(html).not.toContain(">Log<");
+  });
+
+  it("hides Log when the project log is disabled", () => {
+    mocked.navigation = {
+      projectId: P1,
+      pathname: `/projects/${P1}/documents`,
+    };
+    mocked.query.data = {
+      id: P1,
+      name: "Demo",
+      myRole: "Owner",
+      logEnabled: false,
+    };
+    const html = renderToStaticMarkup(<ProjectSections />);
+    expect(html).not.toContain(`href="/projects/${P1}/log"`);
+    expect(html).not.toContain(">Log<");
+  });
+
+  it("labels the collapsed rail Log link when enabled for an Editor", () => {
+    mocked.navigation = {
+      projectId: P1,
+      pathname: `/projects/${P1}/documents`,
+    };
+    mocked.query.data = {
+      id: P1,
+      name: "Demo",
+      myRole: "Editor",
+      logEnabled: true,
+    };
+    expect(renderToStaticMarkup(<ProjectSections collapsed />)).toContain(
+      'aria-label="Log"',
+    );
   });
 
   it("marks a nested document route active by prefix", () => {

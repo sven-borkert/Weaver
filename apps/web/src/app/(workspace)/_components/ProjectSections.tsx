@@ -8,6 +8,7 @@ import {
   FileUp,
   Files,
   Library,
+  NotebookPen,
   Settings,
   Table2,
   Waypoints,
@@ -32,6 +33,7 @@ const SECTION_ICONS = {
   Graph: Waypoints,
   Imports: FileUp,
   Wiki: Library,
+  Log: NotebookPen,
   Tasks: CalendarClock,
   Exams: GraduationCap,
   Activity: Activity,
@@ -43,6 +45,7 @@ export function projectSections(
   role: ProjectRoleName,
   trainingRole: "trainer" | "trainee" | null = null,
   wikiEnabled = false,
+  logEnabled = false,
 ) {
   const base = `/projects/${projectId}`;
   const sections: Array<{ label: keyof typeof SECTION_ICONS; href: string }> = [
@@ -54,6 +57,9 @@ export function projectSections(
       ? [{ label: "Imports" as const, href: `${base}/imports` }]
       : []),
     ...(wikiEnabled ? [{ label: "Wiki" as const, href: `${base}/wiki` }] : []),
+    ...(logEnabled && projectRoleAtLeast(role, "Editor")
+      ? [{ label: "Log" as const, href: `${base}/log` }]
+      : []),
     { label: "Tasks", href: `${base}/tasks` },
     ...(trainingRole
       ? [{ label: "Exams" as const, href: `${base}/exams` }]
@@ -86,6 +92,7 @@ export function ProjectSections({
     role,
     project?.myTrainingRole ?? null,
     project?.wikiEnabled === true,
+    project?.logEnabled === true,
   );
 
   if (collapsed) {
