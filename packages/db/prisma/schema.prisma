@@ -446,6 +446,8 @@ model Project {
   wikiSettings                 ProjectWikiSettings?
   wikiGuideSuggestions         WikiGuideSuggestion[]
   uploadReservations           UploadReservation[]
+  logSettings                  ProjectLogSettings?
+  logDays                      ProjectLogDay[]
 
   @@index([deletedAt])
 }
@@ -699,6 +701,42 @@ model ProjectWikiSettings {
 
   @@index([agentId])
   @@index([enabled, lintNextRunAt])
+}
+
+model ProjectLogSettings {
+  id            String    @id @default(uuid()) @db.Uuid
+  projectId     String    @unique @db.Uuid
+  enabled       Boolean   @default(false)
+  revision      Int       @default(1)
+  /// Canonical slug folder path; "" is the project root.
+  folderPath    String    @db.VarChar(1000) @default("")
+  yearMonth     Boolean   @default(true)
+  timestamps    Boolean   @default(true)
+  includeAuthor Boolean   @default(false)
+  correctWithAi Boolean   @default(false)
+  enabledById   String?   @db.Uuid
+  enabledAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectLogDay {
+  id           String   @id @default(uuid()) @db.Uuid
+  projectId    String   @db.Uuid
+  /// Submit-time local calendar date, YYYY-MM-DD.
+  date         String   @db.VarChar(10)
+  documentId   String   @db.Uuid
+  /// Path at the last append; a fallback when the projection lags.
+  documentPath String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, date])
+  @@index([documentId])
 }
 
 /// Agent-written guide change proposals, plain text for a human to act on.
