@@ -1,6 +1,8 @@
 import * as projectLog from "@weaver/core/services/projectLog";
+import { actorOf } from "~/server/api/actor";
 import {
   enableProjectLogInput,
+  logAppendInput,
   logProjectInput,
   logRevisionInput,
   updateProjectLogSettingsInput,
@@ -27,5 +29,14 @@ export const logRouter = createTRPCRouter({
     .input(logRevisionInput)
     .mutation(({ ctx, input }) =>
       projectLog.disableProjectLog(ctx.db, ctx.security, input),
+    ),
+  append: authedProcedure
+    .input(logAppendInput)
+    .mutation(({ ctx, input, signal }) =>
+      projectLog.appendProjectLogEntry(ctx.db, input, actorOf(ctx), {
+        ring: ctx.encryptionKeys,
+        fetchImpl: ctx.llmFetch,
+        signal,
+      }),
     ),
 });

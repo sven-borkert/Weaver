@@ -27,3 +27,10 @@ export const updateProjectLogSettingsInput = logRevisionInput
       value.correctWithAi !== undefined,
     { message: "Nothing to update" },
   );
+
+export const logAppendInput = z.object({
+  projectId: z.uuid(),
+  text: z.string().trim().min(1).max(20_000),
+  localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  localTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+});
