@@ -96,7 +96,8 @@ Anti-goals
   an identity index, not content truth: renames and moves are followed, and a deleted page
   clears its row the next time that date is used. **[call]**
 - The first entry for a date adopts an existing document already at that date's expected
-  path; otherwise it creates a log-owned page. **[call]**
+  path with the expected `Log YYYY-MM-DD` title; otherwise it creates a log-owned page.
+  **[call]**
 - Changing the target folder or structure mid-day keeps that day's existing page for the
   rest of the day; the new settings apply from the next day. **[user]**
 - `localDate` must be within one day of the server's UTC date, so accidental backfilling
@@ -253,15 +254,16 @@ parts must stay unit-testable).
    - Read `ProjectLogDay` for `(projectId, localDate)`.
    - A row is usable when its `documentId` resolves in the `Document` projection; use that
      row's current `path`, so renames and moves are followed. If the projection has no
-     row, try the recorded `documentPath`: a file whose header id matches `documentId`
-     means the projection is catching up, so use that path. Otherwise delete the stale
-     row and continue as if there were none.
+     row, `repairDocumentProjectionInRepo` with the recorded `documentPath` rebuilds it
+     from the file; a null result deletes the stale row and continues as if there were
+     none.
    - With no usable row, take the date's canonical path
-     `<target><year/month>/log-yyyy-mm-dd.md`. If a file exists there, parse its header id
-     and adopt it. If that path is occupied by a different document, create normally and
-     record whatever path (and suffix) the writer returns. If the canonical file is absent,
-     a projection row in today's target folder with the title `Log YYYY-MM-DD` is adopted
-     (canonical path first, then the lowest suffix) as recovery for a lost row insert.
+     `<target><year/month>/log-yyyy-mm-dd.md`. If a file exists there with the title
+     `Log YYYY-MM-DD`, parse its header id and adopt it. If it exists with another title,
+     treat the path as occupied: create normally and record whatever suffix the writer
+     returns. If the canonical file is absent, a projection row in today's target folder
+     with the title `Log YYYY-MM-DD` is adopted (canonical path first, then the lowest
+     suffix) as recovery for a lost row insert.
    - For a create, ensure the day folder exists. `dayFolder` is `[]` for the root,
      otherwise the configured slug segments plus `[yyyy, mm]` when `yearMonth` is on.
      Create missing folder levels batched into one folder commit, then the document
@@ -371,7 +373,8 @@ style. Field errors use the existing `CoreError` field mapping.
   lands in the day the writer experienced.
 - **Mid-day settings change:** the day row keeps today's page receiving entries; new
   settings apply to the next date.
-- **Projection lag:** the day row's recorded path is tried before the row is cleared.
+- **Projection lag:** the day row's recorded path repairs the projection before the row is
+  cleared.
 - **AI unavailable / no route / provider error / bad output:** save the original text with
   `correctionWarning`; the UI warns. The submission is never lost.
 - **Entry too large / unparseable body:** `BAD_REQUEST` before any write; the existing page
