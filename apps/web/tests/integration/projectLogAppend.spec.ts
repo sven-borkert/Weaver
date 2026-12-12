@@ -323,6 +323,72 @@ describe("project log append", () => {
   );
 
   it(
+    "adopts an existing canonical day page without a day row",
+    async () => {
+      const { project, editorCaller } = await setup({ yearMonth: false });
+      const date = today();
+      const existing = await editorCaller.document.create({
+        projectId: project.id,
+        folderPath: ["logs"],
+        title: `Log ${date}`,
+        contentJson: { type: "doc", content: [{ type: "paragraph" }] },
+      });
+      const result = await editorCaller.log.append({
+        projectId: project.id,
+        text: "First entry",
+        localDate: date,
+        localTime: "09:00",
+      });
+      expect(result.documentId).toBe(existing.id);
+      expect(result.documentPath).toBe(`logs/log-${date}.md`);
+      const row = await getPrisma().projectLogDay.findUnique({
+        where: { projectId_date: { projectId: project.id, date } },
+      });
+      expect(row?.documentId).toBe(existing.id);
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
+      expect(parsed.body).toContain("First entry");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "recovers a lost day row to the suffixed page",
+    async () => {
+      const { project, editorCaller } = await setup({ yearMonth: false });
+      const date = today();
+      await editorCaller.document.create({
+        projectId: project.id,
+        folderPath: ["logs"],
+        title: `LOG ${date}`,
+        contentJson: { type: "doc", content: [{ type: "paragraph" }] },
+      });
+      const first = await editorCaller.log.append({
+        projectId: project.id,
+        text: "First entry",
+        localDate: date,
+        localTime: "09:00",
+      });
+      expect(first.documentPath).toBe(`logs/log-${date}-2.md`);
+      await getPrisma().projectLogDay.deleteMany({
+        where: { projectId: project.id, date },
+      });
+      const second = await editorCaller.log.append({
+        projectId: project.id,
+        text: "Second entry",
+        localDate: date,
+        localTime: "10:00",
+      });
+      expect(second.documentId).toBe(first.documentId);
+      expect(second.documentPath).toBe(first.documentPath);
+      const row = await getPrisma().projectLogDay.findUnique({
+        where: { projectId_date: { projectId: project.id, date } },
+      });
+      expect(row?.documentId).toBe(first.documentId);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "mid-day settings change keeps today's page",
     async () => {
       const { project, ownerCaller, editorCaller } = await setup();

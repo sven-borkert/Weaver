@@ -1,9 +1,23 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  settingsInvalidate: vi.fn(),
+  documentInvalidate: vi.fn(),
+  folderInvalidate: vi.fn(),
+  projectInvalidate: vi.fn(),
+  options: {} as Record<
+    "enable" | "update" | "disable",
+    { onSuccess?: () => void } | undefined
+  >,
+}));
 
 vi.mock("~/trpc/react", () => {
-  const mutation = () => ({
-    useMutation: () => ({ isPending: false, mutate: vi.fn(), reset: vi.fn() }),
+  const mutation = (name: "enable" | "update" | "disable") => ({
+    useMutation: (options: { onSuccess?: () => void } = {}) => {
+      mocks.options[name] = options;
+      return { isPending: false, mutate: vi.fn(), reset: vi.fn() };
+    },
   });
   const query = (data: unknown) => ({
     useQuery: () => ({ data, error: null, isLoading: false, refetch: vi.fn() }),
@@ -11,16 +25,16 @@ vi.mock("~/trpc/react", () => {
   return {
     api: {
       useUtils: () => ({
-        log: { settings: { invalidate: vi.fn() } },
-        document: { list: { invalidate: vi.fn() } },
-        folder: { tree: { invalidate: vi.fn() } },
-        project: { get: { invalidate: vi.fn() } },
+        log: { settings: { invalidate: mocks.settingsInvalidate } },
+        document: { list: { invalidate: mocks.documentInvalidate } },
+        folder: { tree: { invalidate: mocks.folderInvalidate } },
+        project: { get: { invalidate: mocks.projectInvalidate } },
       }),
       log: {
         settings: query(undefined),
-        enable: mutation(),
-        update: mutation(),
-        disable: mutation(),
+        enable: mutation("enable"),
+        update: mutation("update"),
+        disable: mutation("disable"),
       },
       folder: {
         tree: query({
@@ -65,6 +79,13 @@ const render = (settings: Settings, isOwner: boolean) =>
     <LogSettings projectId="p1" isOwner={isOwner} settings={settings} />,
   );
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.options.enable = undefined;
+  mocks.options.update = undefined;
+  mocks.options.disable = undefined;
+});
+
 it("offers Enable to an Owner of a project without a log and mentions the missing route", () => {
   const html = render(base, true);
   expect(html).toContain("Enable log");
@@ -98,4 +119,20 @@ it("hides Owner controls from a Maintainer", () => {
 it("warns when the configured folder no longer exists", () => {
   const html = render({ ...on, folderExists: false }, true);
   expect(html).toContain("no longer exists");
+});
+
+it("lets an Owner save a replacement folder when the configured folder is missing", () => {
+  const html = render({ ...on, folderExists: false }, true);
+  const save = /<button[^>]*>Save<\/button>/.exec(html)?.[0];
+  expect(save).toBeDefined();
+  expect(save).not.toContain('disabled=""');
+});
+
+it("refreshes project.get after enabling, updating or disabling the log", () => {
+  render(base, true);
+  mocks.options.enable?.onSuccess?.();
+  mocks.options.update?.onSuccess?.();
+  mocks.options.disable?.onSuccess?.();
+  expect(mocks.projectInvalidate).toHaveBeenCalledTimes(3);
+  expect(mocks.projectInvalidate).toHaveBeenCalledWith({ projectId: "p1" });
 });

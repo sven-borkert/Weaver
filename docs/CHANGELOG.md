@@ -2,7 +2,7 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
-## [Unreleased]
+## [0.1.251] - 2026-12-12
 
 ### Added
 

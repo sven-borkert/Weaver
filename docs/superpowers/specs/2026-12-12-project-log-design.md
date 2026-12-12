@@ -1,7 +1,7 @@
 # Project Log ("Captain's Log")
 
-Status: design for owner approval, revision 2 (2026-12-12). Revision 1 was checked by a fresh
-builder review; this revision folds in its findings. Not approved, not implemented.
+Status: approved design, revision 2 (2026-12-12); implemented in v0.1.251. Revision 1 was checked
+by a fresh builder review; this revision folds in its findings.
 Baseline: Weaver v0.1.250, `main` 27d13b54.
 Legend: **[user]** = decided by the project owner in conversation; **[call]** = my decision so a builder can plan; **[builder]** = left to the builder.
 

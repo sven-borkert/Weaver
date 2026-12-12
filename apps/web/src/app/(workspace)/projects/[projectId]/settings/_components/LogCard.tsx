@@ -101,6 +101,7 @@ export function LogSettings({
       invalidate();
       void utils.document.list.invalidate();
       void utils.folder.tree.invalidate();
+      void utils.project.get.invalidate({ projectId });
     },
     onError,
   });
@@ -108,6 +109,7 @@ export function LogSettings({
     onSuccess: () => {
       toast.success("Log settings saved");
       invalidate();
+      void utils.project.get.invalidate({ projectId });
     },
     onError,
   });
@@ -115,6 +117,7 @@ export function LogSettings({
     onSuccess: () => {
       toast.success("Log disabled");
       invalidate();
+      void utils.project.get.invalidate({ projectId });
     },
     onError,
   });
@@ -245,7 +248,7 @@ export function LogSettings({
           {isOwner ? (
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={busy || !settings.folderExists}
+                disabled={busy}
                 onClick={() =>
                   update.mutate({
                     projectId,
