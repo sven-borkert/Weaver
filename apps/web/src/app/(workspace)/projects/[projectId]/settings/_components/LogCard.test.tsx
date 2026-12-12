@@ -1,22 +1,41 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, expect, it, vi } from "vitest";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   settingsInvalidate: vi.fn(),
+  settingsSetData: vi.fn(),
   documentInvalidate: vi.fn(),
   folderInvalidate: vi.fn(),
   projectInvalidate: vi.fn(),
+  mutate: vi.fn(),
   options: {} as Record<
     "enable" | "update" | "disable",
-    { onSuccess?: () => void } | undefined
+    | {
+        onSuccess: (settings: Settings) => void;
+        onError: (error: unknown) => void;
+      }
+    | undefined
   >,
 }));
 
+vi.mock("~/components/ui/select", () => {
+  const container = ({ children }: { children: ReactNode }) => <>{children}</>;
+  return {
+    Select: container,
+    SelectTrigger: container,
+    SelectValue: () => null,
+    SelectContent: container,
+    SelectItem: container,
+  };
+});
+
 vi.mock("~/trpc/react", () => {
   const mutation = (name: "enable" | "update" | "disable") => ({
-    useMutation: (options: { onSuccess?: () => void } = {}) => {
+    useMutation: (options: typeof mocks.options.update) => {
       mocks.options[name] = options;
-      return { isPending: false, mutate: vi.fn(), reset: vi.fn() };
+      return { isPending: false, mutate: mocks.mutate };
     },
   });
   const query = (data: unknown) => ({
@@ -25,7 +44,12 @@ vi.mock("~/trpc/react", () => {
   return {
     api: {
       useUtils: () => ({
-        log: { settings: { invalidate: mocks.settingsInvalidate } },
+        log: {
+          settings: {
+            invalidate: mocks.settingsInvalidate,
+            setData: mocks.settingsSetData,
+          },
+        },
         document: { list: { invalidate: mocks.documentInvalidate } },
         folder: { tree: { invalidate: mocks.folderInvalidate } },
         project: { get: { invalidate: mocks.projectInvalidate } },
@@ -80,11 +104,45 @@ const render = (settings: Settings, isOwner: boolean) =>
   );
 
 beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   mocks.options.enable = undefined;
   mocks.options.update = undefined;
   mocks.options.disable = undefined;
 });
+
+let renderer: ReactTestRenderer;
+afterEach(async () => {
+  if (renderer) await act(async () => renderer.unmount());
+  vi.unstubAllGlobals();
+});
+
+const card = (settings: Settings) => (
+  <LogSettings projectId="p1" isOwner settings={settings} />
+);
+const mount = (settings: Settings) =>
+  act(async () => {
+    renderer = create(card(settings));
+  });
+const button = (label: string) =>
+  renderer.root
+    .findAllByType("button")
+    .find((node) => node.children.includes(label))!;
+const click = (label: string) =>
+  act(async () => {
+    (button(label).props.onClick as () => void)();
+  });
+const checkbox = (label: string) =>
+  renderer.root
+    .findAllByType("label")
+    .find((node) => node.children.includes(label))!
+    .findByType("input");
+const toggle = (label: string, checked: boolean) =>
+  act(async () => {
+    (checkbox(label).props.onChange as (event: unknown) => void)({
+      target: { checked },
+    });
+  });
 
 it("offers Enable to an Owner of a project without a log and mentions the missing route", () => {
   const html = render(base, true);
@@ -130,9 +188,87 @@ it("lets an Owner save a replacement folder when the configured folder is missin
 
 it("refreshes project.get after enabling, updating or disabling the log", () => {
   render(base, true);
-  mocks.options.enable?.onSuccess?.();
-  mocks.options.update?.onSuccess?.();
-  mocks.options.disable?.onSuccess?.();
+  mocks.options.enable?.onSuccess(on);
+  mocks.options.update?.onSuccess(on);
+  mocks.options.disable?.onSuccess(base);
   expect(mocks.projectInvalidate).toHaveBeenCalledTimes(3);
   expect(mocks.projectInvalidate).toHaveBeenCalledWith({ projectId: "p1" });
+});
+
+it("keeps the original draft separate from refreshed settings until the Owner reloads", async () => {
+  await mount(on);
+  const timestampLabel = "Add a timestamp to each update";
+  await toggle(timestampLabel, false);
+  const newer = { ...on, revision: 4, folderPath: "", correctWithAi: true };
+  await act(async () => renderer.update(card(newer)));
+  expect(checkbox(timestampLabel).props.checked).toBe(false);
+  expect(button("Save").props.disabled).toBe(true);
+  expect(button("Disable").props.disabled).toBe(true);
+  await click("Load latest settings");
+  expect(checkbox(timestampLabel).props.checked).toBe(true);
+  expect(checkbox("Correct updates with AI").props.checked).toBe(true);
+  await toggle(timestampLabel, false);
+  await click("Save");
+  expect(mocks.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedRevision: 4,
+      folderPath: "",
+      timestamps: false,
+      correctWithAi: true,
+    }),
+  );
+});
+
+it("uses the saved options after disabling and re-enabling with unsaved edits", async () => {
+  await mount(on);
+  await toggle("Correct updates with AI", true);
+  await click("Disable");
+  const disabled = { ...on, enabled: false, revision: 4 };
+  await act(async () => {
+    mocks.options.disable?.onSuccess(disabled);
+    renderer.update(card(disabled));
+  });
+  await click("Enable log");
+  const enabled = { ...on, revision: 5 };
+  await act(async () => {
+    mocks.options.enable?.onSuccess(enabled);
+    renderer.update(card(enabled));
+  });
+  expect(checkbox("Correct updates with AI").props.checked).toBe(false);
+  expect(button("Save").props.disabled).toBe(false);
+});
+
+it("follows refreshed settings when clean, including after an accepted save", async () => {
+  await mount(on);
+  const updated = { ...on, revision: 4, includeAuthor: true };
+  await act(async () => renderer.update(card(updated)));
+  const author = "Prefix updates with the submitter's name";
+  expect(checkbox(author).props.checked).toBe(true);
+  await toggle(author, false);
+  await click("Save");
+  const saved = { ...updated, revision: 5, includeAuthor: false };
+  await act(async () => {
+    mocks.options.update?.onSuccess(saved);
+    renderer.update(card(saved));
+  });
+  expect(checkbox(author).props.checked).toBe(false);
+  expect(button("Save").props.disabled).toBe(false);
+  await act(async () => renderer.update(card({ ...updated, revision: 6 })));
+  expect(checkbox(author).props.checked).toBe(true);
+});
+
+it("shows folder validation errors at the picker and clears them after a layout change", async () => {
+  await mount(on);
+  const message = "Choose a shallower folder.";
+  await act(async () => {
+    mocks.options.update?.onError({
+      data: { code: "BAD_REQUEST", field: "folderPath" },
+      message,
+    });
+  });
+  expect(renderer.root.findByProps({ role: "alert" }).children).toContain(
+    message,
+  );
+  await toggle("Organize pages by year and month", false);
+  expect(renderer.root.findAllByProps({ role: "alert" })).toHaveLength(0);
 });

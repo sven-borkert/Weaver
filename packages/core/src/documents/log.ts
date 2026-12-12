@@ -1,14 +1,7 @@
 const LOG_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ONE_DAY_MS = 86_400_000;
-const AUTHOR_ESCAPE_RE = /[\\*_[\]<&]/g;
 
-export type FormatLogEntryInput = {
-  text: string;
-  localTime: string;
-  authorName: string | null;
-  timestamps: boolean;
-  includeAuthor: boolean;
-};
+export const MAX_LOG_ENTRY_CHARS = 20_000;
 
 export function logPageTitle(date: string): string {
   return `Log ${date}`;
@@ -40,15 +33,4 @@ export function isValidLogDate(value: string, now: Date): boolean {
     now.getUTCDate(),
   );
   return Math.abs(date.getTime() - today) <= ONE_DAY_MS;
-}
-
-export function formatLogEntry(input: FormatLogEntryInput): string {
-  const blocks: string[] = [];
-  if (input.timestamps) blocks.push(`## ${input.localTime}`);
-  const author = input.authorName?.trim();
-  if (input.includeAuthor && author)
-    blocks.push(`**${author.replace(AUTHOR_ESCAPE_RE, "\\$&")}:**`);
-  const text = input.text.trim();
-  if (text) blocks.push(text);
-  return blocks.join("\n\n");
 }

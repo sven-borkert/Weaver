@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openProjectRepo } from "@weaver/git-store";
 import { parseDocumentFile } from "@weaver/core/documents/frontmatter";
+import { parseDocumentBody } from "@weaver/core/editor/markdown";
 import * as projectGitRemoteJobs from "@weaver/core/services/projectGitRemoteJobs";
 
 import {
@@ -77,8 +78,205 @@ async function readDayDocument(projectId: string, path: string) {
   };
 }
 
+function logEntry(projectId: string, text: string) {
+  return { projectId, text, localDate: today(), localTime: "14:30" };
+}
+
+async function setupCorrection() {
+  const { project, ownerCaller, editor } = await setup({ yearMonth: false });
+  await seedTestLlmRouting();
+  const projectId = project.id;
+  const settings = await ownerCaller.log.settings({ projectId });
+  const { revision } = await ownerCaller.log.update({
+    projectId,
+    expectedRevision: settings.revision,
+    correctWithAi: true,
+  });
+  const append = (text: string, reply: () => Promise<string> | string) =>
+    callerFor(editor, {
+      llmFetch: async () =>
+        Response.json({
+          id: "log-correction",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: await reply() },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 },
+        }),
+    }).log.append(logEntry(projectId, text));
+  return { append, projectId, ownerCaller, revision };
+}
+
 describe("project log append", () => {
   beforeEach(resetDb, TIMEOUT);
+
+  it("keeps a standalone bracketed status on both create and update", async () => {
+    const { editorCaller, project } = await setup();
+    for (const text of ["[14:30]: restart", "[build]: successful"]) {
+      const result = await editorCaller.log.append(logEntry(project.id, text));
+      const { parsed } = await readDayDocument(project.id, result.documentPath);
+      expect(parseDocumentBody(parsed.body).content?.at(-1)).toMatchObject({
+        type: "paragraph",
+        content: [{ type: "text", text }],
+      });
+    }
+  });
+
+  it("keeps a committed entry successful and recovers after a failed day index write", async () => {
+    const { editorCaller, project } = await setup();
+    const db = getPrisma();
+    const notify = vi
+      .spyOn(projectGitRemoteJobs, "notifyProjectContentChanged")
+      .mockResolvedValue();
+    const upsert = vi
+      .spyOn(db.projectLogDay, "upsert")
+      .mockRejectedValueOnce(new Error("index unavailable"));
+    try {
+      const first = await editorCaller.log.append(
+        logEntry(project.id, "First"),
+      );
+      expect(notify).toHaveBeenCalledWith(expect.anything(), project.id);
+      expect(
+        await db.projectLogDay.count({ where: { projectId: project.id } }),
+      ).toBe(0);
+      const second = await editorCaller.log.append(
+        logEntry(project.id, "Second"),
+      );
+      expect(second.documentId).toBe(first.documentId);
+      const { parsed } = await readDayDocument(project.id, second.documentPath);
+      expect(parsed.body.match(/First|Second/g)).toEqual(["First", "Second"]);
+      expect(
+        await db.projectLogDay.findFirst({ where: { projectId: project.id } }),
+      ).toMatchObject({ documentId: first.documentId });
+    } finally {
+      upsert.mockRestore();
+      notify.mockRestore();
+    }
+  });
+
+  it("does not adopt a page already assigned to another date", async () => {
+    const { editorCaller, project } = await setup({ yearMonth: false });
+    const projectId = project.id;
+    const input = logEntry(projectId, "Today");
+    const first = await editorCaller.log.append(input);
+    const document = { projectId, documentId: first.documentId };
+    const { baseCommitSha, content } =
+      await editorCaller.document.get(document);
+    const nextDate = tomorrow();
+    await editorCaller.document.update({
+      ...document,
+      baseCommitSha,
+      content,
+      title: `Log ${nextDate}`,
+      changeSummary: "Rename",
+    });
+    const next = await editorCaller.log.append({
+      ...input,
+      localDate: nextDate,
+      text: "Tomorrow",
+    });
+    expect(next.documentId).not.toBe(first.documentId);
+    expect(next.documentPath).toBe(`logs/log-${nextDate}-2.md`);
+    const again = await editorCaller.log.append({
+      ...input,
+      text: "Today again",
+    });
+    expect(again.documentId).toBe(first.documentId);
+    const { parsed } = await readDayDocument(projectId, again.documentPath);
+    expect(parsed.body).not.toContain("Tomorrow");
+  });
+
+  it("repairs a stale projection path after a committed move", async () => {
+    const { editorCaller, project } = await setup();
+    const input = logEntry(project.id, "First");
+    const first = await editorCaller.log.append(input);
+    await editorCaller.document.move({
+      projectId: project.id,
+      documentId: first.documentId,
+      folderPath: [],
+    });
+    await getPrisma().document.update({
+      where: { id: first.documentId },
+      data: { path: first.documentPath },
+    });
+    const second = await editorCaller.log.append({ ...input, text: "Second" });
+    expect(second.documentId).toBe(first.documentId);
+    expect(second.documentPath).toBe(`log-${input.localDate}.md`);
+    const { parsed } = await readDayDocument(project.id, second.documentPath);
+    expect(parsed.body.match(/First|Second/g)).toEqual(["First", "Second"]);
+  });
+
+  it("separates dates that were previously mapped to the same page", async () => {
+    const { editorCaller, project } = await setup({ yearMonth: false });
+    const entry = logEntry(project.id, "First date");
+    const first = await editorCaller.log.append(entry);
+    const next = { ...entry, localDate: tomorrow(), text: "Next date" };
+    await getPrisma().projectLogDay.create({
+      data: {
+        projectId: project.id,
+        date: next.localDate,
+        documentId: first.documentId,
+        documentPath: first.documentPath,
+      },
+    });
+    const second = await editorCaller.log.append(next);
+    expect(second.documentId).not.toBe(first.documentId);
+    const again = await editorCaller.log.append({
+      ...entry,
+      text: "First date again",
+    });
+    expect(again.documentId).toBe(first.documentId);
+    const { parsed } = await readDayDocument(project.id, first.documentPath);
+    expect(parsed.body).not.toContain(next.text);
+  });
+
+  it("falls back when the correction fails document or relative image validation", async () => {
+    const { append, projectId } = await setupCorrection();
+    for (const src of ["/invalid.png", "../../outside.png"]) {
+      const result = await append("Original", () => `![diagram](${src})`);
+      expect(result).toMatchObject({
+        corrected: false,
+        correctionWarning: true,
+      });
+      const { parsed } = await readDayDocument(projectId, result.documentPath);
+      expect(parsed.body).toContain("Original");
+      expect(parsed.body).not.toContain("diagram");
+    }
+  });
+
+  it("preserves the author's fenced code when the provider echoes it", async () => {
+    const { append, projectId } = await setupCorrection();
+    const text = "```sh\n# rollout\n```";
+    const result = await append(text, () => text);
+    const { parsed } = await readDayDocument(projectId, result.documentPath);
+    expect(parsed.body).toContain(text);
+  });
+
+  it.each(["disable", "update"] as const)(
+    "rejects an in-flight correction after log.%s",
+    async (operation) => {
+      const { append, projectId, ownerCaller, revision } =
+        await setupCorrection();
+      const input = { projectId, expectedRevision: revision };
+      const pending = append("Original", async () => {
+        if (operation === "disable") await ownerCaller.log.disable(input);
+        else await ownerCaller.log.update({ ...input, includeAuthor: true });
+        return "Corrected";
+      });
+      await expect(pending).rejects.toMatchObject({
+        code: operation === "disable" ? "PRECONDITION_FAILED" : "CONFLICT",
+      });
+      expect(await getPrisma().document.count({ where: { projectId } })).toBe(
+        0,
+      );
+      expect(
+        await getPrisma().projectLogDay.count({ where: { projectId } }),
+      ).toBe(0);
+    },
+  );
 
   it(
     "creates the day page in year/month folders",
@@ -489,47 +687,17 @@ describe("project log append", () => {
   it(
     "AI correction uses the corrected text and records usage",
     async () => {
-      const { project, ownerCaller, editor } = await setup();
-      await seedTestLlmRouting();
-      const settings = await ownerCaller.log.settings({
-        projectId: project.id,
-      });
-      await ownerCaller.log.update({
-        projectId: project.id,
-        expectedRevision: settings.revision,
-        correctWithAi: true,
-      });
-      const fetchImpl = vi.fn<typeof fetch>(async () =>
-        Response.json({
-          id: "log-correction",
-          choices: [
-            {
-              index: 0,
-              message: { role: "assistant", content: "Corrected entry." },
-              finish_reason: "stop",
-            },
-          ],
-          usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 },
-        }),
-      );
-      const date = today();
-      const result = await callerFor(editor, {
-        llmFetch: fetchImpl,
-      }).log.append({
-        projectId: project.id,
-        text: "teh entry",
-        localDate: date,
-        localTime: "09:00",
-      });
+      const { append, projectId } = await setupCorrection();
+      const result = await append("teh entry", () => "Corrected entry.");
       expect(result).toMatchObject({
         corrected: true,
         correctionWarning: false,
       });
-      const { parsed } = await readDayDocument(project.id, result.documentPath);
+      const { parsed } = await readDayDocument(projectId, result.documentPath);
       expect(parsed.body).toContain("Corrected entry.");
       expect(parsed.body).not.toContain("teh entry");
       const usage = await getPrisma().aiUsage.findFirst({
-        where: { projectId: project.id, operation: "log.correct_entry" },
+        where: { projectId, operation: "log.correct_entry" },
       });
       expect(usage).toMatchObject({ outcome: "success" });
     },
@@ -539,33 +707,15 @@ describe("project log append", () => {
   it(
     "AI failure saves the original",
     async () => {
-      const { project, ownerCaller, editor } = await setup();
-      await seedTestLlmRouting();
-      const settings = await ownerCaller.log.settings({
-        projectId: project.id,
-      });
-      await ownerCaller.log.update({
-        projectId: project.id,
-        expectedRevision: settings.revision,
-        correctWithAi: true,
-      });
-      const fetchImpl = vi.fn<typeof fetch>(async () => {
+      const { append, projectId } = await setupCorrection();
+      const result = await append("Original entry", () => {
         throw new Error("provider down");
-      });
-      const date = today();
-      const result = await callerFor(editor, {
-        llmFetch: fetchImpl,
-      }).log.append({
-        projectId: project.id,
-        text: "Original entry",
-        localDate: date,
-        localTime: "09:00",
       });
       expect(result).toMatchObject({
         corrected: false,
         correctionWarning: true,
       });
-      const { parsed } = await readDayDocument(project.id, result.documentPath);
+      const { parsed } = await readDayDocument(projectId, result.documentPath);
       expect(parsed.body).toContain("Original entry");
     },
     TIMEOUT,

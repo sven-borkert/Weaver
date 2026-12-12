@@ -1,13 +1,22 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocked = vi.hoisted(
-  (): {
-    query: { data: unknown; error: unknown; isLoading: boolean };
-  } => ({
-    query: { data: undefined, error: null, isLoading: false },
-  }),
-);
+const project = vi.hoisted(() => ({
+  id: "p1",
+  name: "Atlas",
+  myRole: "Editor",
+  logEnabled: true,
+  logAiCorrection: false,
+}));
+
+const mocked = vi.hoisted(() => ({
+  query: { data: project, error: null, isLoading: false },
+  invalidateDetail: vi.fn(),
+  invalidateHistory: vi.fn(),
+  invalidateProject: vi.fn(),
+  conflict: false,
+}));
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ projectId: "p1" }),
@@ -25,13 +34,39 @@ vi.mock("~/trpc/react", () => ({
   api: {
     project: { get: { useQuery: () => mocked.query } },
     useUtils: () => ({
-      document: { list: { invalidate: vi.fn() } },
+      document: {
+        list: { invalidate: vi.fn() },
+        get: { invalidate: mocked.invalidateDetail },
+        history: { invalidate: mocked.invalidateHistory },
+      },
       folder: { tree: { invalidate: vi.fn() } },
-      project: { get: { invalidate: vi.fn() } },
+      project: { get: { invalidate: mocked.invalidateProject } },
     }),
     log: {
       append: {
-        useMutation: () => ({ isPending: false, mutate: vi.fn() }),
+        useMutation: (options: {
+          onSuccess: (result: unknown, input: unknown) => void;
+          onError: (error: unknown, input: unknown) => void;
+        }) => ({
+          isPending: false,
+          mutate: (input: unknown) => {
+            if (mocked.conflict) {
+              options.onError(
+                { data: { code: "CONFLICT" }, message: "Settings changed" },
+                input,
+              );
+            } else {
+              options.onSuccess(
+                {
+                  documentId: "day-page",
+                  title: "Today's log",
+                  correctionWarning: false,
+                },
+                input,
+              );
+            }
+          },
+        }),
       },
     },
   },
@@ -39,16 +74,10 @@ vi.mock("~/trpc/react", () => ({
 
 import ProjectLogPage from "./page";
 
-const project = {
-  id: "p1",
-  name: "Atlas",
-  myRole: "Editor",
-  logEnabled: true,
-  logAiCorrection: false,
-};
-
 describe("ProjectLogPage", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    mocked.conflict = false;
     mocked.query = { data: project, error: null, isLoading: false };
   });
 
@@ -56,7 +85,7 @@ describe("ProjectLogPage", () => {
     const html = renderToStaticMarkup(<ProjectLogPage />);
     expect(html).toContain("Append an update");
     expect(html).toContain("Add to log");
-    expect(html).toContain("<textarea");
+    expect(html).toContain('maxLength="20000"');
   });
 
   it("notes that AI correction is on", () => {
@@ -99,5 +128,62 @@ describe("ProjectLogPage", () => {
       isLoading: false,
     };
     expect(renderToStaticMarkup(<ProjectLogPage />)).toContain("Add to log");
+  });
+
+  describe("submitting an entry", () => {
+    let renderer: ReactTestRenderer;
+    const textarea = () => renderer.root.findByType("textarea");
+    const submit = () =>
+      act(async () => {
+        (renderer.root.findByType("button").props.onClick as () => void)();
+      });
+
+    beforeEach(async () => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      await act(async () => {
+        renderer = create(<ProjectLogPage />);
+      });
+      await act(async () => {
+        (textarea().props.onChange as (event: unknown) => void)({
+          target: { value: "A second update" },
+        });
+      });
+    });
+
+    afterEach(async () => {
+      await act(async () => renderer.unmount());
+      vi.unstubAllGlobals();
+    });
+
+    it("refreshes the saved day page and history before the success link is used", async () => {
+      await submit();
+      const input = { projectId: "p1", documentId: "day-page" };
+      expect(mocked.invalidateDetail).toHaveBeenCalledWith(input);
+      expect(mocked.invalidateHistory).toHaveBeenCalledWith(input);
+      expect(textarea().props.value).toBe("");
+      expect(renderer.root.findByType("a").props.href).toBe(
+        "/projects/p1/documents/day-page",
+      );
+    });
+
+    it("refreshes the AI indicator after a conflict and preserves the draft even if the log is disabled", async () => {
+      mocked.conflict = true;
+      await submit();
+      expect(mocked.invalidateProject).toHaveBeenCalledWith({
+        projectId: "p1",
+      });
+      expect(mocked.invalidateDetail).not.toHaveBeenCalled();
+      mocked.query.data = { ...project, logAiCorrection: true };
+      await act(async () => renderer.update(<ProjectLogPage />));
+      expect(JSON.stringify(renderer.toJSON())).toContain(
+        "AI correction is on",
+      );
+      expect(textarea().props.value).toBe("A second update");
+      mocked.query.data = { ...project, logEnabled: false };
+      await act(async () => renderer.update(<ProjectLogPage />));
+      expect(textarea().props.value).toBe("A second update");
+      expect(textarea().props.readOnly).toBe(true);
+      expect(renderer.root.findAllByType("button")).toHaveLength(0);
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { JSONContent } from "@tiptap/core";
 import type {
   Prisma,
   PrismaClient,
@@ -8,31 +9,23 @@ import type {
 import type { ProjectRepoWriter } from "@weaver/git-store";
 
 import { emitDiagnostic } from "../diagnostics/writer";
-import { parseDocumentFile } from "../documents/frontmatter";
-import {
-  formatLogEntry,
-  isValidLogDate,
-  logDayFolder,
-  logPageFileName,
-  logPageTitle,
-} from "../documents/log";
-import { assertSafeSegments } from "../documents/paths";
+import { isValidLogDate, logDayFolder, logPageTitle } from "../documents/log";
+import { parseLogEntry } from "../documents/logEntry";
+import { assertSafeSegments, MAX_FOLDER_DEPTH } from "../documents/paths";
 import { parseDocumentBody } from "../editor/markdown";
-import { CoreError } from "../errors";
+import { CoreError, isCoreError } from "../errors";
 import type { UserSecurityContext } from "../security/context";
 import type { EncryptionKeyRing } from "../security/encryption";
 import { assertOutsideTablesRoot } from "../tables/paths";
-import { gitAuthorForContent } from "./contentAuthor";
-import {
-  repairDocumentProjectionInRepo,
-  writeDocumentInRepo,
-  type EnrichedActor,
-} from "./documents";
+import { documentAuthorForContent, gitAuthorForContent } from "./contentAuthor";
+import { writeDocumentInRepo, type EnrichedActor } from "./documents";
 import { listScopeDirsAt, stageFolderInRepo } from "./folders";
 import { resolveLlmRoute } from "./llmRoutes";
 import { notifyProjectContentChanged } from "./projectGitRemoteJobs";
 import { assertProjectRole } from "./projectAccess";
 import { correctLogEntry } from "./projectLogAi";
+import { recordLogDay, resolveLogDay } from "./projectLogDay";
+import { lockProjectMembershipWrites } from "./projectMembers";
 import { withExistingProjectRepoReader, withProjectRepo } from "./projectRepo";
 
 type Actor = UserSecurityContext;
@@ -109,11 +102,14 @@ async function guarded(
   if (count === 0) throw stale();
 }
 
-async function lockSettingsRow(
+async function lockSettingsForOwner(
   tx: Prisma.TransactionClient,
+  actor: Actor,
   projectId: string,
 ): Promise<void> {
+  await lockProjectMembershipWrites(tx, projectId.toLowerCase());
   await tx.$queryRaw`SELECT 1 FROM "ProjectLogSettings" WHERE "projectId" = ${projectId}::uuid FOR UPDATE`;
+  await requireRole(tx, actor, projectId, "Owner", true);
 }
 
 async function requireRow(
@@ -157,6 +153,17 @@ async function assertLogFolder(
     throw new CoreError(
       "BAD_REQUEST",
       "The folder does not exist in Documents",
+      { field: "folderPath" },
+    );
+}
+
+function assertLogFolderDepth(folderPath: string, yearMonth: boolean): void {
+  if (!yearMonth || !folderPath) return;
+  const maxDepth = MAX_FOLDER_DEPTH - 2;
+  if (folderPath.split("/").length > maxDepth)
+    throw new CoreError(
+      "BAD_REQUEST",
+      `Choose a folder at most ${maxDepth} levels deep to leave room for the year and month`,
       { field: "folderPath" },
     );
 }
@@ -212,11 +219,12 @@ export async function enableProjectLog(
   await assertLogFolder(input.projectId, input.folderPath);
   const now = new Date();
   await db.$transaction(async (tx) => {
-    await lockSettingsRow(tx, input.projectId);
+    await lockSettingsForOwner(tx, actor, input.projectId);
     const existing = await tx.projectLogSettings.findUnique({
       where: { projectId: input.projectId },
     });
     if ((existing?.revision ?? 0) !== input.expectedRevision) throw stale();
+    assertLogFolderDepth(input.folderPath, existing?.yearMonth ?? true);
     if (!existing) {
       try {
         await tx.projectLogSettings.create({
@@ -271,8 +279,12 @@ export async function updateProjectLogSettings(
   )
     await assertLogFolder(input.projectId, input.folderPath);
   await db.$transaction(async (tx) => {
-    await lockSettingsRow(tx, input.projectId);
-    await requireRow(tx, input.projectId, input.expectedRevision);
+    await lockSettingsForOwner(tx, actor, input.projectId);
+    const row = await requireRow(tx, input.projectId, input.expectedRevision);
+    const folderPath = input.folderPath ?? row.folderPath;
+    const yearMonth = input.yearMonth ?? row.yearMonth;
+    if (folderPath !== row.folderPath || yearMonth !== row.yearMonth)
+      assertLogFolderDepth(folderPath, yearMonth);
     await guarded(tx, input.projectId, input.expectedRevision, {
       ...(input.folderPath !== undefined
         ? { folderPath: input.folderPath }
@@ -301,7 +313,7 @@ export async function disableProjectLog(
 ): Promise<ProjectLogSettingsView> {
   await requireRole(db, actor, input.projectId, "Owner", true);
   await db.$transaction(async (tx) => {
-    await lockSettingsRow(tx, input.projectId);
+    await lockSettingsForOwner(tx, actor, input.projectId);
     await requireRow(tx, input.projectId, input.expectedRevision);
     await guarded(tx, input.projectId, input.expectedRevision, {
       enabled: false,
@@ -328,18 +340,28 @@ export type ProjectLogAppendResult = {
   correctionWarning: boolean;
 };
 
-type DayTarget = { documentId: string; path: string };
-
-function parseEntryBody(markdown: string) {
-  try {
-    return parseDocumentBody(markdown);
-  } catch {
+async function enabledSettings(
+  db: PrismaClient,
+  projectId: string,
+  expectedRevision?: number,
+): Promise<ProjectLogSettings> {
+  const settings = await db.projectLogSettings.findUnique({
+    where: { projectId },
+  });
+  if (!settings?.enabled)
     throw new CoreError(
-      "BAD_REQUEST",
-      "The update contains unsupported Markdown",
-      { field: "text" },
+      "PRECONDITION_FAILED",
+      "The log is not enabled for this project",
     );
-  }
+  if (expectedRevision !== undefined && expectedRevision !== settings.revision)
+    throw new CoreError(
+      "CONFLICT",
+      "Log settings changed. Review them before submitting again.",
+      {
+        reason: "STALE_REVISION",
+      },
+    );
+  return settings;
 }
 
 async function ensureDayFolders(
@@ -348,6 +370,7 @@ async function ensureDayFolders(
   projectId: string,
   folder: string[],
   actor: EnrichedActor,
+  beforeCommit: () => Promise<void>,
 ): Promise<void> {
   if (folder.length === 0) return;
   let created = false;
@@ -368,76 +391,8 @@ async function ensureDayFolders(
     await repo.commitAll(
       `create: ${folder.join("/")}/`,
       gitAuthorForContent(actor),
+      { beforeCommit },
     );
-}
-
-async function resolveDayTarget(
-  db: PrismaClient,
-  repo: ProjectRepoWriter,
-  projectId: string,
-  date: string,
-  settings: ProjectLogSettings,
-): Promise<DayTarget | null> {
-  const row = await db.projectLogDay.findUnique({
-    where: { projectId_date: { projectId, date } },
-  });
-  if (row) {
-    const doc = await db.document.findFirst({
-      where: { id: row.documentId, projectId },
-      select: { id: true, path: true },
-    });
-    if (doc) return { documentId: doc.id, path: doc.path };
-    const repaired = await repairDocumentProjectionInRepo(
-      db,
-      repo,
-      projectId,
-      row.documentId,
-      row.documentPath,
-    );
-    if (repaired) return { documentId: repaired.id, path: repaired.path };
-    await db.projectLogDay.deleteMany({ where: { id: row.id } });
-  }
-
-  const folder = logDayFolder(settings.folderPath, date, settings.yearMonth);
-  const canonical = [...folder, logPageFileName(date)].join("/");
-  const file = await repo.readCommittedFile(canonical);
-  if (file) {
-    try {
-      const parsed = parseDocumentFile(file.content, "markdown");
-      if (parsed.meta.title === logPageTitle(date)) {
-        const doc = await db.document.findFirst({
-          where: { id: parsed.meta.id, projectId },
-          select: { id: true, path: true },
-        });
-        if (doc) return { documentId: doc.id, path: doc.path };
-        const repaired = await repairDocumentProjectionInRepo(
-          db,
-          repo,
-          projectId,
-          parsed.meta.id,
-          canonical,
-        );
-        if (repaired) return { documentId: repaired.id, path: repaired.path };
-      }
-    } catch {
-      // An unreadable file at the canonical path is not adopted.
-    }
-  }
-
-  const candidates = await db.document.findMany({
-    where: { projectId, title: logPageTitle(date) },
-    select: { id: true, path: true },
-    orderBy: { path: "asc" },
-  });
-  const dir = folder.join("/");
-  const prefix = dir === "" ? "" : `${dir}/`;
-  const filename = new RegExp(`^log-${date}(?:-\\d+)?\\.md$`);
-  for (const candidate of candidates) {
-    if (!candidate.path.startsWith(prefix)) continue;
-    if (!filename.test(candidate.path.slice(prefix.length))) continue;
-    return { documentId: candidate.id, path: candidate.path };
-  }
-  return null;
 }
 
 export async function appendProjectLogEntry(
@@ -453,21 +408,8 @@ export async function appendProjectLogEntry(
   await assertProjectRole(db, input.projectId, actor, "Editor", {
     capability: "content:write",
   });
-  const settings = await db.projectLogSettings.findUnique({
-    where: { projectId: input.projectId },
-  });
-  if (!settings?.enabled)
-    throw new CoreError(
-      "PRECONDITION_FAILED",
-      "The log is not enabled for this project",
-    );
-  const text = input.text.trim();
-  if (text.length === 0)
-    throw new CoreError("BAD_REQUEST", "Enter an update", { field: "text" });
-  if (text.length > 20_000)
-    throw new CoreError("BAD_REQUEST", "The update is too long", {
-      field: "text",
-    });
+  const { projectId, localDate } = input;
+  const settings = await enabledSettings(db, projectId);
   if (!isValidLogDate(input.localDate, new Date()))
     throw new CoreError(
       "BAD_REQUEST",
@@ -479,125 +421,134 @@ export async function appendProjectLogEntry(
       field: "localTime",
     });
 
-  let entryText = text;
-  let corrected = false;
-  let correctionWarning = false;
-  if (settings.correctWithAi) {
-    const correction = await correctLogEntry(db, input.projectId, text, {
-      ring: deps.ring,
-      fetchImpl: deps.fetchImpl,
-      signal: deps.signal,
-    });
-    entryText = correction.text;
-    corrected = correction.corrected;
-    correctionWarning = !correction.corrected;
-  }
-
-  const entry = formatLogEntry({
-    text: entryText,
+  const entry = {
+    text: input.text.trim(),
     localTime: input.localTime,
-    authorName:
-      actor.name?.trim() && actor.name.trim().length > 0
-        ? actor.name.trim()
-        : actor.email,
+    authorName: documentAuthorForContent(actor).name,
     timestamps: settings.timestamps,
     includeAuthor: settings.includeAuthor,
-  });
+  };
+  const original = parseLogEntry(entry);
+  const correction = settings.correctWithAi
+    ? await correctLogEntry(db, projectId, entry.text, deps)
+    : null;
+  const checkSettings = async () => {
+    await enabledSettings(db, projectId, settings.revision);
+  };
 
-  const written = await withProjectRepo(
-    input.projectId,
+  const { written, corrected } = await withProjectRepo(
+    projectId,
     async (repo) => {
-      const target = await resolveDayTarget(
+      await checkSettings();
+      const folder = logDayFolder(
+        settings.folderPath,
+        localDate,
+        settings.yearMonth,
+      );
+      const target = await resolveLogDay(
         db,
         repo,
-        input.projectId,
-        input.localDate,
-        settings,
+        projectId,
+        localDate,
+        folder,
       );
-      let result;
-      if (target) {
-        const file = await repo.readCommittedFile(target.path);
-        if (!file)
-          throw new CoreError("PRECONDITION_FAILED", "The log page is missing");
-        const parsed = parseDocumentFile(file.content, "markdown");
-        const body = parsed.body.trimEnd();
-        result = await writeDocumentInRepo(
-          db,
-          repo,
-          input.projectId,
-          {
-            kind: "update",
-            documentId: target.documentId,
-            baseCommitSha: file.baseCommitSha,
-            content: {
-              kind: "markdown",
-              contentJson: parseEntryBody(
-                body.length > 0 ? `${body}\n\n${entry}\n` : `${entry}\n`,
-              ),
-            },
-            changeSummary: "log entry",
-          },
-          actor,
-          { operation: "update" },
-        );
-      } else {
+      if (!target) {
         if (
-          settings.folderPath !== "" &&
+          settings.folderPath &&
           !(await repo.fileExistsInWorktree(settings.folderPath))
         )
           throw new CoreError(
             "PRECONDITION_FAILED",
             "The log folder is missing; an Owner must choose a new one",
           );
-        const folder = logDayFolder(
-          settings.folderPath,
-          input.localDate,
-          settings.yearMonth,
-        );
-        await ensureDayFolders(db, repo, input.projectId, folder, actor);
-        result = await writeDocumentInRepo(
+        await ensureDayFolders(
           db,
           repo,
-          input.projectId,
-          {
-            kind: "create",
-            id: randomUUID(),
-            folderPath: folder,
-            title: logPageTitle(input.localDate),
-            content: {
-              kind: "markdown",
-              contentJson: parseEntryBody(`${entry}\n`),
-            },
-            createdAt: new Date().toISOString(),
-          },
+          projectId,
+          folder,
           actor,
-          { operation: "create" },
+          checkSettings,
         );
       }
-      await db.projectLogDay.upsert({
-        where: {
-          projectId_date: { projectId: input.projectId, date: input.localDate },
-        },
-        create: {
-          projectId: input.projectId,
-          date: input.localDate,
-          documentId: result.id,
-          documentPath: result.path,
-        },
-        update: { documentId: result.id, documentPath: result.path },
-      });
-      return result;
+
+      const previous = target
+        ? (parseDocumentBody(target.body).content ?? [])
+        : [];
+      const request = target
+        ? {
+            kind: "update" as const,
+            documentId: target.documentId,
+            baseCommitSha: target.baseCommitSha,
+            changeSummary: "log entry",
+          }
+        : {
+            kind: "create" as const,
+            id: randomUUID(),
+            folderPath: folder,
+            title: logPageTitle(localDate),
+            createdAt: new Date().toISOString(),
+          };
+      let committing = false;
+      const write = (blocks: JSONContent) =>
+        writeDocumentInRepo(
+          db,
+          repo,
+          projectId,
+          {
+            ...request,
+            content: {
+              kind: "markdown",
+              contentJson: {
+                type: "doc",
+                content: [...previous, ...(blocks.content ?? [])],
+              },
+            },
+          },
+          actor,
+          {
+            operation: request.kind,
+            beforeCommit: async () => {
+              committing = true;
+              await checkSettings();
+            },
+          },
+        );
+
+      let corrected = correction?.corrected ?? false;
+      let written;
+      try {
+        const blocks = correction?.corrected
+          ? parseLogEntry(
+              { ...entry, text: correction.text },
+              { allowLiteralFallback: false },
+            )
+          : original;
+        written = await write(blocks);
+      } catch (error) {
+        // Only a rejected correction may fall back, never a possibly published write.
+        if (
+          !corrected ||
+          committing ||
+          !isCoreError(error) ||
+          error.code !== "BAD_REQUEST"
+        )
+          throw error;
+        corrected = false;
+        written = await write(original);
+      }
+      await recordLogDay(db, projectId, localDate, written);
+      return { written, corrected };
     },
     { db, actor, min: "Editor" },
   );
 
-  void notifyProjectContentChanged(db, input.projectId);
+  void notifyProjectContentChanged(db, projectId);
   return {
     documentId: written.id,
     documentPath: written.path,
     title: written.title,
-    date: input.localDate,
+    date: localDate,
     corrected,
-    correctionWarning,
+    correctionWarning: settings.correctWithAi && !corrected,
   };
 }

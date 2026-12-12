@@ -13,9 +13,11 @@ ordinary documents (history, search, graph, review); the Log is only a writing s
 
 | Path                                                                                 | Role                                                           |
 | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `packages/core/src/services/projectLog.ts`                                           | Settings CAS, append, day identity, folder/date resolution     |
+| `packages/core/src/services/projectLog.ts`                                           | Settings, append and commit guards                             |
+| `packages/core/src/services/projectLogDay.ts`                                        | Day identity, adoption and projection repair                   |
 | `packages/core/src/services/projectLogAi.ts`                                         | Silent entry correction through the Assistant route; fail-open |
-| `packages/core/src/documents/log.ts`                                                 | Pure title/file/day-folder/date/format helpers                 |
+| `packages/core/src/documents/log.ts`                                                 | Date, layout, title, filename and shared text limit            |
+| `packages/core/src/documents/logEntry.ts`                                            | Single-entry parsing and validation                            |
 | `apps/web/src/server/api/routers/log.ts`                                             | `settings`, `enable`, `update`, `disable`, `append`            |
 | `apps/web/src/server/api/schemas/log.ts`                                             | Input schemas (text 1–20,000, local `YYYY-MM-DD` / `HH:MM`)    |
 | `apps/web/src/app/(workspace)/projects/[projectId]/log/page.tsx`                     | Compose page; Editor+ only                                     |
@@ -30,7 +32,8 @@ ordinary documents (history, search, graph, review); the Log is only a writing s
   `includeAuthor`, `correctWithAi`, `enabledAt`/`enabledById`.
 - `ProjectLogDay` maps `(projectId, date)` to the day page's `documentId` and last `documentPath`.
   It is an identity index, not content truth. It deliberately has no FK to `Document` (a projection
-  row may be rebuilt); a stale row is repaired from the recorded path or cleared.
+  row may be rebuilt). If legacy rows share a document, its earliest association wins. The next
+  append for a later date resolves a separate page without rewriting the existing history.
 - The day page title is `Log YYYY-MM-DD`; its file is `log-YYYY-MM-DD.md` in `<target>/YYYY/MM/` or
   flat in `<target>/`. Root `""` must be special-cased (`"".split("/")` is `[""]`).
 - Day boundaries follow the submitter's local clock; `localDate` must be within one day of server
@@ -41,10 +44,13 @@ ordinary documents (history, search, graph, review); the Log is only a writing s
 - `log.settings` requires Maintainer; it returns the flags, revision, `routeReady` (Assistant route
   exists) and `folderExists`.
 - `log.enable`/`update`/`disable` require Owner, session-only, `content:write`, and the current
-  revision (stale → `CONFLICT` with `reason: "STALE_REVISION"`). `enable` validates the folder
+  revision (stale → `CONFLICT` with `reason: "STALE_REVISION"`). Take the membership write lock
+  before locking the settings row and checking Owner again, including on first enable.
+  `enable` validates the folder
   (exists, tracked in Git, not under `tables/`), keeps existing checkboxes on re-enable, applies the
   chosen folder and emits `log.settings.changed`. A missing/invalid folder is `BAD_REQUEST` pinned to
-  `field: "folderPath"`. `update` validates a changed folder; an unchanged one is not re-validated.
+  `field: "folderPath"`. Check existence only on enable or folder changes. On enable, folder
+  change or layout change, reserve two of `MAX_FOLDER_DEPTH` levels when `yearMonth` is on.
 - `project.get` carries `logEnabled` and `logAiCorrection` (read from one settings row).
 
 ## Append
@@ -52,17 +58,23 @@ ordinary documents (history, search, graph, review); the Log is only a writing s
 `appendProjectLogEntry` (Editor+, `content:write`) in order:
 
 1. Read settings; require `enabled`; trim text (1–20,000); validate the date window and time.
-2. If `correctWithAi`, call `correctLogEntry` before the Git lock. Any missing route, provider error
+2. Parse the original as independent Markdown blocks with `parseLogEntry`. Keep unused link
+   definitions such as `[14:30]: restart` visible. Add the optional heading and bold author as
+   separate nodes. Never parse new Markdown together with prior entries.
+3. If `correctWithAi`, call `correctLogEntry` before the Git lock. Any missing route, provider error
    or unusable output keeps the original and sets `correctionWarning`.
-3. Format the entry: optional `## HH:MM`, optional `**Name:**` (escaped, own paragraph), then text.
 4. Inside `withProjectRepo` (exclusive project lock, rechecks Editor):
-   - Resolve the day row: the projection's current path; if the projection is missing, repair it from
-     `documentPath`; otherwise clear the row.
-   - With no row, adopt a canonical file only when its header title is exactly `Log YYYY-MM-DD`;
-     otherwise adopt the canonical/lowest-suffix projection row with that title; otherwise create.
+   - Verify enabled status and revision after lock acquisition and immediately before each commit.
+   - Verify the projected path against the committed document ID. Repair missing or stale projections
+     through `repairDocumentProjectionInRepo` using the recorded path as a hint.
+   - Without a usable mapping, adopt an unclaimed file in the current layout with the exact title
+     `Log YYYY-MM-DD`, canonical path first and then numeric suffixes in order. Otherwise create.
    - Create missing year/month levels as one folder commit; never recreate a deleted configured
      target folder (throw `PRECONDITION_FAILED` so an Owner can choose again).
-   - Update appends to the parsed body; create uses `writeDocumentInRepo`. Upsert the day row.
+   - Create and update through `writeDocumentInRepo`. Only a pre-commit validation error on corrected
+     content can fall back to writing the original. Never retry a potentially committed write.
+   - Upsert the day row. A failed upsert emits `content.projection.failed` and preserves success.
+     Until the first mapping is recorded, recovery relies on the day page's title and location.
 5. Call `notifyProjectContentChanged` after the lock; return
    `{ documentId, documentPath, title, date, corrected, correctionWarning }`.
 
@@ -74,8 +86,8 @@ settings (history may suffix the old slug); a filename collision is recorded and
 
 `projectLogAi.ts` uses `resolveLlmRoute(db, "assistant")` and the normal adapter/usage/diagnostics
 pattern. The system prompt fixes spelling/grammar/punctuation and preserves wording, language,
-formatting and meaning; the entry is data inside `<entry>` tags. Output is trimmed and one surrounding
-code fence is stripped. Record `AiUsage` with `operation: "log.correct_entry"` and the usual outcome;
+formatting and meaning; the entry is data inside `<entry>` tags. Preserve the author's
+code fences. Remove a model-added wrapper only if the original fences are restored. Record `AiUsage` with `operation: "log.correct_entry"` and the usual outcome;
 never fail the submission.
 
 ## UI
@@ -83,11 +95,14 @@ never fail the submission.
 - Sidebar `Log` appears only when `logEnabled` and the role is Editor+; Viewers read day pages in
   Documents. Collapsed rail uses `aria-label="Log"`.
 - The compose page gates on the same flags, posts local date/time, clears on success, links the day
-  page, warns on `correctionWarning`, and invalidates `document.list`, `folder.tree`, `project.get`.
-  Ctrl/Cmd+Enter submits.
+  page and warns on `correctionWarning`. Invalidate the saved page's `document.get` and
+  `document.history` along with `document.list`, `folder.tree` and `project.get`. Preserve the draft
+  on settings conflicts. Ctrl/Cmd+Enter submits.
 - The settings card is visible to Maintainers; only Owners can enable/change/disable. It offers a
   dropdown of tracked document folders plus "Project root", the four checkboxes, the AI-route badge
   and a stale-folder warning. Disable is reversible and keeps pages.
+  Keep draft fields and their base revision together. Refetches update clean forms but require
+  an explicit reload before a stale draft can be replaced.
 
 ## Tests
 

@@ -17,7 +17,8 @@ export const LOG_CORRECTION_SYSTEM_PROMPT = [
   "You correct log entries for a project log.",
   "Fix spelling, grammar, punctuation and obvious typos.",
   "Preserve the author's wording, language, Markdown formatting and meaning; do not add, remove or reorder content.",
-  "Return only the corrected text, with no commentary and no code fences.",
+  "Preserve existing code blocks and their fences verbatim.",
+  "Return only the corrected text, without commentary or a surrounding code fence.",
 ].join("\n");
 
 export type LogCorrectionResult = { text: string; corrected: boolean };
@@ -31,11 +32,22 @@ export function logCorrectionPrompt(text: string): string {
   ].join("\n");
 }
 
-export function normalizeLogCorrection(raw: string): string | null {
-  let text = raw.trim();
-  const fenced = /^```[^\n]*\r?\n([\s\S]*?)\r?\n```$/.exec(text);
-  if (fenced) text = fenced[1]!.trim();
-  return text.length > 0 ? text : null;
+function fenceLines(text: string): string {
+  return text.match(/^[ \t]*(?:`{3,}|~{3,}).*$/gm)?.join("\n") ?? "";
+}
+
+export function normalizeLogCorrection(
+  raw: string,
+  original: string,
+): string | null {
+  const text = raw.trim();
+  const fences = fenceLines(original.trim());
+  if (fenceLines(text) === fences) return text || null;
+
+  // Only unwrap a model-added fence if doing so restores all original fences.
+  const wrapped = /^(`{3,}|~{3,})[^\r\n`~]*\r?\n([\s\S]*?)\r?\n\1$/.exec(text);
+  const inner = wrapped?.[2]?.trim();
+  return inner && fenceLines(inner) === fences ? inner : null;
 }
 
 export async function correctLogEntry(
@@ -48,7 +60,7 @@ export async function correctLogEntry(
     signal?: AbortSignal;
   },
 ): Promise<LogCorrectionResult> {
-  const route = await resolveLlmRoute(db, "assistant");
+  const route = await resolveLlmRoute(db, "assistant").catch(() => null);
   if (!route) return { text, corrected: false };
   const reasoning =
     route.providerType === "anthropic" ? undefined : route.reasoningMode;
@@ -61,7 +73,7 @@ export async function correctLogEntry(
     configFingerprint: createHash("sha256")
       .update(
         JSON.stringify([
-          "log-correction-v1",
+          "log-correction-v2",
           route.providerType,
           route.endpoint,
           route.providerModelId,
@@ -107,13 +119,17 @@ export async function correctLogEntry(
     }
     return { text, corrected: false };
   }
+  const corrected = normalizeLogCorrection(completion.text, text);
   await recordAiUsageSafely(db, {
     ...accounting,
     usage: completion.usage,
-    outcome: deps.signal?.aborted ? "stale_discarded" : "success",
+    outcome: deps.signal?.aborted
+      ? "stale_discarded"
+      : corrected
+        ? "success"
+        : "validation_failure",
   });
   if (deps.signal?.aborted) return { text, corrected: false };
-  const corrected = normalizeLogCorrection(completion.text);
   return corrected
     ? { text: corrected, corrected: true }
     : { text, corrected: false };

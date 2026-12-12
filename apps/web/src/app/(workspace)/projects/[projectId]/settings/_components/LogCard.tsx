@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { dataUnlessAccessError } from "~/lib/query-presentation";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type Settings = RouterOutputs["log"]["settings"];
@@ -35,6 +36,7 @@ export function LogCard({
   isOwner: boolean;
 }) {
   const query = api.log.settings.useQuery({ projectId }, { retry: false });
+  const settings = dataUnlessAccessError(query.data, query.error);
   return (
     <Card>
       <CardHeader>
@@ -46,7 +48,7 @@ export function LogCard({
       <CardContent aria-label="Log settings">
         {query.isLoading ? (
           <Skeleton className="h-32 w-full" />
-        ) : query.data === undefined ? (
+        ) : settings === undefined ? (
           <div className="flex flex-col items-start gap-2" role="alert">
             <p className="text-text-2 m-0 text-[13px]">
               Log settings could not be loaded. Maintainer access is required.
@@ -57,9 +59,10 @@ export function LogCard({
           </div>
         ) : (
           <LogSettings
+            key={isOwner ? "owner" : "maintainer"}
             projectId={projectId}
             isOwner={isOwner}
-            settings={query.data}
+            settings={settings}
           />
         )}
       </CardContent>
@@ -78,50 +81,69 @@ export function LogSettings({
 }) {
   const utils = api.useUtils();
   const tree = api.folder.tree.useQuery({ projectId });
-  const [folderPath, setFolderPath] = useState(settings.folderPath);
-  const [yearMonth, setYearMonth] = useState(settings.yearMonth);
-  const [timestamps, setTimestamps] = useState(settings.timestamps);
-  const [includeAuthor, setIncludeAuthor] = useState(settings.includeAuthor);
-  const [correctWithAi, setCorrectWithAi] = useState(settings.correctWithAi);
+  const [draft, setDraft] = useState<Settings | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const values = draft ?? settings;
+  const {
+    folderPath,
+    yearMonth,
+    timestamps,
+    includeAuthor,
+    correctWithAi,
+    revision: expectedRevision,
+  } = values;
+  const stale = expectedRevision !== settings.revision;
 
-  const invalidate = () => {
-    void utils.log.settings.invalidate({ projectId });
+  const discardDraft = () => {
+    setDraft(null);
+    setFolderError(null);
   };
-  const onError = (error: { data?: { code?: string } | null }) => {
+  const saved = (result: Settings, message: string) => {
+    const project = { projectId: result.projectId };
+    utils.log.settings.setData(project, (previous) =>
+      previous && previous.revision > result.revision ? previous : result,
+    );
+    discardDraft();
+    toast.success(message);
+    void utils.project.get.invalidate(project);
+    return utils.log.settings.invalidate(project);
+  };
+  const onError = (error: {
+    message: string;
+    data?: { code?: string; field?: string } | null;
+  }) => {
+    if (
+      error.data?.code === "BAD_REQUEST" &&
+      error.data.field === "folderPath"
+    ) {
+      setFolderError(error.message);
+      return;
+    }
     toast.error(
       error.data?.code === "CONFLICT"
         ? "The log settings changed. Reload and try again."
         : "Could not update the log settings. Check your access and try again.",
     );
-    invalidate();
+    void utils.log.settings.invalidate({ projectId });
   };
   const enable = api.log.enable.useMutation({
-    onSuccess: () => {
-      toast.success("Log enabled");
-      invalidate();
-      void utils.document.list.invalidate();
-      void utils.folder.tree.invalidate();
-      void utils.project.get.invalidate({ projectId });
+    onSuccess: (result) => {
+      void utils.document.list.invalidate({ projectId: result.projectId });
+      void utils.folder.tree.invalidate({ projectId: result.projectId });
+      return saved(result, "Log enabled");
     },
     onError,
   });
   const update = api.log.update.useMutation({
-    onSuccess: () => {
-      toast.success("Log settings saved");
-      invalidate();
-      void utils.project.get.invalidate({ projectId });
-    },
+    onSuccess: (result) => saved(result, "Log settings saved"),
     onError,
   });
   const disable = api.log.disable.useMutation({
-    onSuccess: () => {
-      toast.success("Log disabled");
-      invalidate();
-      void utils.project.get.invalidate({ projectId });
-    },
+    onSuccess: (result) => saved(result, "Log disabled"),
     onError,
   });
   const busy = enable.isPending || update.isPending || disable.isPending;
+  const locked = !isOwner || busy || stale;
 
   const untracked = new Set(tree.data?.untrackedFolders ?? []);
   const folders = (tree.data?.folders ?? []).filter(
@@ -151,7 +173,17 @@ export function LogSettings({
         </Badge>
       </div>
 
-      {!settings.folderExists ? (
+      {stale ? (
+        <div className="flex flex-col items-start gap-2" role="alert">
+          <p className="text-text-2 m-0 text-[13px]">
+            Log settings changed while you were editing. Loading the latest
+            settings will discard your unsaved changes.
+          </p>
+          <Button variant="outline" disabled={busy} onClick={discardDraft}>
+            Load latest settings
+          </Button>
+        </div>
+      ) : !settings.folderExists ? (
         <p className="text-danger m-0 text-[12px]">
           The configured folder no longer exists. Choose a folder before the
           next entry.
@@ -162,10 +194,18 @@ export function LogSettings({
         <Label htmlFor="log-folder">Target folder</Label>
         <Select
           value={folderPath === "" ? ROOT : folderPath}
-          onValueChange={(value) => setFolderPath(value === ROOT ? "" : value)}
-          disabled={busy || !isOwner}
+          onValueChange={(value) => {
+            setFolderError(null);
+            setDraft({ ...values, folderPath: value === ROOT ? "" : value });
+          }}
+          disabled={locked}
         >
-          <SelectTrigger id="log-folder" className="w-64">
+          <SelectTrigger
+            id="log-folder"
+            className="w-64"
+            aria-invalid={!!folderError}
+            aria-describedby={folderError ? "log-folder-error" : undefined}
+          >
             <SelectValue placeholder="Project root" />
           </SelectTrigger>
           <SelectContent>
@@ -180,6 +220,15 @@ export function LogSettings({
         <p className="text-text-3 m-0 text-[12px]">
           {folderPath === "" ? "Project root" : label(folderPath)}
         </p>
+        {folderError ? (
+          <p
+            id="log-folder-error"
+            className="text-danger m-0 text-[12px]"
+            role="alert"
+          >
+            {folderError}
+          </p>
+        ) : null}
       </div>
 
       {!settings.enabled ? (
@@ -190,11 +239,11 @@ export function LogSettings({
           </p>
           {isOwner ? (
             <Button
-              disabled={busy}
+              disabled={locked}
               onClick={() =>
                 enable.mutate({
                   projectId,
-                  expectedRevision: settings.revision,
+                  expectedRevision,
                   folderPath,
                 })
               }
@@ -210,14 +259,17 @@ export function LogSettings({
       ) : (
         <fieldset
           className="flex flex-col gap-3"
-          disabled={busy || !isOwner}
+          disabled={locked}
           aria-label="Log options"
         >
           <label className="flex items-center gap-2 text-[13px]">
             <input
               type="checkbox"
               checked={yearMonth}
-              onChange={(event) => setYearMonth(event.target.checked)}
+              onChange={(event) => {
+                setFolderError(null);
+                setDraft({ ...values, yearMonth: event.target.checked });
+              }}
             />
             Organize pages by year and month
           </label>
@@ -225,7 +277,9 @@ export function LogSettings({
             <input
               type="checkbox"
               checked={timestamps}
-              onChange={(event) => setTimestamps(event.target.checked)}
+              onChange={(event) =>
+                setDraft({ ...values, timestamps: event.target.checked })
+              }
             />
             Add a timestamp to each update
           </label>
@@ -233,7 +287,9 @@ export function LogSettings({
             <input
               type="checkbox"
               checked={includeAuthor}
-              onChange={(event) => setIncludeAuthor(event.target.checked)}
+              onChange={(event) =>
+                setDraft({ ...values, includeAuthor: event.target.checked })
+              }
             />
             Prefix updates with the submitter&apos;s name
           </label>
@@ -241,18 +297,20 @@ export function LogSettings({
             <input
               type="checkbox"
               checked={correctWithAi}
-              onChange={(event) => setCorrectWithAi(event.target.checked)}
+              onChange={(event) =>
+                setDraft({ ...values, correctWithAi: event.target.checked })
+              }
             />
             Correct updates with AI
           </label>
           {isOwner ? (
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={busy}
+                disabled={locked}
                 onClick={() =>
                   update.mutate({
                     projectId,
-                    expectedRevision: settings.revision,
+                    expectedRevision,
                     folderPath,
                     yearMonth,
                     timestamps,
@@ -265,11 +323,11 @@ export function LogSettings({
               </Button>
               <Button
                 variant="outline"
-                disabled={busy}
+                disabled={locked}
                 onClick={() =>
                   disable.mutate({
                     projectId,
-                    expectedRevision: settings.revision,
+                    expectedRevision,
                   })
                 }
               >

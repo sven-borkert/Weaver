@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_LOG_ENTRY_CHARS } from "@weaver/core/documents/log";
 import { projectRoleAtLeast } from "@weaver/core/roles";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -55,36 +56,35 @@ export default function ProjectLogPage() {
     );
   }
 
-  if (!project.logEnabled)
-    return (
-      <div className="flex w-full flex-col gap-2">
-        <h1 className="text-text m-0 text-[20px] font-semibold">Log</h1>
-        <p className="text-text-3 m-0 text-[13px]">
-          The log is not enabled for this project.
-        </p>
-      </div>
-    );
-
   if (!projectRoleAtLeast(project.myRole, "Editor"))
     return (
       <div className="flex w-full flex-col gap-2">
         <h1 className="text-text m-0 text-[20px] font-semibold">Log</h1>
         <p className="text-text-3 m-0 text-[13px]">
-          You need write access to add log entries.
+          {project.logEnabled
+            ? "You need write access to add log entries."
+            : "The log is not enabled for this project."}
         </p>
       </div>
     );
 
   return (
-    <LogCompose projectId={projectId} aiCorrection={project.logAiCorrection} />
+    <LogCompose
+      key={projectId}
+      projectId={projectId}
+      enabled={project.logEnabled}
+      aiCorrection={project.logAiCorrection}
+    />
   );
 }
 
-export function LogCompose({
+function LogCompose({
   projectId,
+  enabled,
   aiCorrection,
 }: {
   projectId: string;
+  enabled: boolean;
   aiCorrection: boolean;
 }) {
   const utils = api.useUtils();
@@ -94,19 +94,54 @@ export function LogCompose({
     title: string;
   } | null>(null);
   const append = api.log.append.useMutation({
-    onSuccess: (result) => {
+    onSuccess: (result, input) => {
       setText("");
       setLast({ documentId: result.documentId, title: result.title });
       toast.success("Added to the log");
       if (result.correctionWarning)
         toast.warning("Saved without AI correction.");
-      void utils.document.list.invalidate();
-      void utils.folder.tree.invalidate();
-      void utils.project.get.invalidate();
+      const project = { projectId: input.projectId };
+      const page = { ...project, documentId: result.documentId };
+      void utils.document.get.invalidate(page);
+      void utils.document.history.invalidate(page);
+      void utils.document.list.invalidate(project);
+      void utils.folder.tree.invalidate(project);
+      void utils.project.get.invalidate(project);
     },
-    onError: (error) =>
-      toast.error(error.message || "Could not add the log entry."),
+    onError: async (error, input) => {
+      toast.error(error.message || "Could not add the log entry.");
+      if (
+        error.data?.code === "CONFLICT" ||
+        error.data?.code === "PRECONDITION_FAILED"
+      ) {
+        await utils.project.get.invalidate({ projectId: input.projectId });
+      }
+    },
   });
+
+  if (!enabled)
+    return (
+      <div className="flex w-full flex-col gap-2">
+        <h1 className="text-text m-0 text-[20px] font-semibold">Log</h1>
+        <p className="text-text-3 m-0 text-[13px]">
+          The log is not enabled for this project.
+        </p>
+        {text && (
+          <>
+            <Label htmlFor="log-draft">
+              Copy your unsaved update before leaving.
+            </Label>
+            <textarea
+              id="log-draft"
+              readOnly
+              rows={8}
+              value={text}
+              className="border-line bg-surface rounded-lg border p-2 text-[13px]"
+            />
+          </>
+        )}
+      </div>
+    );
 
   const submit = () => {
     const value = text.trim();
@@ -130,7 +165,7 @@ export function LogCompose({
           id="log-entry"
           value={text}
           rows={8}
-          maxLength={20_000}
+          maxLength={MAX_LOG_ENTRY_CHARS}
           disabled={append.isPending}
           placeholder="What happened today?"
           className="border-line bg-surface text-text focus-visible:ring-brand/50 w-full resize-y rounded-lg border p-2 text-[13px] outline-none focus-visible:ring-2"
@@ -143,8 +178,9 @@ export function LogCompose({
           }}
         />
         <p className="text-text-3 m-0 text-[12px]">
-          {text.length.toLocaleString("en-US")} / 20,000 characters · Markdown
-          is supported · Ctrl/Cmd+Enter to add
+          {text.length.toLocaleString("en-US")} /{" "}
+          {MAX_LOG_ENTRY_CHARS.toLocaleString("en-US")} characters · Markdown is
+          supported · Ctrl/Cmd+Enter to add
         </p>
         {aiCorrection ? (
           <p className="text-text-3 m-0 text-[12px]">

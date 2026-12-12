@@ -614,20 +614,20 @@ The Input page is [`wiki/_components/WikiInputScreen.tsx`](<../apps/web/src/app/
 `wiki.input` router; the sidebar link depends on `project.get`'s `wikiEnabled`. Runs reach the bell and Activity through
 [`backgroundWork/wikiSource.ts`](../packages/core/src/services/backgroundWork/wikiSource.ts) (`PersonalWorkKind.wiki`).
 
-Project log: `ProjectLogSettings` (1:1 per project, integer revision CAS) is read and written by
-[`projectLog.ts`](../packages/core/src/services/projectLog.ts) through the `log` tRPC router
-([`routers/log.ts`](../apps/web/src/server/api/routers/log.ts)): Owners enable with a target document
-folder and four options (`yearMonth`, `timestamps`, `includeAuthor`, `correctWithAi`); Maintainers
-read the card; Editors append. `ProjectLogDay` maps each local `YYYY-MM-DD` to its day document, so
-renames and moves are followed and a deleted page is recreated. `appendProjectLogEntry` resolves or
-creates `Log YYYY-MM-DD` (`<target>/YYYY/MM/` or flat, slug `log-YYYY-MM-DD`) under the project Git
-lock, formats the entry through [`documents/log.ts`](../packages/core/src/documents/log.ts) and
-writes through `writeDocumentInRepo`. `correctWithAi` runs one Assistant-route completion
-([`projectLogAi.ts`](../packages/core/src/services/projectLogAi.ts)); a missing route or provider
-failure saves the original with a warning. The sidebar Log link depends on `project.get`'s
-`logEnabled` and an Editor role; the compose page is
-[`log/page.tsx`](<../apps/web/src/app/(workspace)/projects/[projectId]/log/page.tsx>) and the settings
-card is [`LogCard.tsx`](<../apps/web/src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.tsx>).
+The [project log router](../apps/web/src/server/api/routers/log.ts) delegates to
+[`projectLog.ts`](../packages/core/src/services/projectLog.ts). Owners configure the target folder and
+options in [`LogCard.tsx`](<../apps/web/src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.tsx>).
+Maintainers can read the settings. Writes check membership and the draft's `ProjectLogSettings`
+revision under lock. Editors and above see [Log](<../apps/web/src/app/(workspace)/projects/[projectId]/log/page.tsx>)
+when `project.get` returns `logEnabled`.
+
+[`logEntry.ts`](../packages/core/src/documents/logEntry.ts) parses each entry separately.
+Optional [AI correction](../packages/core/src/services/projectLogAi.ts) runs before the Git lock
+and falls back to the original with a warning. Under the lock, `appendProjectLogEntry` verifies the
+settings revision and writes through `writeDocumentInRepo`. [`projectLogDay.ts`](../packages/core/src/services/projectLogDay.ts)
+matches local dates to committed document IDs, repairs stale paths and adopts unclaimed
+`Log YYYY-MM-DD` pages in the [configured layout](../packages/core/src/documents/log.ts).
+A failed `ProjectLogDay` update after commit emits `content.projection.failed` and preserves success.
 
 Optional external login uses request-scoped provider loading in
 [`packages/auth/src/oidc.ts`](../packages/auth/src/oidc.ts) and guarded token/JWKS

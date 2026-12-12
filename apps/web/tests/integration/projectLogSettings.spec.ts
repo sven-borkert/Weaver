@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_FOLDER_DEPTH } from "@weaver/core/documents/paths";
+import { toOrganizationRole } from "@weaver/core/roles";
+import { lockProjectMembershipWrites } from "@weaver/core/services/projectMembers";
 import {
   addMembership,
   callerFor,
+  getPrisma,
   makeProject,
   makeUser,
   resetDb,
@@ -138,6 +142,135 @@ describe("project log settings", () => {
       expect(reserved.cause).toMatchObject({
         details: { field: "folderPath" },
       });
+    },
+    TIMEOUT,
+  );
+
+  it.each(["enable", "update", "disable"] as const)(
+    "rechecks ownership after a concurrent demotion before %s",
+    async (operation) => {
+      const { project, owner } = await setup();
+      const db = getPrisma();
+      const projectId = project.id;
+      const other = await makeUser("User", "demoted-owner");
+      await addMembership(projectId, other.id, "Owner");
+      const caller = callerFor(other);
+      const initial =
+        operation === "enable"
+          ? await owner.log.settings({ projectId })
+          : await owner.log.enable({
+              projectId,
+              expectedRevision: 0,
+              folderPath: "",
+            });
+      const input = { projectId, expectedRevision: initial.revision };
+      const write = {
+        enable: () => caller.log.enable({ ...input, folderPath: "" }),
+        update: () => caller.log.update({ ...input, correctWithAi: true }),
+        disable: () => caller.log.disable(input),
+      };
+      let outcome!: Promise<unknown>;
+      await db.$transaction(async (tx) => {
+        await lockProjectMembershipWrites(tx, projectId);
+        await tx.member.updateMany({
+          where: { userId: other.id },
+          data: { role: toOrganizationRole("Editor") },
+        });
+        outcome = write[operation]().catch((error: unknown) => error);
+        await vi.waitFor(
+          async () => {
+            const [row] = await tx.$queryRaw<{ waiting: boolean }[]>`
+              SELECT EXISTS (
+                SELECT 1 FROM pg_locks WHERE NOT granted
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+              ) AS waiting`;
+            expect(row?.waiting).toBe(true);
+          },
+          { timeout: 2_000, interval: 10 },
+        );
+      });
+      await expect(outcome).resolves.toMatchObject({ code: "FORBIDDEN" });
+      await expect(owner.log.settings({ projectId })).resolves.toEqual(initial);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "reserves two folder levels only when year and month are enabled",
+    async () => {
+      const { project, owner } = await setup();
+      const projectId = project.id;
+      const path: string[] = [];
+      for (let i = 0; i < MAX_FOLDER_DEPTH; i++) {
+        const name = `level-${i}`;
+        await owner.folder.create({ projectId, parentPath: path, name });
+        path.push(name);
+      }
+      const nested = path.slice(0, -2).join("/");
+      const tooDeep = path.slice(0, -1).join("/");
+      const deepest = path.join("/");
+      const invalid = {
+        code: "BAD_REQUEST",
+        cause: { details: { field: "folderPath" } },
+      };
+      await expect(
+        owner.log.enable({
+          projectId,
+          expectedRevision: 0,
+          folderPath: tooDeep,
+        }),
+      ).rejects.toMatchObject(invalid);
+      const enabled = await owner.log.enable({
+        projectId,
+        expectedRevision: 0,
+        folderPath: nested,
+      });
+      const input = { projectId, expectedRevision: enabled.revision };
+      await expect(
+        owner.log.update({ ...input, folderPath: tooDeep }),
+      ).rejects.toMatchObject(invalid);
+      const flat = await owner.log.update({
+        ...input,
+        folderPath: deepest,
+        yearMonth: false,
+      });
+      await expect(
+        owner.log.update({
+          projectId,
+          expectedRevision: flat.revision,
+          yearMonth: true,
+        }),
+      ).rejects.toMatchObject(invalid);
+      const disabled = await owner.log.disable({
+        projectId,
+        expectedRevision: flat.revision,
+      });
+      const reenabled = await owner.log.enable({
+        projectId,
+        expectedRevision: disabled.revision,
+        folderPath: deepest,
+      });
+      expect(reenabled).toMatchObject({
+        folderPath: deepest,
+        yearMonth: false,
+      });
+      const organized = await owner.log.update({
+        projectId,
+        expectedRevision: reenabled.revision,
+        folderPath: nested,
+        yearMonth: true,
+      });
+      const off = await owner.log.disable({
+        projectId,
+        expectedRevision: organized.revision,
+      });
+      await expect(
+        owner.log.enable({
+          projectId,
+          expectedRevision: off.revision,
+          folderPath: tooDeep,
+        }),
+      ).rejects.toMatchObject(invalid);
     },
     TIMEOUT,
   );

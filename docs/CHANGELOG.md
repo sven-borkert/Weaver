@@ -2,6 +2,15 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.252] - 2026-12-12
+
+### Fixed
+
+- Project Log preserves bracketed status updates such as `[14:30]: restart` and fenced code. If an AI correction cannot be saved, Weaver keeps the original update and shows a warning.
+- Log entries follow moved pages even when the document index is stale. Renaming a page to another date no longer combines the two days. A failed day-index update after a successful Git commit no longer prompts a duplicate submission.
+- Log settings check the Owner's current role, protect drafts from conflicting edits and reserve enough folder levels for the year and month. Pending submissions stop if the log is disabled or its settings change.
+- The confirmation link opens the updated day page and history even when the page was viewed moments earlier.
+
 ## [0.1.251] - 2026-12-12
 
 ### Added
