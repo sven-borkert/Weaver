@@ -92,13 +92,13 @@ never fail the submission.
 ## Tests
 
 ```sh
-pnpm --filter @weaver/core exec vitest run src/documents/log.test.ts src/services/projectLogAi.test.ts
+pnpm --filter @weaver/core test
 pnpm test:integration apps/web/tests/integration/projectLogSettings.spec.ts apps/web/tests/integration/projectLogAppend.spec.ts
-pnpm --filter @weaver/web exec vitest run -c vitest.config.ts \
-  "src/app/(workspace)/_components/ProjectSections.test.tsx" \
-  "src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.test.tsx" \
-  "src/app/(workspace)/projects/[projectId]/settings/page.test.tsx" \
-  "src/app/(workspace)/projects/[projectId]/log/page.test.tsx"
+pnpm exec vitest run -c apps/web/vitest.config.ts \
+  'apps/web/src/app/(workspace)/_components/ProjectSections.test.tsx' \
+  'apps/web/src/app/(workspace)/projects/[projectId]/settings/_components/LogCard.test.tsx' \
+  'apps/web/src/app/(workspace)/projects/[projectId]/settings/page.test.tsx' \
+  'apps/web/src/app/(workspace)/projects/[projectId]/log/page.test.tsx'
 ```
 
 Full integration/e2e remains Tier 3 (ask first, `RUN_FULL_TESTS=1`).
