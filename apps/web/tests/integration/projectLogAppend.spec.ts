@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openProjectRepo } from "@weaver/git-store";
+import { appendProjectLogEntry } from "@weaver/core/services/projectLog";
 import { parseDocumentFile } from "@weaver/core/documents/frontmatter";
 import { parseDocumentBody } from "@weaver/core/editor/markdown";
 import * as projectGitRemoteJobs from "@weaver/core/services/projectGitRemoteJobs";
@@ -11,7 +12,9 @@ import {
   makeProject,
   makeUser,
   resetDb,
+  securityContextFor,
   seedTestLlmRouting,
+  testEncryptionKeys,
 } from "./_harness";
 
 const TIMEOUT = 60_000;
@@ -236,14 +239,18 @@ describe("project log append", () => {
   it("falls back when the correction fails document or relative image validation", async () => {
     const { append, projectId } = await setupCorrection();
     for (const src of ["/invalid.png", "../../outside.png"]) {
-      const result = await append("Original", () => `![diagram](${src})`);
+      const result = await append(
+        "Original notes about the new server room layout today",
+        () =>
+          `Original notes about the new server room layout today ![](${src})`,
+      );
       expect(result).toMatchObject({
         corrected: false,
         correctionWarning: true,
       });
       const { parsed } = await readDayDocument(projectId, result.documentPath);
       expect(parsed.body).toContain("Original");
-      expect(parsed.body).not.toContain("diagram");
+      expect(parsed.body).not.toContain("png");
     }
   });
 
@@ -688,13 +695,13 @@ describe("project log append", () => {
     "AI correction uses the corrected text and records usage",
     async () => {
       const { append, projectId } = await setupCorrection();
-      const result = await append("teh entry", () => "Corrected entry.");
+      const result = await append("teh entry", () => "The entry.");
       expect(result).toMatchObject({
         corrected: true,
         correctionWarning: false,
       });
       const { parsed } = await readDayDocument(projectId, result.documentPath);
-      expect(parsed.body).toContain("Corrected entry.");
+      expect(parsed.body).toContain("The entry.");
       expect(parsed.body).not.toContain("teh entry");
       const usage = await getPrisma().aiUsage.findFirst({
         where: { projectId, operation: "log.correct_entry" },
@@ -703,6 +710,144 @@ describe("project log append", () => {
     },
     TIMEOUT,
   );
+
+  it("keeps the original when the reply is not a correction", async () => {
+    const { append, projectId } = await setupCorrection();
+    const result = await append(
+      "Restarted the databse",
+      () => "I'm sorry, but I can't help with that request.",
+    );
+    expect(result).toMatchObject({ corrected: false, correctionWarning: true });
+    const { parsed } = await readDayDocument(projectId, result.documentPath);
+    expect(parsed.body).toContain("Restarted the databse");
+  });
+
+  it("corrects an entry that contains a status line", async () => {
+    const { append, projectId } = await setupCorrection();
+    const result = await append(
+      "[14:30]: restart\n\nTeh server is back.",
+      () => "[14:30]: restart\n\nThe server is back.",
+    );
+    expect(result.corrected).toBe(true);
+    const { parsed } = await readDayDocument(projectId, result.documentPath);
+    expect(parsed.body).toContain(
+      "\\[14:30\\]: restart\n\nThe server is back.",
+    );
+  });
+
+  it("does not call the provider for an entry too long to correct", async () => {
+    const { append } = await setupCorrection();
+    const reply = vi.fn(() => "unused");
+    const result = await append("long entry ".repeat(1_800), reply);
+    expect(result).toMatchObject({ corrected: false, correctionWarning: true });
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing when the connection closes during the correction", async () => {
+    const { project, ownerCaller, editor } = await setup({ yearMonth: false });
+    await seedTestLlmRouting();
+    const projectId = project.id;
+    const { revision } = await ownerCaller.log.settings({ projectId });
+    await ownerCaller.log.update({
+      projectId,
+      expectedRevision: revision,
+      correctWithAi: true,
+    });
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      throw new DOMException("Aborted", "AbortError");
+    });
+    await expect(
+      appendProjectLogEntry(
+        getPrisma(),
+        logEntry(projectId, "Original"),
+        {
+          ...securityContextFor(editor),
+          name: "Editor",
+          email: editor.email,
+        },
+        { ring: testEncryptionKeys(), fetchImpl, signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(await getPrisma().document.count({ where: { projectId } })).toBe(0);
+  });
+
+  it("keeps earlier entries as stored and separates adjacent lists", async () => {
+    const { editorCaller, ownerCaller, project } = await setup({
+      yearMonth: false,
+    });
+    const projectId = project.id;
+    const { revision } = await ownerCaller.log.settings({ projectId });
+    await ownerCaller.log.update({
+      projectId,
+      expectedRevision: revision,
+      timestamps: false,
+    });
+    const bodies: string[] = [];
+    for (const text of [
+      "1. stop service\n2. patch",
+      "1. start service",
+      "Mail bob@example.com",
+      "1. verify",
+    ]) {
+      const result = await editorCaller.log.append(logEntry(projectId, text));
+      const { parsed } = await readDayDocument(projectId, result.documentPath);
+      bodies.push(parsed.body);
+    }
+    for (const [index, body] of bodies.slice(1).entries())
+      expect(body.startsWith(bodies[index]!.trimEnd())).toBe(true);
+    expect(bodies[1]).toContain(
+      "1. stop service\n2. patch\n\n---\n\n1. start service",
+    );
+  });
+
+  it("names a folder outside Git that blocks the day folder, before any AI call", async () => {
+    const { append, projectId, ownerCaller, revision } =
+      await setupCorrection();
+    await ownerCaller.log.update({
+      projectId,
+      expectedRevision: revision,
+      folderPath: "",
+      yearMonth: true,
+    });
+    const year = today().slice(0, 4);
+    await ownerCaller.folder.create({
+      projectId,
+      parentPath: [],
+      name: year,
+      untracked: true,
+    });
+    const reply = vi.fn(() => "unused");
+    const failure = await expectFailure(append("Original", reply));
+    expect(failure.code).toBe("PRECONDITION_FAILED");
+    expect(failure.message).toContain(`"${year}"`);
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("drops the day row of a deleted page even when the append then fails", async () => {
+    const { editorCaller, ownerCaller, project } = await setup({
+      yearMonth: false,
+    });
+    const projectId = project.id;
+    const entry = logEntry(projectId, "First");
+    const first = await editorCaller.log.append(entry);
+    await editorCaller.document.delete({
+      projectId,
+      documentId: first.documentId,
+    });
+    await ownerCaller.folder.rename({
+      projectId,
+      path: ["logs"],
+      name: "journal",
+    });
+    const failure = await expectFailure(editorCaller.log.append(entry));
+    expect(failure.code).toBe("PRECONDITION_FAILED");
+    expect(
+      await getPrisma().projectLogDay.count({ where: { projectId } }),
+    ).toBe(0);
+  });
 
   it(
     "AI failure saves the original",

@@ -1,4 +1,7 @@
-import { MAX_LOG_ENTRY_CHARS } from "@weaver/core/documents/log";
+import {
+  MAX_LOG_ENTRY_CHARS,
+  normalizeLogText,
+} from "@weaver/core/documents/log";
 import { z } from "zod";
 
 export const logProjectInput = z.object({ projectId: z.uuid() });
@@ -31,7 +34,10 @@ export const updateProjectLogSettingsInput = logRevisionInput
 
 export const logAppendInput = z.object({
   projectId: z.uuid(),
-  text: z.string().trim().min(1).max(MAX_LOG_ENTRY_CHARS),
+  text: z
+    .string()
+    .transform(normalizeLogText)
+    .pipe(z.string().min(1).max(MAX_LOG_ENTRY_CHARS)),
   localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   localTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
 });

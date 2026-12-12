@@ -6,10 +6,15 @@ import type {
   PrismaClient,
   ProjectLogSettings,
 } from "@weaver/db/client";
-import type { ProjectRepoWriter } from "@weaver/git-store";
+import { openProjectRepo, type ProjectRepoWriter } from "@weaver/git-store";
 
 import { emitDiagnostic } from "../diagnostics/writer";
-import { isValidLogDate, logDayFolder, logPageTitle } from "../documents/log";
+import {
+  isValidLogDate,
+  logDayFolder,
+  logPageTitle,
+  normalizeLogText,
+} from "../documents/log";
 import { parseLogEntry } from "../documents/logEntry";
 import { assertSafeSegments, MAX_FOLDER_DEPTH } from "../documents/paths";
 import { parseDocumentBody } from "../editor/markdown";
@@ -26,7 +31,8 @@ import { assertProjectRole } from "./projectAccess";
 import { correctLogEntry } from "./projectLogAi";
 import { recordLogDay, resolveLogDay } from "./projectLogDay";
 import { lockProjectMembershipWrites } from "./projectMembers";
-import { withExistingProjectRepoReader, withProjectRepo } from "./projectRepo";
+import { withProjectRepo } from "./projectRepo";
+import { untrackedFolderExists } from "./untrackedDocuments";
 
 type Actor = UserSecurityContext;
 
@@ -102,11 +108,42 @@ async function guarded(
   if (count === 0) throw stale();
 }
 
+const SETTINGS_LOCK_MS = 10_000;
+
+/** Membership changes and merging pulls can hold the locks this waits for. */
+async function settingsTransaction<T>(
+  db: PrismaClient,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  try {
+    return await db.$transaction(fn, {
+      maxWait: SETTINGS_LOCK_MS,
+      timeout: 3 * SETTINGS_LOCK_MS,
+    });
+  } catch (error) {
+    const { code, meta } = (error ?? {}) as {
+      code?: string;
+      meta?: { driverAdapterError?: { cause?: { originalCode?: string } } };
+    };
+    if (
+      code === "P2028" ||
+      meta?.driverAdapterError?.cause?.originalCode === "55P03"
+    )
+      throw new CoreError(
+        "CONFLICT",
+        "The project is busy. Wait a moment and try again.",
+        { retryable: true, reason: "BUSY" },
+      );
+    throw error;
+  }
+}
+
 async function lockSettingsForOwner(
   tx: Prisma.TransactionClient,
   actor: Actor,
   projectId: string,
 ): Promise<void> {
+  await tx.$queryRaw`SELECT set_config('lock_timeout', ${String(SETTINGS_LOCK_MS)}, true)`;
   await lockProjectMembershipWrites(tx, projectId.toLowerCase());
   await tx.$queryRaw`SELECT 1 FROM "ProjectLogSettings" WHERE "projectId" = ${projectId}::uuid FOR UPDATE`;
   await requireRole(tx, actor, projectId, "Owner", true);
@@ -123,16 +160,21 @@ async function requireRow(
   return row;
 }
 
+/** Committed folders, read without the project lock. */
+async function trackedFolders(projectId: string): Promise<string[]> {
+  const repo = await openProjectRepo(projectId);
+  return repo
+    ? listScopeDirsAt(repo, "documents", await repo.resolveHead())
+    : [];
+}
+
 async function folderExists(
   projectId: string,
   folderPath: string,
 ): Promise<boolean> {
-  if (folderPath === "") return true;
-  const dirs = await withExistingProjectRepoReader(projectId, async (repo) => {
-    const head = await repo.resolveHead();
-    return listScopeDirsAt(repo, "documents", head);
-  });
-  return dirs?.includes(folderPath) === true;
+  return (
+    folderPath === "" || (await trackedFolders(projectId)).includes(folderPath)
+  );
 }
 
 async function assertLogFolder(
@@ -218,7 +260,7 @@ export async function enableProjectLog(
   await requireRole(db, actor, input.projectId, "Owner", true);
   await assertLogFolder(input.projectId, input.folderPath);
   const now = new Date();
-  await db.$transaction(async (tx) => {
+  await settingsTransaction(db, async (tx) => {
     await lockSettingsForOwner(tx, actor, input.projectId);
     const existing = await tx.projectLogSettings.findUnique({
       where: { projectId: input.projectId },
@@ -249,9 +291,8 @@ export async function enableProjectLog(
       enabledAt: now,
     });
   });
-  const result = await currentView(db, input.projectId);
-  changed(input.projectId, "enabled", result.revision);
-  return result;
+  changed(input.projectId, "enabled", input.expectedRevision + 1);
+  return currentView(db, input.projectId);
 }
 
 export async function updateProjectLogSettings(
@@ -278,32 +319,32 @@ export async function updateProjectLogSettings(
     input.folderPath !== existing.folderPath
   )
     await assertLogFolder(input.projectId, input.folderPath);
-  await db.$transaction(async (tx) => {
+  const updated = await settingsTransaction(db, async (tx) => {
     await lockSettingsForOwner(tx, actor, input.projectId);
     const row = await requireRow(tx, input.projectId, input.expectedRevision);
     const folderPath = input.folderPath ?? row.folderPath;
     const yearMonth = input.yearMonth ?? row.yearMonth;
     if (folderPath !== row.folderPath || yearMonth !== row.yearMonth)
       assertLogFolderDepth(folderPath, yearMonth);
-    await guarded(tx, input.projectId, input.expectedRevision, {
-      ...(input.folderPath !== undefined
-        ? { folderPath: input.folderPath }
-        : {}),
-      ...(input.yearMonth !== undefined ? { yearMonth: input.yearMonth } : {}),
-      ...(input.timestamps !== undefined
-        ? { timestamps: input.timestamps }
-        : {}),
-      ...(input.includeAuthor !== undefined
-        ? { includeAuthor: input.includeAuthor }
-        : {}),
-      ...(input.correctWithAi !== undefined
-        ? { correctWithAi: input.correctWithAi }
-        : {}),
-    });
+    const next = {
+      folderPath,
+      yearMonth,
+      timestamps: input.timestamps ?? row.timestamps,
+      includeAuthor: input.includeAuthor ?? row.includeAuthor,
+      correctWithAi: input.correctWithAi ?? row.correctWithAi,
+    };
+    // A new revision would stop appends in flight and drafts of other Owners.
+    if (
+      (Object.keys(next) as (keyof typeof next)[]).every(
+        (key) => next[key] === row[key],
+      )
+    )
+      return false;
+    await guarded(tx, input.projectId, input.expectedRevision, next);
+    return true;
   });
-  const result = await currentView(db, input.projectId);
-  changed(input.projectId, "settings", result.revision);
-  return result;
+  if (updated) changed(input.projectId, "settings", input.expectedRevision + 1);
+  return currentView(db, input.projectId);
 }
 
 export async function disableProjectLog(
@@ -312,16 +353,15 @@ export async function disableProjectLog(
   input: { projectId: string; expectedRevision: number },
 ): Promise<ProjectLogSettingsView> {
   await requireRole(db, actor, input.projectId, "Owner", true);
-  await db.$transaction(async (tx) => {
+  await settingsTransaction(db, async (tx) => {
     await lockSettingsForOwner(tx, actor, input.projectId);
     await requireRow(tx, input.projectId, input.expectedRevision);
     await guarded(tx, input.projectId, input.expectedRevision, {
       enabled: false,
     });
   });
-  const result = await currentView(db, input.projectId);
-  changed(input.projectId, "disabled", result.revision);
-  return result;
+  changed(input.projectId, "disabled", input.expectedRevision + 1);
+  return currentView(db, input.projectId);
 }
 
 export type ProjectLogAppendInput = {
@@ -364,6 +404,60 @@ async function enabledSettings(
   return settings;
 }
 
+function missingLogFolder(): CoreError {
+  return new CoreError(
+    "PRECONDITION_FAILED",
+    "The log folder is missing; an Owner must choose a new one",
+  );
+}
+
+async function assertFolderNotOutsideGit(
+  db: PrismaClient,
+  projectId: string,
+  segments: string[],
+): Promise<void> {
+  if (await untrackedFolderExists(db, projectId, segments))
+    throw new CoreError(
+      "PRECONDITION_FAILED",
+      `The log needs the folder "${segments.join("/")}", but a folder kept out of Git has that name. Rename that folder, or ask an Owner to change the log's folder settings.`,
+    );
+}
+
+/** Refuses a day that cannot get a page, before a correction is paid for. */
+async function assertDayFolderAvailable(
+  db: PrismaClient,
+  settings: ProjectLogSettings,
+  date: string,
+): Promise<void> {
+  const { projectId, folderPath, yearMonth } = settings;
+  const row = await db.projectLogDay.findUnique({
+    where: { projectId_date: { projectId, date } },
+    select: { id: true },
+  });
+  if (row) return;
+  const tracked = new Set(await trackedFolders(projectId));
+  if (folderPath && !tracked.has(folderPath)) throw missingLogFolder();
+  const folder = logDayFolder(folderPath, date, yearMonth);
+  for (let length = 1; length <= folder.length; length++) {
+    const segments = folder.slice(0, length);
+    if (!tracked.has(segments.join("/")))
+      await assertFolderNotOutsideGit(db, projectId, segments);
+  }
+}
+
+// Both lists would read back as one, renumbering the new entry.
+function needsDivider(
+  last: JSONContent | undefined,
+  first: JSONContent | undefined,
+): boolean {
+  const lists = ["bulletList", "taskList", "orderedList"];
+  return (
+    lists.includes(last?.type ?? "") &&
+    lists.includes(first?.type ?? "") &&
+    (last?.type === "orderedList") === (first?.type === "orderedList")
+  );
+}
+
 async function ensureDayFolders(
   db: PrismaClient,
   repo: ProjectRepoWriter,
@@ -377,6 +471,7 @@ async function ensureDayFolders(
   for (let i = 0; i < folder.length; i++) {
     const segments = folder.slice(0, i + 1);
     if (await repo.fileExistsInWorktree(segments.join("/"))) continue;
+    await assertFolderNotOutsideGit(db, projectId, segments);
     await stageFolderInRepo(
       db,
       repo,
@@ -401,7 +496,7 @@ export async function appendProjectLogEntry(
   actor: EnrichedActor,
   deps: {
     ring: EncryptionKeyRing | null;
-    fetchImpl?: typeof fetch;
+    fetchImpl: typeof fetch;
     signal?: AbortSignal;
   },
 ): Promise<ProjectLogAppendResult> {
@@ -422,24 +517,33 @@ export async function appendProjectLogEntry(
     });
 
   const entry = {
-    text: input.text.trim(),
+    text: normalizeLogText(input.text),
     localTime: input.localTime,
     authorName: documentAuthorForContent(actor).name,
     timestamps: settings.timestamps,
     includeAuthor: settings.includeAuthor,
   };
   const original = parseLogEntry(entry);
+  const checkRequest = async () => {
+    // The browser keeps the draft after a lost connection, so saving here would duplicate it.
+    if (deps.signal?.aborted)
+      throw new CoreError(
+        "CONFLICT",
+        "The request was cancelled before the entry was saved",
+      );
+    await enabledSettings(db, projectId, settings.revision);
+  };
+  if (settings.correctWithAi)
+    await assertDayFolderAvailable(db, settings, localDate);
   const correction = settings.correctWithAi
     ? await correctLogEntry(db, projectId, entry.text, deps)
     : null;
-  const checkSettings = async () => {
-    await enabledSettings(db, projectId, settings.revision);
-  };
+  if (correction) await checkRequest();
 
   const { written, corrected } = await withProjectRepo(
     projectId,
     async (repo) => {
-      await checkSettings();
+      await checkRequest();
       const folder = logDayFolder(
         settings.folderPath,
         localDate,
@@ -457,17 +561,14 @@ export async function appendProjectLogEntry(
           settings.folderPath &&
           !(await repo.fileExistsInWorktree(settings.folderPath))
         )
-          throw new CoreError(
-            "PRECONDITION_FAILED",
-            "The log folder is missing; an Owner must choose a new one",
-          );
+          throw missingLogFolder();
         await ensureDayFolders(
           db,
           repo,
           projectId,
           folder,
           actor,
-          checkSettings,
+          checkRequest,
         );
       }
 
@@ -500,8 +601,17 @@ export async function appendProjectLogEntry(
               kind: "markdown",
               contentJson: {
                 type: "doc",
-                content: [...previous, ...(blocks.content ?? [])],
+                content: [
+                  ...previous,
+                  ...(needsDivider(previous.at(-1), blocks.content?.[0])
+                    ? [{ type: "horizontalRule" }]
+                    : []),
+                  ...(blocks.content ?? []),
+                ],
               },
+              ...(target && {
+                preserve: { body: target.body, blocks: previous.length },
+              }),
             },
           },
           actor,
@@ -509,7 +619,7 @@ export async function appendProjectLogEntry(
             operation: request.kind,
             beforeCommit: async () => {
               committing = true;
-              await checkSettings();
+              await checkRequest();
             },
           },
         );
@@ -518,10 +628,7 @@ export async function appendProjectLogEntry(
       let written;
       try {
         const blocks = correction?.corrected
-          ? parseLogEntry(
-              { ...entry, text: correction.text },
-              { allowLiteralFallback: false },
-            )
+          ? parseLogEntry({ ...entry, text: correction.text })
           : original;
         written = await write(blocks);
       } catch (error) {

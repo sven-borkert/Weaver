@@ -79,18 +79,74 @@ describe("parseLogEntry", () => {
     expect(saved).toContain("\\[build\\]: failed\n\n\\[build\\]: fixed");
   });
 
-  it("rejects invisible model output even with visible metadata", () => {
-    expect(() =>
-      parseLogEntry(
-        { ...defaults, text: "[build]: successful" },
-        { allowLiteralFallback: false },
-      ),
-    ).toThrow(
-      expect.objectContaining({
-        code: "BAD_REQUEST",
-        details: { field: "text" },
+  const stored = (text: string) =>
+    serializeDocumentBody(
+      parseLogEntry({
+        ...defaults,
+        text,
+        timestamps: false,
+        includeAuthor: false,
       }),
     );
+
+  it.each([
+    [
+      "- [api]: ok\n- [db]: degraded",
+      "- \\[api\\]: ok\n- \\[db\\]: degraded\n",
+    ],
+    ["- deploy\n  - [api]: ok", "- deploy\n  - \\[api\\]: ok\n"],
+    ["- deploy\n\n  [api]: ok", "- deploy\n\n  \\[api\\]: ok\n"],
+    ["> status\n>\n> [api]: ok", "> status\n>\n> \\[api\\]: ok\n"],
+    ["> [api]: ok", "> \\[api\\]: ok\n"],
+  ])("keeps a nested status line: %j", (text, expected) => {
+    expect(stored(text)).toBe(expected);
+  });
+
+  it.each([
+    [
+      "[deploy]: done\n\nDetails: [deploy](https://ci.example.com/run/42)",
+      "\\[deploy\\]: done\n\nDetails: [deploy](https://ci.example.com/run/42)\n",
+    ],
+    [
+      "Use `[x]` for done.\n\n[x]: shipped",
+      "Use `[x]` for done.\n\n\\[x\\]: shipped\n",
+    ],
+    [
+      "[14:30]: restart\n[14:30]: all services back up",
+      "\\[14:30\\]: restart\n\\[14:30\\]: all services back up\n",
+    ],
+    [
+      "The [api] is fine\n\n[api]: ok",
+      "The \\[api\\] is fine\n\n\\[api\\]: ok\n",
+    ],
+  ])("keeps a status line whose label is repeated: %j", (text, expected) => {
+    expect(stored(text)).toBe(expected);
+  });
+
+  it("keeps a closing checklist and reference links beside definitions", () => {
+    expect(stored("[14:30]: restart\n\n- [x] verify\n- [ ] cleanup")).toBe(
+      "\\[14:30\\]: restart\n\n- [x] verify\n- [ ] cleanup\n",
+    );
+    expect(
+      stored("See [docs]\n\n[docs]: https://example.com\n\n- [x] verify"),
+    ).toBe("See [docs](https://example.com)\n\n- [x] verify\n");
+  });
+
+  it("keeps the structure given by the first line's indentation", () => {
+    expect(stored("\n  - a\n  - b\n  - c")).toBe("- a\n- b\n- c\n");
+    expect(stored("    one\n    two")).toBe("```\none\ntwo\n```\n");
+  });
+
+  it("removes invisible control characters and names the one it refuses", () => {
+    expect(stored("Agenda\u000BItem one")).toBe("Agenda\nItem one\n");
+    expect(stored("tests passed \u001b[32mOK\u001b[0m")).toBe(
+      "tests passed OK\n",
+    );
+    expect(() => stored("bad\u0000text")).toThrow("null character");
+  });
+
+  it("refuses an entry that would not read back as a valid page", () => {
+    expect(() => stored("- deploy\n  - ")).toThrow("unsupported Markdown");
   });
 
   it.each([

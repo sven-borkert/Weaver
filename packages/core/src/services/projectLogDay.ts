@@ -79,7 +79,11 @@ async function projectedPage(
     documentId,
     hintPath,
   );
-  if (!repaired) return null;
+  if (!repaired) {
+    // Otherwise every append repeats the repair scan until a page is written.
+    await db.projectLogDay.deleteMany({ where: { projectId, documentId } });
+    return null;
+  }
   if (candidate?.path === repaired.path) return candidate;
   const page = await readPage(repo, repaired.path);
   return page?.documentId === documentId ? page : null;

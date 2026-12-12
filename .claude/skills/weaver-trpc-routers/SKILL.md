@@ -94,7 +94,7 @@ weaver-database (schema/migrations/soft delete), weaver-testing (caller harness,
 
 ## Complete router inventory and transport policy
 
-`root.ts` registers _meta, account, project, projectMember, document, review, reviewerGroup, folder, table, tableFolder, search, graph, knowledge, llm, assistant, apiKey, oauthConsent, diagnostics, ingestion, projectApiKey, and remoteInstance (Admin registry of peer Weaver instances — `list/create/update/delete/test`; plus authed user procedures `listForUser`, `connect`/`disconnect`, `targets`/`targetFolders`, and `sendDocument`/`sendTable`, which drive the "Send to another Weaver…" dialog). Keep this inventory aligned with the registry when adding areas.
+`root.ts` registers _meta, account, adminProject, apiKey, appearance, artifact, assistant, backgroundWork, dashboard, diagnostics, document, exam, externalMcp, folder, graph, ingestion, ingestionAdmin, knowledge, llm, log, oauthConsent, oidc, project, projectApiKey, projectGitRemote, projectMember, review, reviewerGroup, scheduledTask, search, table, tableFolder, user, wiki, and remoteInstance (Admin registry of peer Weaver instances — `list/create/update/delete/test`; plus authed user procedures `listForUser`, `connect`/`disconnect`, `targets`/`targetFolders`, and `sendDocument`/`sendTable`, which drive the "Send to another Weaver…" dialog). Keep this inventory aligned with the registry when adding areas.
 
 Production 5xx responses use a generic message and omit stack and internal cause metadata. The HTTP adapter always logs internal failures; expected error chatter remains development-only. Request IDs correlate tRPC diagnostic events. Public procedures have diagnostics without artificial latency.
 

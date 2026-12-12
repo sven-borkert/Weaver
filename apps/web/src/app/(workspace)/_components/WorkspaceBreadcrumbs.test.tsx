@@ -189,6 +189,17 @@ describe("WorkspaceBreadcrumbs", () => {
     expect(html).not.toContain("Tables");
   });
 
+  it("renders the active project and Log for the log route", () => {
+    mocked.pathname = "/projects/project-1/log";
+    mocked.params = { projectId: "project-1" };
+
+    const html = renderBreadcrumbs();
+
+    expect(html).toContain('href="/projects/project-1"');
+    expect(html).toContain("Log");
+    expect(html).not.toContain("Documents");
+  });
+
   it("renders the active project and Tasks for the tasks route", () => {
     mocked.pathname = "/projects/project-1/tasks";
     mocked.params = { projectId: "project-1" };

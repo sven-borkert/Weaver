@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_FOLDER_DEPTH } from "@weaver/core/documents/paths";
 import { toOrganizationRole } from "@weaver/core/roles";
+import { withProjectRepo } from "@weaver/core/services/projectRepo";
 import { lockProjectMembershipWrites } from "@weaver/core/services/projectMembers";
 import {
   addMembership,
@@ -359,6 +360,73 @@ describe("project log settings", () => {
         logEnabled: true,
         logAiCorrection: true,
       });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "leaves the revision alone when a save changes nothing",
+    async () => {
+      const { project, owner } = await setup();
+      const projectId = project.id;
+      const { revision } = await owner.log.enable({
+        projectId,
+        expectedRevision: 0,
+        folderPath: "",
+      });
+      const same = { projectId, timestamps: true, yearMonth: true };
+      await expect(
+        owner.log.update({ ...same, expectedRevision: revision }),
+      ).resolves.toMatchObject({ revision });
+      await expect(
+        owner.log.update({ ...same, expectedRevision: revision + 1 }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "changes settings while another operation holds the Git lock",
+    async () => {
+      const { project, owner } = await setup();
+      const projectId = project.id;
+      await owner.folder.create({ projectId, parentPath: [], name: "logs" });
+      await withProjectRepo(projectId, async () => {
+        const enabled = await owner.log.enable({
+          projectId,
+          expectedRevision: 0,
+          folderPath: "logs",
+        });
+        expect(enabled).toMatchObject({ enabled: true, folderExists: true });
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "reports a retryable conflict when the membership lock stays held",
+    async () => {
+      const { project, owner } = await setup();
+      const projectId = project.id;
+      await getPrisma().$transaction(
+        async (tx) => {
+          await lockProjectMembershipWrites(tx, projectId);
+          await expect(
+            owner.log.enable({
+              projectId,
+              expectedRevision: 0,
+              folderPath: "",
+            }),
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            cause: { details: { reason: "BUSY", retryable: true } },
+          });
+        },
+        { timeout: 30_000 },
+      );
+      await expect(
+        owner.log.enable({ projectId, expectedRevision: 0, folderPath: "" }),
+      ).resolves.toMatchObject({ enabled: true });
     },
     TIMEOUT,
   );

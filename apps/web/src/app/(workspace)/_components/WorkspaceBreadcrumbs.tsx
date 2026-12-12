@@ -619,6 +619,19 @@ function WorkspaceBreadcrumbsContent() {
     );
   }
 
+  if (pathname === `/projects/${projectId}/log`) {
+    return (
+      <Breadcrumb>
+        <BreadcrumbList>
+          <ProjectCrumb />
+          <BreadcrumbItem>
+            <BreadcrumbPage>Log</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+    );
+  }
+
   if (pathname === importsHref) {
     return (
       <Breadcrumb>

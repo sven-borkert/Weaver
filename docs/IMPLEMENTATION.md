@@ -623,8 +623,9 @@ when `project.get` returns `logEnabled`.
 
 [`logEntry.ts`](../packages/core/src/documents/logEntry.ts) parses each entry separately.
 Optional [AI correction](../packages/core/src/services/projectLogAi.ts) runs before the Git lock
-and falls back to the original with a warning. Under the lock, `appendProjectLogEntry` verifies the
-settings revision and writes through `writeDocumentInRepo`. [`projectLogDay.ts`](../packages/core/src/services/projectLogDay.ts)
+and falls back to the original with a warning when the reply is missing or is more than a light edit. Under the lock, `appendProjectLogEntry` verifies the
+settings revision and writes through `writeDocumentInRepo`, keeping the stored text of earlier
+entries. [`projectLogDay.ts`](../packages/core/src/services/projectLogDay.ts)
 matches local dates to committed document IDs, repairs stale paths and adopts unclaimed
 `Log YYYY-MM-DD` pages in the [configured layout](../packages/core/src/documents/log.ts).
 A failed `ProjectLogDay` update after commit emits `content.projection.failed` and preserves success.
@@ -1434,7 +1435,8 @@ it without overwriting the desktop cookie. The top bar uses compact controls and
 contained breadcrumbs on narrow screens.
 
 The sidebar is project-scoped and lists the active project's sections in the
-order Documents, Tables, Graph, Imports (Editor+), Tasks, Activity, Settings
+order Documents, Tables, Files, Graph, Imports (Editor+), Wiki (when enabled),
+Log (when enabled, Editor+), Tasks, Exams (with a training role), Activity, Settings
 ([`ProjectSections.tsx`](<../apps/web/src/app/(workspace)/_components/ProjectSections.tsx>)).
 On routes without a project segment (Administration, Account, Assistant) the
 sections, switcher label and breadcrumbs use the stored last-opened project

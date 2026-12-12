@@ -16,6 +16,8 @@ const mocked = vi.hoisted(() => ({
   invalidateHistory: vi.fn(),
   invalidateProject: vi.fn(),
   conflict: false,
+  pending: false,
+  mutate: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -48,8 +50,9 @@ vi.mock("~/trpc/react", () => ({
           onSuccess: (result: unknown, input: unknown) => void;
           onError: (error: unknown, input: unknown) => void;
         }) => ({
-          isPending: false,
+          isPending: mocked.pending,
           mutate: (input: unknown) => {
+            mocked.mutate(input);
             if (mocked.conflict) {
               options.onError(
                 { data: { code: "CONFLICT" }, message: "Settings changed" },
@@ -78,6 +81,7 @@ describe("ProjectLogPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocked.conflict = false;
+    mocked.pending = false;
     mocked.query = { data: project, error: null, isLoading: false };
   });
 
@@ -85,7 +89,6 @@ describe("ProjectLogPage", () => {
     const html = renderToStaticMarkup(<ProjectLogPage />);
     expect(html).toContain("Append an update");
     expect(html).toContain("Add to log");
-    expect(html).toContain('maxLength="20000"');
   });
 
   it("notes that AI correction is on", () => {
@@ -153,6 +156,31 @@ describe("ProjectLogPage", () => {
     afterEach(async () => {
       await act(async () => renderer.unmount());
       vi.unstubAllGlobals();
+    });
+
+    it("keeps the field focusable but read-only while the entry is saved", async () => {
+      mocked.pending = true;
+      await act(async () => renderer.update(<ProjectLogPage />));
+      expect(textarea().props.readOnly).toBe(true);
+      expect(textarea().props.disabled).toBeUndefined();
+      await submit();
+      expect(mocked.mutate).not.toHaveBeenCalled();
+    });
+
+    it("keeps an over-long paste and explains why it cannot be added", async () => {
+      const value = "x".repeat(20_005);
+      await act(async () => {
+        (textarea().props.onChange as (event: unknown) => void)({
+          target: { value },
+        });
+      });
+      expect(textarea().props.value).toBe(value);
+      expect(renderer.root.findByProps({ role: "alert" }).children).toEqual(
+        expect.arrayContaining(["5", "characters"]),
+      );
+      expect(renderer.root.findByType("button").props.disabled).toBe(true);
+      await submit();
+      expect(mocked.mutate).not.toHaveBeenCalled();
     });
 
     it("refreshes the saved day page and history before the success link is used", async () => {

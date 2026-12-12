@@ -1,6 +1,9 @@
 "use client";
 
-import { MAX_LOG_ENTRY_CHARS } from "@weaver/core/documents/log";
+import {
+  MAX_LOG_ENTRY_CHARS,
+  normalizeLogText,
+} from "@weaver/core/documents/log";
 import { projectRoleAtLeast } from "@weaver/core/roles";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -143,9 +146,11 @@ function LogCompose({
       </div>
     );
 
+  const value = normalizeLogText(text);
+  const excess = value.length - MAX_LOG_ENTRY_CHARS;
+  const blocked = append.isPending || value.length === 0 || excess > 0;
   const submit = () => {
-    const value = text.trim();
-    if (value.length === 0) return;
+    if (blocked) return;
     const { localDate, localTime } = localDateParts(new Date());
     append.mutate({ projectId, text: value, localDate, localTime });
   };
@@ -165,8 +170,10 @@ function LogCompose({
           id="log-entry"
           value={text}
           rows={8}
-          maxLength={MAX_LOG_ENTRY_CHARS}
-          disabled={append.isPending}
+          // A disabled field would lose keyboard focus on every submit.
+          readOnly={append.isPending}
+          aria-invalid={excess > 0}
+          aria-describedby={excess > 0 ? "log-entry-error" : undefined}
           placeholder="What happened today?"
           className="border-line bg-surface text-text focus-visible:ring-brand/50 w-full resize-y rounded-lg border p-2 text-[13px] outline-none focus-visible:ring-2"
           onChange={(event) => setText(event.target.value)}
@@ -178,10 +185,21 @@ function LogCompose({
           }}
         />
         <p className="text-text-3 m-0 text-[12px]">
-          {text.length.toLocaleString("en-US")} /{" "}
+          {value.length.toLocaleString("en-US")} /{" "}
           {MAX_LOG_ENTRY_CHARS.toLocaleString("en-US")} characters · Markdown is
           supported · Ctrl/Cmd+Enter to add
         </p>
+        {excess > 0 ? (
+          <p
+            id="log-entry-error"
+            className="text-danger m-0 text-[12px]"
+            role="alert"
+          >
+            The update is {excess.toLocaleString("en-US")}{" "}
+            {excess === 1 ? "character" : "characters"} too long. Shorten it or
+            split it into several updates.
+          </p>
+        ) : null}
         {aiCorrection ? (
           <p className="text-text-3 m-0 text-[12px]">
             AI correction is on. Entries save unchanged when no Assistant model
@@ -191,10 +209,7 @@ function LogCompose({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          onClick={submit}
-          disabled={append.isPending || text.trim().length === 0}
-        >
+        <Button onClick={submit} disabled={blocked}>
           {append.isPending ? "Adding…" : "Add to log"}
         </Button>
         {last ? (

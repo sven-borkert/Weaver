@@ -1,13 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
 
 import {
-  markdownBlocks,
+  parseBodyKeepingStatusLines,
   parseDocumentBody,
+  serializeDocumentBody,
   validateDocumentContent,
 } from "../editor/markdown";
 import { CoreError } from "../errors";
-import { MAX_LOG_ENTRY_CHARS } from "./log";
-import { assertPlainText } from "./text";
+import { MAX_LOG_ENTRY_CHARS, normalizeLogText } from "./log";
+import { isPlainText } from "./text";
 
 export type FormatLogEntryInput = {
   text: string;
@@ -36,63 +37,36 @@ function entryPrefix(input: FormatLogEntryInput): JSONContent[] {
   return blocks;
 }
 
-// A status such as "[14:30]: restart" looks like a Markdown link definition.
-function preserveStatusLines(text: string): string | null {
-  if (!text.includes("]:")) return text;
-  const blocks = markdownBlocks(text);
-  if (!blocks.some(({ type }) => type === "def")) return text;
-  // The lexer may omit duplicate definitions. Keep the entire source in that case.
-  if (blocks.map(({ raw }) => raw).join("") !== text) return null;
-  const prose = blocks
-    .filter(({ type }) => type !== "def" && type !== "code")
-    .map(({ raw }) => raw)
-    .join("\n")
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-  return blocks
-    .map(({ type, raw }) => {
-      if (type !== "def") return raw;
-      const label = raw
-        .slice(0, raw.indexOf("]:") + 1)
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, " ");
-      return prose.includes(label) ? raw : raw.replace("[", "\\[");
-    })
-    .join("");
-}
-
-export function parseLogEntry(
-  input: FormatLogEntryInput,
-  { allowLiteralFallback = true } = {},
-): JSONContent {
-  const text = input.text.trim().replace(/\r\n?/g, "\n");
-  if (!text || text.length > MAX_LOG_ENTRY_CHARS)
+export function parseLogEntry(input: FormatLogEntryInput): JSONContent {
+  const text = normalizeLogText(input.text);
+  if (!text.trim() || text.length > MAX_LOG_ENTRY_CHARS)
     throw new CoreError(
       "BAD_REQUEST",
-      text ? "The update is too long" : "Enter an update",
+      text.trim() ? "The update is too long" : "Enter an update",
       { field: "text" },
     );
-  assertPlainText(text);
+  if (!isPlainText(text))
+    throw new CoreError(
+      "BAD_REQUEST",
+      "The update contains a null character. Remove it and try again.",
+      { field: "text" },
+    );
   try {
-    const source = preserveStatusLines(text);
-    if (!allowLiteralFallback && source !== text)
-      throw new Error("Unusable correction");
-    const body =
-      source === null
-        ? [{ type: "paragraph", content: [{ type: "text", text }] }]
-        : parseDocumentBody(source).content;
+    // "[14:30]: restart" looks like a link definition, which renders as nothing.
+    const body = parseBodyKeepingStatusLines(text).content;
     if (!body?.length) throw new Error("Empty update");
+    const lead = body[0]!.type === "paragraph" && body[0]!.content?.[0];
+    if (lead && lead.type === "text") lead.text = lead.text?.trimStart();
     const entry = { type: "doc", content: [...entryPrefix(input), ...body] };
     validateDocumentContent(entry);
+    // An entry that does not read back would block every later append to the page.
+    validateDocumentContent(parseDocumentBody(serializeDocumentBody(entry)));
     return entry;
   } catch {
     throw new CoreError(
       "BAD_REQUEST",
       "The update contains unsupported Markdown",
-      {
-        field: "text",
-      },
+      { field: "text" },
     );
   }
 }

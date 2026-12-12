@@ -68,6 +68,7 @@ import { slugify } from "@weaver/core/documents/slug";
 import { documentTitleSchema } from "@weaver/core/documents/title";
 import { assertOutsideTablesRoot } from "@weaver/core/tables/paths";
 import {
+  appendDocumentBlocks,
   applyCrossrefLabels,
   crossrefTargetKey,
   parseDocumentBody,
@@ -180,8 +181,15 @@ export type DocumentWriteAudit = Pick<
  * assets directory (recovery brings a deleted document's images back). */
 export type DocumentAssetFile = { name: string; bytes: Uint8Array };
 
+type PreservedBody = { body: string; blocks: number };
+
 export type DocumentContentInput =
-  | { kind: "markdown"; contentJson: JSONContent }
+  | {
+      kind: "markdown";
+      contentJson: JSONContent;
+      /** Stored text of the first `blocks` blocks, written back as it is when possible. */
+      preserve?: PreservedBody;
+    }
   | { kind: "python"; text: string };
 
 export function documentContentText(content: DocumentContentInput): string {
@@ -1097,6 +1105,7 @@ export async function prepareContent(
     projectId,
     content.contentJson,
     enrichTitles,
+    content.preserve,
   );
   return {
     body,
@@ -1125,7 +1134,15 @@ export async function serializeForSave(
   projectId: string,
   contentJson: JSONContent,
   enrichTitles = true,
+  preserve?: PreservedBody,
 ): Promise<{ body: string; targets: CrossrefTarget[] }> {
+  const serialize = (json: JSONContent) =>
+    (preserve &&
+      appendDocumentBlocks(
+        preserve.body,
+        json.content?.slice(preserve.blocks) ?? [],
+      )) ??
+    serializeDocumentBody(json);
   try {
     validateDocumentContent(contentJson);
   } catch (error) {
@@ -1133,8 +1150,7 @@ export async function serializeForSave(
     throw new CoreError("BAD_REQUEST", reason || "invalid document content");
   }
   const targets = extractCrossrefTargets(contentJson);
-  if (!enrichTitles)
-    return { body: serializeDocumentBody(contentJson), targets };
+  if (!enrichTitles) return { body: serialize(contentJson), targets };
   const documentIds = targets
     .filter((target) => target.targetType === "document")
     .map((target) => target.targetId);
@@ -1172,7 +1188,7 @@ export async function serializeForSave(
   ]);
   let body: string;
   try {
-    body = serializeDocumentBody(applyCrossrefLabels(contentJson, titles));
+    body = serialize(applyCrossrefLabels(contentJson, titles));
   } catch {
     throw new CoreError("BAD_REQUEST", "invalid document content");
   }

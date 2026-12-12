@@ -2,6 +2,16 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.253] - 2026-12-12
+
+### Fixed
+
+- Project Log keeps status lines such as `[api]: ok` inside lists and quotes, and when their label appears elsewhere in the update. Closing checklists, the indentation of the first line and the text of earlier entries on the page stay as written, and a line separates lists from two updates. Invisible control characters from slides and terminals are removed.
+- AI correction of log entries keeps the original when the model's reply is a refusal, adds commentary or loses text. Updates with status lines are now corrected, updates too long to correct skip the model call, and an update is no longer saved when the connection closes during correction, so a retry does not add it twice.
+- A folder kept out of Git that blocks the log's year or month folder is named in the message. Appending after a deleted day page no longer rescans the project each time.
+- Log settings can be changed while a Git operation is running, report when the project is busy, and treat a save without changes as no change.
+- The Log page shows Log in the breadcrumb, keeps keyboard focus after adding an update, and explains when a pasted update is too long instead of cutting it off.
+
 ## [0.1.252] - 2026-12-12
 
 ### Fixed

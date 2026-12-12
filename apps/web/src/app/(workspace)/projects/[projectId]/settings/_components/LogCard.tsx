@@ -51,7 +51,9 @@ export function LogCard({
         ) : settings === undefined ? (
           <div className="flex flex-col items-start gap-2" role="alert">
             <p className="text-text-2 m-0 text-[13px]">
-              Log settings could not be loaded. Maintainer access is required.
+              {query.error?.data?.code === "FORBIDDEN"
+                ? "Maintainer access is required to see the log settings."
+                : "Log settings could not be loaded."}
             </p>
             <Button variant="outline" onClick={() => void query.refetch()}>
               Retry
@@ -121,7 +123,7 @@ export function LogSettings({
     }
     toast.error(
       error.data?.code === "CONFLICT"
-        ? "The log settings changed. Reload and try again."
+        ? error.message
         : "Could not update the log settings. Check your access and try again.",
     );
     void utils.log.settings.invalidate({ projectId });
@@ -144,6 +146,12 @@ export function LogSettings({
   });
   const busy = enable.isPending || update.isPending || disable.isPending;
   const locked = !isOwner || busy || stale;
+  const dirty =
+    folderPath !== settings.folderPath ||
+    yearMonth !== settings.yearMonth ||
+    timestamps !== settings.timestamps ||
+    includeAuthor !== settings.includeAuthor ||
+    correctWithAi !== settings.correctWithAi;
 
   const untracked = new Set(tree.data?.untrackedFolders ?? []);
   const folders = (tree.data?.folders ?? []).filter(
@@ -306,7 +314,7 @@ export function LogSettings({
           {isOwner ? (
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={locked}
+                disabled={locked || !dirty}
                 onClick={() =>
                   update.mutate({
                     projectId,

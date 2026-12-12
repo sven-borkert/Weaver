@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   folderInvalidate: vi.fn(),
   projectInvalidate: vi.fn(),
   mutate: vi.fn(),
+  toastError: vi.fn(),
   options: {} as Record<
     "enable" | "update" | "disable",
     | {
@@ -18,6 +19,10 @@ const mocks = vi.hoisted(() => ({
       }
     | undefined
   >,
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: mocks.toastError },
 }));
 
 vi.mock("~/components/ui/select", () => {
@@ -179,11 +184,23 @@ it("warns when the configured folder no longer exists", () => {
   expect(html).toContain("no longer exists");
 });
 
-it("lets an Owner save a replacement folder when the configured folder is missing", () => {
-  const html = render({ ...on, folderExists: false }, true);
-  const save = /<button[^>]*>Save<\/button>/.exec(html)?.[0];
-  expect(save).toBeDefined();
-  expect(save).not.toContain('disabled=""');
+it("enables Save only for a draft that differs, also when the folder is missing", async () => {
+  await mount({ ...on, folderExists: false });
+  expect(button("Save").props.disabled).toBe(true);
+  const label = "Add a timestamp to each update";
+  await toggle(label, false);
+  expect(button("Save").props.disabled).toBe(false);
+  await toggle(label, true);
+  expect(button("Save").props.disabled).toBe(true);
+});
+
+it("shows the server's reason for a conflict", async () => {
+  await mount(on);
+  const message = "The project is busy. Wait a moment and try again.";
+  await act(async () => {
+    mocks.options.update?.onError({ data: { code: "CONFLICT" }, message });
+  });
+  expect(mocks.toastError).toHaveBeenCalledWith(message);
 });
 
 it("refreshes project.get after enabling, updating or disabling the log", () => {
@@ -235,7 +252,7 @@ it("uses the saved options after disabling and re-enabling with unsaved edits", 
     renderer.update(card(enabled));
   });
   expect(checkbox("Correct updates with AI").props.checked).toBe(false);
-  expect(button("Save").props.disabled).toBe(false);
+  expect(button("Save").props.disabled).toBe(true);
 });
 
 it("follows refreshed settings when clean, including after an accepted save", async () => {
@@ -252,7 +269,7 @@ it("follows refreshed settings when clean, including after an accepted save", as
     renderer.update(card(saved));
   });
   expect(checkbox(author).props.checked).toBe(false);
-  expect(button("Save").props.disabled).toBe(false);
+  expect(button("Save").props.disabled).toBe(true);
   await act(async () => renderer.update(card({ ...updated, revision: 6 })));
   expect(checkbox(author).props.checked).toBe(true);
 });
