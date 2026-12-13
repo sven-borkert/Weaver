@@ -91,11 +91,31 @@ create_release_manifest() (
   $DOCKER push "$1"
 )
 
+runtime_images="tools web worker mcp"
+immutable_tags="$SHORT_SHA"
+for tag in $PUSH_TAGS; do
+  case " $immutable_tags " in
+    *" $tag "*) continue ;;
+  esac
+  if [ "$tag" != latest ]; then immutable_tags="$immutable_tags $tag"; fi
+done
+
 manifest_repo="$IMAGE/tools"
 manifest_ref="$manifest_repo:weaver-ci-release-$COMMIT_SHA"
 existing_manifest=""
 if [ -n "$PUSH_TAGS" ]; then
   existing_manifest="$(registry_digest "$manifest_ref")"
+fi
+
+# Another commit may already own one of these tags: refuse before spending a build on it.
+if [ -n "$PUSH_TAGS" ] && [ -z "$existing_manifest" ]; then
+  for name in $runtime_images; do
+    for tag in $immutable_tags; do
+      ref="$IMAGE/$name:$tag"
+      digest="$(registry_digest "$ref")"
+      [ -z "$digest" ] || fail "$ref already exists and was not released from this commit; increase the version in package.json and push again. latest was not moved."
+    done
+  done
 fi
 
 # The Rust stage is not part of the worker runtime image, so it gets its own
@@ -129,26 +149,9 @@ if [ -z "$PUSH_TAGS" ]; then
   exit 0
 fi
 
-runtime_images="tools web worker mcp"
-immutable_tags="$SHORT_SHA"
-for tag in $PUSH_TAGS; do
-  case " $immutable_tags " in
-    *" $tag "*) continue ;;
-  esac
-  if [ "$tag" != latest ]; then immutable_tags="$immutable_tags $tag"; fi
-done
-
 stage_tag="weaver-ci-stage-$COMMIT_SHA"
 manifest_digest="$existing_manifest"
 if [ -z "$manifest_digest" ]; then
-  for name in $runtime_images; do
-    for tag in $immutable_tags; do
-      ref="$IMAGE/$name:$tag"
-      digest="$(registry_digest "$ref")"
-      [ -z "$digest" ] || fail "existing immutable image has no matching release manifest: $ref"
-    done
-  done
-
   staged=""
   for name in $runtime_images; do
     repo="$IMAGE/$name"

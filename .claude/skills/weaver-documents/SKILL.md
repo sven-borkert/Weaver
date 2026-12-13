@@ -816,14 +816,19 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   properties, appearance, images, downloads, `getTree`, folder create/rename/
   move/delete) check `isUntrackedDocument`/`untrackedFolderExists` first and
   delegate to `untrackedDocuments.ts`; `*InRepo` writers stay Git-only. The
-  untracked `revision` (sha256 prefix of the stored file text) is the
-  `baseCommitSha`/`expectedHeadCommitSha` precondition. Keep slugs unique across
+  untracked `revision` is the `baseCommitSha`/`expectedHeadCommitSha`
+  precondition; it is opaque and new on every write (the editor ignores a revision
+  it has already left, so a repeated one would hide an update). Every write that can
+  change the header's review calls `syncUntrackedReviewers`: the review queue,
+  its count and Recently reviewed merge both stores. Inside `withUntrackedWrite`
+  use `tx` only, never the root client. Keep slugs unique across
   `Document` and `UntrackedDocument`, carry untracked paths in tracked folder
   moves, refuse deleting a tracked folder that holds untracked content, and refuse
-  moving Git content into an untracked folder. Untracked documents have no
+  moving Git content into an untracked folder. Depth checks count untracked
+  subfolders. Untracked documents have no
   history, change summaries, index, graph or remote send; hide those controls
-  (`document.untracked`). ZIP archive import and folder-wide review cover Git
-  content only.
+  (`document.untracked`). Folder-wide review covers Git content only; a ZIP
+  imported into an untracked folder stays untracked.
 - Creating a folder stays on the current level (`onFolderCreated` is a no-op in
   `ContentExplorerScreen`) so the new folder can be filled by drag and drop.
   Items and folders are draggable for Editors (`lib/explorer/drag.ts` payload, MIME

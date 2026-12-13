@@ -2,6 +2,23 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.255] - 2026-12-13
+
+### Changed
+
+- Documents kept out of Git now appear in **Documents to review**, its count and **Recently reviewed**, for the same reviewers as Git documents. Existing ones are included, so reviewers may find older documents waiting for a first review.
+
+### Fixed
+
+- Moving a folder is refused when folders kept out of Git inside it would end up more than 10 levels deep. They became unusable before.
+- An open editor picks up a document kept out of Git again after its icon or color was changed and changed back, instead of reporting a conflict on the next save.
+- Renaming a document kept out of Git that contains cross-references no longer needs a second database connection, which could time out on a busy server.
+- Plots of negative powers such as `x^(-1)` no longer draw a line across the pole.
+- **Ask the assistant** keeps bracketed text that the document already contains, such as `[k=v]`, instead of turning it into a formula.
+- Document history loads faster for documents with many versions.
+- After a failed server upgrade, the next successful `weaver-upgrade` keeps the images of the last release that was healthy. It used to keep the failed release and delete the working one.
+- The image build stops before building when another commit already released the same version, and says to increase the version.
+
 ## [0.1.253] - 2026-12-12
 
 ### Fixed

@@ -262,7 +262,7 @@ export async function generateDocumentContent(
       "INTERNAL_SERVER_ERROR",
       "Document generation was cancelled",
     );
-  const reply = parseDocumentAssistantReply(completion.text);
+  const reply = parseDocumentAssistantReply(completion.text, input.context);
   if (!reply.reply && !reply.markdown)
     throw new CoreError(
       "INTERNAL_SERVER_ERROR",

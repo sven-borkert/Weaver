@@ -350,7 +350,7 @@ function AssistantReply({
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {reply ? <AssistantMarkdown text={reply} /> : null}
+      {reply ? <AssistantMarkdown text={reply} normalized /> : null}
       {preview ? (
         <section
           aria-label="Generated preview"

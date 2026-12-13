@@ -1,6 +1,8 @@
+import { readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Appearance } from "@weaver/core/appearance/metadata";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
 import {
   archiveFolderInRepo,
@@ -12,7 +14,21 @@ import {
   readProjectImage,
   storeDocumentImage,
 } from "@weaver/core/services/documentImages";
+import {
+  linkUserToProjectReview,
+  unlinkUserFromProjectReview,
+} from "@weaver/core/services/projectReviewerLinks";
+import {
+  createUntrackedDocument,
+  saveUntrackedDocument,
+  writeUntrackedAppearance,
+} from "@weaver/core/services/untrackedDocuments";
+import {
+  listDocumentsToReview,
+  listRecentlyReviewed,
+} from "@weaver/core/services/documentReview";
 import { openProjectRepo } from "@weaver/git-store";
+import { createPrismaClient } from "../../../../packages/db/src/factory";
 import {
   addMembership,
   callerFor,
@@ -705,5 +721,314 @@ describe("folders and downloads of content kept out of Git", () => {
     expect((await caller.folder.tree({ projectId })).untrackedFolders).toEqual([
       "scratch",
     ]);
+  });
+
+  it("puts untracked documents into the review queue beside tracked ones", async () => {
+    const { owner, caller, projectId } = await setup("review-queue");
+    const viewer = await makeUser("User", "untracked-queue-viewer");
+    await addMembership(projectId, viewer.id, "Viewer");
+    const reader = callerFor(viewer);
+    const readerActor = securityContextFor(viewer);
+    const reviewers = [{ type: "user" as const, id: viewer.id }];
+    const ids: string[] = [];
+    for (const [index, untracked] of [false, true, false, true].entries()) {
+      const created = await caller.document.create({
+        projectId,
+        folderPath: [],
+        title: `Page ${index}`,
+        contentJson: BODY("text"),
+        untracked,
+      });
+      await caller.document.setReview({
+        projectId,
+        documentId: created.id,
+        expectedHeadCommitSha: created.headCommitSha,
+        reviewers,
+      });
+      ids.push(created.id);
+      const data = { reviewDueAt: new Date(Date.UTC(2021, 0, index + 1)) };
+      if (untracked)
+        await getPrisma().untrackedDocument.update({
+          where: { id: created.id },
+          data,
+        });
+      else
+        await getPrisma().document.update({ where: { id: created.id }, data });
+    }
+
+    expect(await reader.review.dueCount()).toEqual({
+      count: 4,
+      isReviewer: true,
+    });
+    expect((await callerFor(owner).review.dueCount()).count).toBe(0);
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listDocumentsToReview(
+        getPrisma(),
+        { limit: 1, cursor },
+        readerActor,
+      );
+      expect(page.items).toHaveLength(1);
+      paged.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(paged).toEqual(ids);
+
+    // Reviewed in order, so the latest review comes first.
+    for (const documentId of ids.slice(0, 2)) {
+      const { baseCommitSha } = await reader.document.get({
+        projectId,
+        documentId,
+      });
+      await reader.document.markReviewed({
+        projectId,
+        documentId,
+        expectedHeadCommitSha: baseCommitSha,
+      });
+    }
+    expect(await reader.review.dueCount()).toMatchObject({ count: 2 });
+    const first = await listRecentlyReviewed(
+      getPrisma(),
+      { limit: 1 },
+      readerActor,
+    );
+    const second = await listRecentlyReviewed(
+      getPrisma(),
+      { limit: 1, cursor: first.nextCursor! },
+      readerActor,
+    );
+    expect([...first.items, ...second.items]).toMatchObject([
+      { id: ids[1], reviewedBy: { id: viewer.id } },
+      { id: ids[0], reviewedBy: { id: viewer.id } },
+    ]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it("follows membership changes in the reviewers of untracked documents", async () => {
+    const { owner, caller, projectId } = await setup("review-members");
+    const viewer = await makeUser("User", "untracked-leaving-viewer");
+    await addMembership(projectId, viewer.id, "Viewer");
+    const created = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Handover",
+      contentJson: BODY("text"),
+      untracked: true,
+    });
+    await caller.document.setReview({
+      projectId,
+      documentId: created.id,
+      expectedHeadCommitSha: created.headCommitSha,
+      reviewers: [{ type: "user", id: viewer.id }],
+    });
+    expect((await callerFor(owner).review.dueCount()).count).toBe(0);
+
+    // Without a reviewer who is still a member, the Owner steps in.
+    await getPrisma().$transaction((tx) =>
+      unlinkUserFromProjectReview(tx, projectId, viewer.id),
+    );
+    expect((await callerFor(owner).review.dueCount()).count).toBe(1);
+    await getPrisma().$transaction((tx) =>
+      linkUserToProjectReview(tx, projectId, viewer.id),
+    );
+    expect((await callerFor(owner).review.dueCount()).count).toBe(0);
+    expect((await callerFor(viewer).review.dueCount()).count).toBe(1);
+  });
+
+  it("backfills the reviewers of untracked documents from their headers", async () => {
+    const db = getPrisma();
+    const { owner, caller, projectId, actor } = await setup("review-backfill");
+    const member = await makeUser("User", "untracked-backfill-member");
+    await addMembership(projectId, member.id, "Viewer");
+    const group = await db.reviewerGroup.create({
+      data: {
+        projectId,
+        name: "Readers",
+        members: { create: { userId: member.id } },
+      },
+    });
+    const decoy = 'reviewers: [{"type":"user"}]';
+    const contents = [
+      { kind: "markdown" as const, contentJson: BODY(decoy) },
+      {
+        kind: "python" as const,
+        text: `#!/usr/bin/env python3\n# ${decoy}\n`,
+      },
+    ];
+    for (const [index, content] of contents.entries()) {
+      const created = await createUntrackedDocument(
+        db,
+        {
+          projectId,
+          folderPath: [],
+          title: `Backfill ${index}${index ? ".py" : ""}`,
+          content,
+        },
+        actor,
+      );
+      const { headCommitSha } = await caller.document.setReview({
+        projectId,
+        documentId: created.id,
+        expectedHeadCommitSha: created.headCommitSha,
+        reviewers: [
+          { type: "user", id: member.id },
+          { type: "user", id: owner.id },
+          { type: "group", id: group.id },
+        ],
+      });
+      await caller.document.markReviewed({
+        projectId,
+        documentId: created.id,
+        expectedHeadCommitSha: headCommitSha,
+      });
+    }
+    const snapshot = async () => ({
+      documents: await db.untrackedDocument.findMany({
+        orderBy: { id: "asc" },
+        select: { id: true, reviewedById: true, reviewedByName: true },
+      }),
+      reviewers: await db.untrackedDocumentReviewer.findMany({
+        orderBy: [{ documentId: "asc" }, { type: "asc" }, { refId: "asc" }],
+        omit: { id: true },
+      }),
+    });
+    const written = await snapshot();
+    expect(written.reviewers).toHaveLength(6);
+    expect(written.documents[0]!.reviewedById).toBe(owner.id);
+
+    await db.untrackedDocumentReviewer.deleteMany();
+    await db.untrackedDocument.updateMany({
+      data: { reviewedById: null, reviewedByName: null },
+    });
+    const migration = await readFile(
+      new URL(
+        "../../../../packages/db/prisma/migrations/20261213100000_untracked_document_reviewers/migration.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const backfill = migration.slice(migration.indexOf("CREATE TEMPORARY"));
+    await db.$executeRawUnsafe(`BEGIN; ${backfill}`);
+    expect(await snapshot()).toEqual(written);
+  });
+
+  it("counts untracked subfolders towards the depth of a moved tracked folder", async () => {
+    const { caller, projectId } = await setup("move-depth");
+    for (const name of ["a", "b"])
+      await caller.folder.create({ projectId, parentPath: [], name });
+    const path = ["a"];
+    for (let depth = 2; depth <= 10; depth++) {
+      await caller.folder.create({
+        projectId,
+        parentPath: path,
+        name: `u${depth}`,
+        untracked: true,
+      });
+      path.push(`u${depth}`);
+    }
+    await expect(
+      caller.folder.move({ projectId, path: ["a"], newParentPath: ["b"] }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "folder depth exceeds 10",
+    });
+    // A rename keeps the depth.
+    await expect(
+      caller.folder.rename({ projectId, path: ["a"], name: "c" }),
+    ).resolves.toEqual({ path: ["c"] });
+  });
+
+  it("never repeats a revision when a document returns to an earlier state", async () => {
+    const { caller, projectId, actor } = await setup("revisions");
+    const created = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Icon",
+      contentJson: EMPTY,
+      untracked: true,
+    });
+    const write = (revision: string, appearance: Appearance | null) =>
+      writeUntrackedAppearance(
+        getPrisma(),
+        projectId,
+        { kind: "document", id: created.id },
+        revision,
+        () => appearance,
+        actor,
+      );
+    const content = async () =>
+      (
+        await getPrisma().untrackedDocument.findUniqueOrThrow({
+          where: { id: created.id },
+        })
+      ).content;
+    const original = await content();
+    const colored = await write(created.headCommitSha, {
+      backgroundColor: "#112233",
+    });
+    const cleared = await write(colored.revision, null);
+    expect(await content()).toBe(original);
+    expect(
+      new Set([created.headCommitSha, colored.revision, cleared.revision]).size,
+    ).toBe(3);
+  });
+
+  it("renames a document with cross-references on a single database connection", async () => {
+    const { caller, projectId, actor } = await setup("one-connection");
+    const target = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Target",
+      contentJson: EMPTY,
+    });
+    const contentJson = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "crossref",
+              attrs: {
+                targetType: "document",
+                targetId: target.id,
+                label: null,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const created = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Source",
+      contentJson,
+      untracked: true,
+    });
+    const single = createPrismaClient({
+      connectionString: process.env.DATABASE_URL!,
+      max: 1,
+      statementTimeoutMs: 30_000,
+      log: [],
+    });
+    try {
+      await expect(
+        saveUntrackedDocument(
+          single,
+          {
+            projectId,
+            documentId: created.id,
+            baseCommitSha: created.headCommitSha,
+            title: "Renamed",
+            content: { kind: "markdown", contentJson },
+          },
+          actor,
+        ),
+      ).resolves.toMatchObject({ path: "renamed.md" });
+    } finally {
+      await single.$disconnect();
+    }
   });
 });

@@ -56,10 +56,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A row counts while its user is a member or its group still has members. */
 const RESOLVABLE = {
   OR: [{ userId: { not: null } }, { group: { members: { some: {} } } }],
-} satisfies Prisma.DocumentReviewerWhereInput;
+} satisfies Prisma.DocumentReviewerWhereInput &
+  Prisma.UntrackedDocumentReviewerWhereInput;
+
+/** Filters that read the same on tracked and untracked documents. */
+type AnyDocumentWhere = Prisma.DocumentWhereInput &
+  Prisma.UntrackedDocumentWhereInput;
 
 /** Projected reviewer filter for due lists and permissions. */
-function reviewerFilter(userId: string): Prisma.DocumentWhereInput {
+function reviewerFilter(userId: string) {
   return {
     OR: [
       { reviewers: { some: { userId } } },
@@ -71,7 +76,7 @@ function reviewerFilter(userId: string): Prisma.DocumentWhereInput {
         },
       },
     ],
-  };
+  } satisfies AnyDocumentWhere;
 }
 
 function accessibleProjects(actor: ProjectActor): Prisma.ProjectWhereInput {
@@ -332,13 +337,27 @@ function decodeCursor(cursor: string): { at: Date; id: string } {
   }
 }
 
-function dueWhere(actor: ProjectActor): Prisma.DocumentWhereInput {
+function dueWhere(actor: ProjectActor) {
   return {
     reviewDueAt: { lte: new Date() },
     project: accessibleProjects(actor),
     ...reviewerFilter(actor.userId),
-  };
+  } satisfies AnyDocumentWhere;
 }
+
+/** The first `limit` rows of both stores in one order; each side is already sorted and one longer than the page. */
+function mergePage<T>(
+  tracked: T[],
+  untracked: T[],
+  limit: number,
+  compare: (a: T, b: T) => number,
+): { page: T[]; hasMore: boolean } {
+  const rows = [...tracked, ...untracked].sort(compare);
+  return { page: rows.slice(0, limit), hasMore: rows.length > limit };
+}
+
+const compareIds = (a: { id: string }, b: { id: string }) =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 function pageWindow(input: { cursor?: string; limit?: number }) {
   if (
@@ -358,7 +377,7 @@ export async function listDocumentsToReview(
   actor: ProjectActor,
 ): Promise<{ items: DueDocument[]; nextCursor: string | null }> {
   const { limit, after } = pageWindow(input);
-  const rows = await db.document.findMany({
+  const query = {
     where: {
       AND: [
         dueWhere(actor),
@@ -385,8 +404,19 @@ export async function listDocumentsToReview(
       lastReviewedAt: true,
       project: { select: { name: true } },
     },
-  });
-  const page = rows.slice(0, limit);
+  } satisfies Prisma.DocumentFindManyArgs &
+    Prisma.UntrackedDocumentFindManyArgs;
+  const [tracked, untracked] = await Promise.all([
+    db.document.findMany(query),
+    db.untrackedDocument.findMany(query),
+  ]);
+  const { page, hasMore } = mergePage(
+    tracked,
+    untracked,
+    limit,
+    (a, b) =>
+      a.reviewDueAt!.getTime() - b.reviewDueAt!.getTime() || compareIds(a, b),
+  );
   const last = page.at(-1);
   return {
     items: page.map((row) => ({
@@ -399,9 +429,7 @@ export async function listDocumentsToReview(
       lastReviewedAt: row.lastReviewedAt,
     })),
     nextCursor:
-      rows.length > limit && last
-        ? encodeCursor(last.reviewDueAt!, last.id)
-        : null,
+      hasMore && last ? encodeCursor(last.reviewDueAt!, last.id) : null,
   };
 }
 
@@ -423,7 +451,7 @@ export async function listRecentlyReviewed(
   actor: ProjectActor,
 ): Promise<{ items: RecentlyReviewedDocument[]; nextCursor: string | null }> {
   const { limit, after } = pageWindow(input);
-  const rows = await db.document.findMany({
+  const query = {
     where: {
       AND: [
         { lastReviewedAt: { not: null }, project: accessibleProjects(actor) },
@@ -453,8 +481,20 @@ export async function listRecentlyReviewed(
       reviewedBy: { select: { name: true, email: true } },
       project: { select: { name: true } },
     },
-  });
-  const page = rows.slice(0, limit);
+  } satisfies Prisma.DocumentFindManyArgs &
+    Prisma.UntrackedDocumentFindManyArgs;
+  const [tracked, untracked] = await Promise.all([
+    db.document.findMany(query),
+    db.untrackedDocument.findMany(query),
+  ]);
+  const { page, hasMore } = mergePage(
+    tracked,
+    untracked,
+    limit,
+    (a, b) =>
+      b.lastReviewedAt!.getTime() - a.lastReviewedAt!.getTime() ||
+      compareIds(a, b),
+  );
   const last = page.at(-1);
   return {
     items: page.map((row) => ({
@@ -472,9 +512,7 @@ export async function listRecentlyReviewed(
       dueAt: row.reviewDueAt,
     })),
     nextCursor:
-      rows.length > limit && last
-        ? encodeCursor(last.lastReviewedAt!, last.id)
-        : null,
+      hasMore && last ? encodeCursor(last.lastReviewedAt!, last.id) : null,
   };
 }
 
@@ -482,20 +520,27 @@ export async function countDocumentsToReview(
   db: PrismaClient,
   actor: ProjectActor,
 ): Promise<number> {
-  return db.document.count({ where: dueWhere(actor) });
+  const where = dueWhere(actor);
+  const [tracked, untracked] = await Promise.all([
+    db.document.count({ where }),
+    db.untrackedDocument.count({ where }),
+  ]);
+  return tracked + untracked;
 }
 
 export async function isReviewerAnywhere(
   db: PrismaClient,
   actor: ProjectActor,
 ): Promise<boolean> {
+  const query = {
+    where: {
+      project: accessibleProjects(actor),
+      ...reviewerFilter(actor.userId),
+    },
+    take: 1,
+  };
   return (
-    (await db.document.count({
-      where: {
-        project: accessibleProjects(actor),
-        ...reviewerFilter(actor.userId),
-      },
-      take: 1,
-    })) > 0
+    (await db.document.count(query)) > 0 ||
+    (await db.untrackedDocument.count(query)) > 0
   );
 }

@@ -106,7 +106,7 @@ There is no separate router: `document.create` and `folder.create` take an
 optional `untracked` flag, and the other document/folder procedures dispatch to
 `services/untrackedDocuments.ts` for untracked ids and folder paths. Their
 `baseCommitSha`/`expectedHeadCommitSha`/`expectedRevision` inputs carry the
-untracked content revision (also 40 hex characters).
+untracked revision (opaque, also 40 hex characters).
 
 ## Review procedures
 

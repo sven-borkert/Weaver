@@ -18,11 +18,21 @@ export { withDocumentBasePath as withAssistantBasePath } from "~/lib/editor/link
  * documents. `prose-weaver` doesn't exist — `document-prose` (DocumentViewer.tsx)
  * is the class that gives headings, lists, and code blocks their typography,
  * so the content is wrapped the same way here. Formulas in `\(…\)` or `\[…\]`
- * render like `$…$` and `$$…$$`.
+ * render like `$…$` and `$$…$$`, unless the server already converted them.
  */
-export function AssistantMarkdown({ text }: { text: string }) {
+export function AssistantMarkdown({
+  text,
+  normalized = false,
+}: {
+  text: string;
+  normalized?: boolean;
+}) {
   const content = useStableDocumentBlocks(
-    useMemo(() => parseDocumentBody(normalizeLatexDelimiters(text)), [text]),
+    useMemo(
+      () =>
+        parseDocumentBody(normalized ? text : normalizeLatexDelimiters(text)),
+      [text, normalized],
+    ),
   );
   return (
     <div className="document-prose text-text text-[14px] leading-relaxed">

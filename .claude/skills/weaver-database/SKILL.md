@@ -135,6 +135,11 @@ item list/tree responses.
 
 ## Document review models
 
+`UntrackedDocumentReviewer` (`20261213100000_untracked_document_reviewers`)
+mirrors `DocumentReviewer` for `UntrackedDocument`, and that migration backfills it
+from the stored headers. Update both tables wherever reviewer links change
+(`services/projectReviewerLinks.ts`).
+
 Migration `20261007090000_document_review`. `ReviewerGroup` (unique
 `(projectId, name)`, cascades with the project), `ReviewerGroupMember`
 (composite key `(groupId, userId)`, cascades with group and user),

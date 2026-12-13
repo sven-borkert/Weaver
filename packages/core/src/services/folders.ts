@@ -735,7 +735,16 @@ export async function moveFolderToInRepo(
   const scopeDirs =
     scope === "tables"
       ? (await listScopeDirs(repo, scope)).map((dir) => `${TABLES_ROOT}/${dir}`)
-      : await listScopeDirs(repo, scope);
+      : [
+          ...(await listScopeDirs(repo, scope)),
+          // Content outside Git moves along, so its folders count too.
+          ...(
+            await db.untrackedFolder.findMany({
+              where: { projectId, path: { startsWith: `${fromRel}/` } },
+              select: { path: true },
+            })
+          ).map((folder) => folder.path),
+        ];
   const deepest = scopeDirs
     .filter((dir) => dir === fromRel || dir.startsWith(`${fromRel}/`))
     .reduce(

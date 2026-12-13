@@ -69,6 +69,8 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   validated. Operation provenance comes from the terminal trailer block.
   `sanitizeCommitMessage` strips every caller-authored `Weaver-*:` line (case-insensitive);
   real trailers come only from `commitAll` options and are appended afterwards.
+  `readBlobsAt` reads many paths at one commit, `readBlobRevisions` any
+  commit/path pairs (document history); never loop a one-path read over commits.
   In `batchCatFile`, drain skipped oversized/non-blob payloads and retain request
   order and bounded buffering; skipping bytes incorrectly corrupts later blobs.
 - `CommitAuthor` is a user or `{ kind: "machine", machineKind, machineId }`

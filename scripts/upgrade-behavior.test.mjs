@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -15,7 +16,13 @@ const APP_REPOS = ["tools", "web", "worker", "mcp"].map(
   (r) => `registry.example/weaver/${r}`,
 );
 
-function runUpgrade(t, overrides = {}, ref = "main", webEnv = "") {
+function runUpgrade(
+  t,
+  overrides = {},
+  ref = "main",
+  webEnv = "",
+  healthyTag = null,
+) {
   const dir = mkdtempSync(join(tmpdir(), "weaver-upgrade-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = join(dir, "calls");
@@ -26,6 +33,8 @@ function runUpgrade(t, overrides = {}, ref = "main", webEnv = "") {
       webEnv,
   );
   writeFileSync(join(dir, "gitlab-token"), "TEST_ONLY_TOKEN");
+  const healthyTagFile = join(dir, "last-healthy-image-tag");
+  if (healthyTag) writeFileSync(healthyTagFile, `${healthyTag}\n`);
   const stub = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
@@ -78,7 +87,13 @@ if (name === "curl") {
     },
     encoding: "utf8",
   });
-  return { ...result, calls: readFileSync(log, "utf8") };
+  return {
+    ...result,
+    calls: readFileSync(log, "utf8"),
+    healthyTag: existsSync(healthyTagFile)
+      ? readFileSync(healthyTagFile, "utf8").trim()
+      : null,
+  };
 }
 
 test("an upgrade aborts before install or reload when the exact image pull fails", (t) => {
@@ -128,6 +143,37 @@ test("repeating an upgrade preserves the previous cached image set", (t) => {
   const repeat = runUpgrade(t, {}, "main", "WEAVER_IMAGE_TAG=aaaaaaaa\n");
   assert.equal(repeat.status, 0, repeat.stderr);
   assert.doesNotMatch(repeat.calls, /^docker image (rm|prune) /m);
+});
+
+test("only a healthy release is recorded as the rollback target", (t) => {
+  const failed = runUpgrade(
+    t,
+    { UNHEALTHY: "1" },
+    "main",
+    "WEAVER_IMAGE_TAG=cccccccc\n",
+    "cccccccc",
+  );
+  assert.notEqual(failed.status, 0);
+  assert.equal(failed.healthyTag, "cccccccc");
+  assert.match(failed.stderr, /last healthy image tag: cccccccc/);
+  const succeeded = runUpgrade(t);
+  assert.equal(succeeded.status, 0, succeeded.stderr);
+  assert.equal(succeeded.healthyTag, "aaaaaaaa");
+});
+
+test("the upgrade after a failed one keeps the last healthy image set", (t) => {
+  // The failed release dddddddd left its pin behind; cccccccc ran before it.
+  const result = runUpgrade(
+    t,
+    {},
+    "main",
+    "WEAVER_IMAGE_TAG=dddddddd\n",
+    "cccccccc",
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.calls, /^docker image rm .*:cccccccc$/m);
+  assert.match(result.calls, /^docker image rm .*:latest$/m);
+  assert.equal(result.healthyTag, "aaaaaaaa");
 });
 
 test("an image that cannot be removed does not fail a finished upgrade", (t) => {

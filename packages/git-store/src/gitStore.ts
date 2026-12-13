@@ -124,15 +124,15 @@ function assertCommitish(commitish: string): void {
 
 /** Streams `<commitish>:<path>` requests through one `git cat-file --batch`
  * (`-z`: NUL-delimited requests, so no path needs quoting) and consumes the
- * responses in request order. Missing, non-blob and oversize entries are
- * skipped, but their bytes are still drained to stay in sync. */
+ * responses in request order into a map keyed by request. Missing, non-blob
+ * and oversize entries are skipped, but their bytes are still drained to stay
+ * in sync. */
 function batchCatFile(
   dir: string,
-  commitish: string,
-  paths: string[],
+  requests: string[],
   maxBytes: number,
-  result: Map<string, string>,
 ): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
   return new Promise((resolve, reject) => {
     const child = spawn("git", ["cat-file", "--batch", "-z"], {
       cwd: dir,
@@ -145,7 +145,7 @@ function batchCatFile(
     let headerBytes = 0;
     let next = 0;
     let pending: {
-      path: string;
+      request: string;
       size: number;
       remaining: number;
       parts: Buffer[] | null;
@@ -168,7 +168,7 @@ function batchCatFile(
           if (pending.remaining > 0) return;
           if (pending.parts) {
             result.set(
-              pending.path,
+              pending.request,
               Buffer.concat(pending.parts)
                 .subarray(0, pending.size)
                 .toString("utf8"),
@@ -190,14 +190,14 @@ function batchCatFile(
         const line = Buffer.concat(header).toString("utf8");
         header = [];
         headerBytes = 0;
-        const relPath = paths[next++];
-        if (relPath === undefined) return;
+        const request = requests[next++];
+        if (request === undefined) return;
         const match = /^[0-9a-f]{40} (\S+) (\d+)$/.exec(line);
         // "<request> missing" and malformed objects carry no payload.
         if (!match) continue;
         const size = Number(match[2]);
         pending = {
-          path: relPath,
+          request,
           size,
           remaining: size + 1,
           parts: match[1] === "blob" && size <= maxBytes ? [] : null,
@@ -216,10 +216,13 @@ function batchCatFile(
       resolve(result);
     });
     child.stdin.on("error", () => undefined);
-    child.stdin.end(
-      paths.map((relPath) => `${commitish}:${relPath}\0`).join(""),
-    );
+    child.stdin.end(requests.map((request) => `${request}\0`).join(""));
   });
+}
+
+/** The response header echoes a missing request, so a newline in a path would desync the reader. */
+function isBatchReadablePath(relPath: string): boolean {
+  return isSafeRepoRelativePath(relPath) && !/[\r\n]/.test(relPath);
 }
 
 function isSafeRepoRelativePath(relPath: string): boolean {
@@ -1339,12 +1342,36 @@ function makeRepo(dir: string) {
       assertCommitish(commitish);
       // One `cat-file --batch` instead of one `git show` per path: a few
       // thousand documents would otherwise outlast the caller's lease.
-      const wanted = paths.filter(
-        (relPath) => isSafeRepoRelativePath(relPath) && !/[\r\n]/.test(relPath),
-      );
+      const wanted = paths.filter(isBatchReadablePath);
       const result = new Map<string, string>();
       if (wanted.length === 0) return result;
-      return batchCatFile(dir, commitish, wanted, maxBytes, result);
+      const blobs = await batchCatFile(
+        dir,
+        wanted.map((relPath) => `${commitish}:${relPath}`),
+        maxBytes,
+      );
+      for (const relPath of wanted) {
+        const text = blobs.get(`${commitish}:${relPath}`);
+        if (text !== undefined) result.set(relPath, text);
+      }
+      return result;
+    },
+    async readBlobRevisions(
+      revisions: ReadonlyArray<{ commitish: string; path: string }>,
+      maxBytes = MAX_BATCH_BLOB_BYTES,
+    ) {
+      for (const { commitish } of revisions) assertCommitish(commitish);
+      const requests = revisions.map(({ commitish, path: relPath }) =>
+        isBatchReadablePath(relPath) ? `${commitish}:${relPath}` : null,
+      );
+      const wanted = [
+        ...new Set(requests.filter((request) => request !== null)),
+      ];
+      if (wanted.length === 0) return revisions.map(() => null);
+      const blobs = await batchCatFile(dir, wanted, maxBytes);
+      return requests.map((request) =>
+        request === null ? null : (blobs.get(request) ?? null),
+      );
     },
     async listTrackedBlobs(commitish = "HEAD") {
       const out = await gitFor(dir).raw([
@@ -1769,6 +1796,7 @@ const READER_KEYS = [
   "listTrackedBlobs",
   "readBlob",
   "readBlobsAt",
+  "readBlobRevisions",
   "logForPath",
   "latestLogForPaths",
   "logChangesBefore",

@@ -141,6 +141,7 @@ describe("Git-store contracts", () => {
       "logSince",
       "orderCommits",
       "readBlob",
+      "readBlobRevisions",
       "readBlobsAt",
       "readCommittedBlobAt",
       "readCommittedFile",
@@ -392,6 +393,7 @@ describe("Git-store contracts", () => {
       "logSince",
       "orderCommits",
       "readBlob",
+      "readBlobRevisions",
       "readBlobsAt",
       "readCommittedBlobAt",
       "readCommittedFile",
@@ -1233,6 +1235,34 @@ describe("batched blob reads", () => {
       expect(await repo.readBlobsAt(sha, [])).toEqual(new Map());
       await expect(
         repo.readBlobsAt("--upload-pack=x", ["a.md"]),
+      ).rejects.toThrow("invalid commitish");
+    });
+  });
+
+  it("reads one path at many revisions in request order with one process", async () => {
+    const { withProjectRepo } = await import("./gitStore");
+    const author = {
+      name: "Reader",
+      email: "reader@example.test",
+      userId: randomUUID(),
+    };
+    await withProjectRepo(randomUUID(), async (repo) => {
+      await repo.writeFileAtomic("a.md", "one\n");
+      const first = await repo.commitAll("create: a", author);
+      await repo.writeFileAtomic("a.md", "two\n");
+      const second = await repo.commitAll("update: a", author);
+      expect(
+        await repo.readBlobRevisions([
+          { commitish: second, path: "a.md" },
+          { commitish: first, path: "missing.md" },
+          { commitish: first, path: "a.md" },
+          { commitish: first, path: "../escape" },
+          { commitish: second, path: "a.md" },
+        ]),
+      ).toEqual(["two\n", null, "one\n", null, "two\n"]);
+      expect(await repo.readBlobRevisions([])).toEqual([]);
+      await expect(
+        repo.readBlobRevisions([{ commitish: "--x", path: "a.md" }]),
       ).rejects.toThrow("invalid commitish");
     });
   });

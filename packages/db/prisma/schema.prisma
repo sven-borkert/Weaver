@@ -302,6 +302,8 @@ model User {
   reviewerGroupMemberships ReviewerGroupMember[]     @relation("ReviewerGroupMemberUser")
   defaultReviewerFor       ProjectDefaultReviewer[]  @relation("ProjectDefaultReviewerUser")
   documentReviewerRows     DocumentReviewer[]        @relation("DocumentReviewerUser")
+  reviewedUntrackedDocuments    UntrackedDocument[]         @relation("UntrackedDocumentReviewedBy")
+  untrackedDocumentReviewerRows UntrackedDocumentReviewer[] @relation("UntrackedDocumentReviewerUser")
 }
 
 model Session {
@@ -518,7 +520,7 @@ model UntrackedDocument {
   title          String
   /// Header plus body, composed exactly like the tracked file.
   content        String
-  /// Content hash standing in for the commit SHA as the save precondition.
+  /// Opaque and new on every write; stands in for the commit SHA as the save precondition.
   revision       String       @db.Char(40)
   appearance     Json?
   excerpt        String       @default("")
@@ -530,13 +532,39 @@ model UntrackedDocument {
   updatedByName  String?
   reviewDueAt    DateTime?
   lastReviewedAt DateTime?
+  reviewedById   String?      @db.Uuid
+  reviewedByName String?
   wikiType       String?
   wikiSummary    String?
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project    Project                     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reviewedBy User?                       @relation("UntrackedDocumentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewers  UntrackedDocumentReviewer[]
 
   @@unique([projectId, path])
   @@unique([projectId, slug])
+  @@index([projectId, reviewDueAt, id])
+  @@index([projectId, lastReviewedAt, id])
+  @@index([reviewedById])
+}
+
+/// DocumentReviewer for a Git-ignored document.
+model UntrackedDocumentReviewer {
+  id         String  @id @default(uuid()) @db.Uuid
+  documentId String  @db.Uuid
+  type       String
+  refId      String  @db.Uuid
+  name       String
+  userId     String? @db.Uuid
+  groupId    String? @db.Uuid
+
+  document UntrackedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User?             @relation("UntrackedDocumentReviewerUser", fields: [userId], references: [id], onDelete: SetNull)
+  group    ReviewerGroup?    @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, type, refId])
+  @@index([userId])
+  @@index([groupId])
 }
 
 /// A Git-ignored folder; everything below it is untracked too.
@@ -2665,6 +2693,7 @@ model ReviewerGroup {
   members           ReviewerGroupMember[]
   defaultFor        ProjectDefaultReviewer[]
   documentReviewers DocumentReviewer[]
+  untrackedDocumentReviewers UntrackedDocumentReviewer[]
 
   @@unique([projectId, name])
 }

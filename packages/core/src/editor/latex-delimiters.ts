@@ -41,10 +41,13 @@ function looksLikeDisplayMath(inner: string): boolean {
   return false;
 }
 
-function convertDelimiters(text: string): string {
+function convertDelimiters(text: string, literal: string): string {
   return text
     .replace(DISPLAY_RE, (match, inner: string) =>
-      inner.trim() && !inner.includes("$") && looksLikeDisplayMath(inner)
+      inner.trim() &&
+      !inner.includes("$") &&
+      looksLikeDisplayMath(inner) &&
+      !literal.includes(match)
         ? `$$${inner}$$`
         : match,
     )
@@ -59,17 +62,18 @@ function convertDelimiters(text: string): string {
 const DESTINATION_RE =
   /(?<=(?:^|[^\\])(?:\\\\)*\]\()(?:<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+)|<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>/g;
 
-function convertMath(text: string): string {
+function convertMath(text: string, literal: string): string {
   let result = "";
   let index = 0;
   for (const match of text.matchAll(DESTINATION_RE)) {
-    result += convertDelimiters(text.slice(index, match.index)) + match[0];
+    result +=
+      convertDelimiters(text.slice(index, match.index), literal) + match[0];
     index = match.index + match[0].length;
   }
-  return result + convertDelimiters(text.slice(index));
+  return result + convertDelimiters(text.slice(index), literal);
 }
 
-function convertOutsideCodeSpans(text: string): string {
+function convertOutsideCodeSpans(text: string, literal: string): string {
   let result = "";
   let index = 0;
   while (index < text.length) {
@@ -81,7 +85,7 @@ function convertOutsideCodeSpans(text: string): string {
     let close = text.indexOf(run, after);
     while (close >= 0 && text[close + run.length] === "`")
       close = text.indexOf(run, close + run.length + 1);
-    result += convertMath(text.slice(index, open));
+    result += convertMath(text.slice(index, open), literal);
     if (close < 0) {
       result += run;
       index = after;
@@ -90,17 +94,21 @@ function convertOutsideCodeSpans(text: string): string {
       index = close + run.length;
     }
   }
-  return result + convertMath(text.slice(index));
+  return result + convertMath(text.slice(index), literal);
 }
 
-/** Chat models often write `\(…\)` and `\[…\]`; Weaver's Markdown reads `$…$` and `$$…$$`. Code, link destinations and escaped brackets around plain text stay literal. */
-export function normalizeLatexDelimiters(markdown: string): string {
+/** Chat models often write `\(…\)` and `\[…\]`; Weaver's Markdown reads `$…$` and `$$…$$`. Code, link destinations and escaped brackets around plain text stay literal, and so does any `\[…\]` that occurs in `literal`, Weaver Markdown the model was given: there it is always text. */
+export function normalizeLatexDelimiters(
+  markdown: string,
+  literal = "",
+): string {
   if (!markdown.includes("\\(") && !markdown.includes("\\[")) return markdown;
   const output: string[] = [];
   let prose: string[] = [];
   let fence: string | null = null;
   const flush = () => {
-    if (prose.length) output.push(convertOutsideCodeSpans(prose.join("\n")));
+    if (prose.length)
+      output.push(convertOutsideCodeSpans(prose.join("\n"), literal));
     prose = [];
   };
   for (const line of markdown.split("\n")) {

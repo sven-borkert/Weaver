@@ -140,7 +140,8 @@ for the four application images. A git tag pipeline publishes `:<tag>`.
 The build job rechecks the tip of `main` before promoting `:latest` for the
 application images and the three build caches (`onenote-reader-build`,
 `worker-build`, `mcp-build`). Retrying an older pipeline can repair its
-immutable tags.
+immutable tags. A push that reuses an already released version fails before
+building and leaves `:latest` where it is: increase the version and push again.
 The web image is built for `WEAVER_BASE_PATH=/weaver`; another base path needs
 the pipeline variable `WEAVER_BASE_PATH` changed and a rebuild.
 
@@ -215,9 +216,12 @@ The one-shot migrations container runs before the app containers are recreated;
 PostgreSQL is kept running, with a 60-second stop grace for deliberate shutdowns.
 Success requires the web health endpoint's exact `commitSha` and healthy worker
 and MCP containers. Worker health checks probe queue/database readiness.
-After a successful upgrade it removes older Weaver image sets from the host and
-keeps the new set and the previous one, which is the rollback target. Each set
-takes about 7 GB. `docker image prune` alone never frees them, because every set
+After a successful upgrade it records the new tag in
+`/srv/weaver/last-healthy-image-tag`, removes older Weaver image sets from the
+host and keeps the new set, the one it replaced and the last healthy one, which
+is the rollback target. These are two sets normally and three after a failed
+upgrade, whose own set goes with the next one. A failed upgrade leaves its tag
+pinned in `web.env` and prints the last healthy tag. Each set takes about 7 GB. `docker image prune` alone never frees them, because every set
 keeps its short-SHA tag.
 
 The web image includes Chromium for PDF export since 0.1.147 (about 300 MB
@@ -242,7 +246,8 @@ the pipeline on `main` must have finished before the upgrade.
 
 ### Rollback
 
-Pin the previous short-SHA image tag (preferred) or immutable version and reload:
+Pin the previous short-SHA image tag (preferred) or immutable version and reload.
+After a failed upgrade, `cat /srv/weaver/last-healthy-image-tag` names the tag to use:
 
 ```sh
 sed -i '/^WEAVER_IMAGE_TAG=/d' /srv/weaver/web.env

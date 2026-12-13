@@ -296,8 +296,9 @@ disabling a role; queued work remains durable. See `docs/setup.md`.
 
 Upgrade accepts main only, pins deploy files and images to one resolved commit,
 requires strict pull plus matching web revision and healthy workers. On success it
-removes older Weaver image sets and keeps the new and the previous (rollback) set:
-old sets keep their SHA tags, so `docker image prune` alone never frees them. Boot remains
+records the tag in `last-healthy-image-tag`, removes older Weaver image sets and keeps
+the new set, the replaced pin and the last healthy (rollback) set; after a failed
+upgrade the pin names the failed release. Old sets keep their SHA tags, so `docker image prune` alone never frees them. Boot remains
 offline-tolerant. Upgrade installation, reload and backup share `deploy.lock`;
 reload recreates migrations/app services and leaves Postgres running. Hosts need
 jq and util-linux flock. Worker readiness uses `/ready`. All pnpm runtime images
@@ -310,7 +311,9 @@ runtime images under `weaver-ci-stage-<full SHA>`. A `weaver-ci-release-<full SH
 manifest in the tools repository binds the commit, base path and exact registry
 digests before public tag publication. Retries resume from those digests without
 rebuilding the frozen runtime images. Keep stage and release tags available for
-retries. All immutable runtime aliases must match before `latest` moves. The
+retries. A version or SHA tag that exists without this commit's release manifest stops
+the build before it starts: bump `package.json`. All immutable runtime aliases must
+match before `latest` moves. The
 `weaver-ci-latest-<full SHA>` marker prevents completed releases from moving
 `latest` again. Runtime digest inspection and alias copies use the Buildx plugin
 bundled in both CI runners. CI updates cache aliases only from main and executes

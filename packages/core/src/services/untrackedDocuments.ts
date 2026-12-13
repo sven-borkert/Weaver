@@ -53,6 +53,7 @@ import {
   assertImageSourcesContained,
   assertUpdatedNotBeforeCreated,
   documentMetadataColumns,
+  documentReviewerRows,
   prepareContent,
   presentAuthor,
   presentDocumentMetadata,
@@ -85,9 +86,14 @@ type Tx = Prisma.TransactionClient;
 const MAX_UNTRACKED_DOCUMENTS = 10_000;
 const MAX_UNTRACKED_IMAGE_BYTES = 20 * 1024 * 1024;
 
-/** Stands in for a commit SHA: the save precondition of an untracked document. */
+/** Stands in for a commit SHA: identifies stored bytes or folder metadata by content. */
 export function untrackedRevision(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 40);
+}
+
+/** The save precondition of a document. Never repeats, so content that returns to an earlier state is still a new revision, as in Git. */
+function newDocumentRevision(content: string): string {
+  return untrackedRevision(`${randomUUID()}\n${content}`);
 }
 
 const rowFields = {
@@ -354,7 +360,7 @@ async function projectionColumns(
   return {
     title: meta.title,
     content,
-    revision: untrackedRevision(content),
+    revision: newDocumentRevision(content),
     appearance: c.appearance,
     excerpt,
     createdAt: c.createdAt,
@@ -365,9 +371,25 @@ async function projectionColumns(
     updatedByName: c.updatedByName,
     reviewDueAt: c.reviewDueAt,
     lastReviewedAt: c.lastReviewedAt,
+    reviewedById: c.reviewedById,
+    reviewedByName: c.reviewedByName,
     wikiType: c.wikiType,
     wikiSummary: c.wikiSummary,
   };
+}
+
+/** Replaces the reviewer rows the review queue reads. */
+async function syncUntrackedReviewers(
+  tx: Tx,
+  projectId: string,
+  documentId: string,
+  review: DocumentReview | null,
+): Promise<void> {
+  await tx.untrackedDocumentReviewer.deleteMany({ where: { documentId } });
+  const data = await documentReviewerRows(tx, projectId, [
+    { documentId, review },
+  ]);
+  if (data.length) await tx.untrackedDocumentReviewer.createMany({ data });
 }
 
 function excerptOf(kind: DocumentKind, body: string): string {
@@ -390,7 +412,7 @@ function result(row: {
   };
 }
 
-/** Same shape as `getDocumentWithSnapshot`, with the content hash as revision. */
+/** Same shape as `getDocumentWithSnapshot`, with the stored revision in place of a commit. */
 export async function getUntrackedDocument(
   db: PrismaClient,
   input: { projectId: string; documentId: string },
@@ -542,6 +564,7 @@ export async function createUntrackedDocument(
         ...(await projectionColumns(tx, meta, content, prepared.excerpt)),
       },
     });
+    await syncUntrackedReviewers(tx, input.projectId, row.id, meta.review);
     const assetsDir = assetsDirForDocPath(path);
     for (const asset of input.assets ?? [])
       await tx.untrackedFile.create({
@@ -674,7 +697,7 @@ export async function saveUntrackedDocument(
     if (slug !== row.slug && input.content.kind === "markdown") {
       json = rewriteOwnAssetsPrefix(input.content.contentJson, row.slug, slug);
       body = (
-        await prepareContent(db, input.projectId, {
+        await prepareContent(tx, input.projectId, {
           kind: "markdown",
           contentJson: json,
         })
@@ -723,6 +746,7 @@ export async function saveUntrackedDocument(
         ...(await projectionColumns(tx, meta, content, prepared.excerpt)),
       },
     });
+    await syncUntrackedReviewers(tx, input.projectId, row.id, meta.review);
     return result(updated);
   });
 }
@@ -768,6 +792,7 @@ async function rewriteHeader(
           excerptOf(row.kind, body),
         ),
       });
+      await syncUntrackedReviewers(tx, input.projectId, row.id, next.review);
       return { headCommitSha: updated.revision };
     },
     role,

@@ -48,6 +48,12 @@ const binaryOperators = new Map<string, [number, number, BinaryFunction]>([
   ["^", [4, 4, Math.pow]],
 ]);
 
+/** A quotient has its poles where the divisor is zero, a negative power where its base is. */
+const poleFactorOf = new Map<string, BinaryFunction>([
+  ["/", (_left, right) => right],
+  ["^", (left, right) => (right < 0 ? left : NaN)],
+]);
+
 export function isPlotExpressionNameReserved(name: string): boolean {
   return (
     name === "x" ||
@@ -100,13 +106,13 @@ function binary(
   operation: BinaryFunction,
   left: Evaluate,
   right: Evaluate,
-  divisionIndex?: number,
+  /** Where to record the factor whose zero makes this operation a pole, if any. */
+  pole?: { index: number; factor: BinaryFunction },
 ): Evaluate {
   return (values, poleFactors) => {
     const lhs = left(values, poleFactors);
     const rhs = right(values, poleFactors);
-    if (poleFactors && divisionIndex !== undefined)
-      poleFactors[divisionIndex] = rhs;
+    if (poleFactors && pole) poleFactors[pole.index] = pole.factor(lhs, rhs);
     return Number.isFinite(lhs) && Number.isFinite(rhs)
       ? operation(lhs, rhs)
       : NaN;
@@ -183,11 +189,12 @@ export function compilePlotExpression(
       index += 1;
       const [, rightPrecedence, operation] = operator;
       const right = parse(rightPrecedence, depth + 1);
+      const factor = poleFactorOf.get(token);
       left = binary(
         operation,
         left,
         right,
-        token === "/" ? poleFactorCount++ : undefined,
+        factor && { index: poleFactorCount++, factor },
       );
     }
     return left;

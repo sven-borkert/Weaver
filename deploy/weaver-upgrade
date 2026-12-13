@@ -14,6 +14,8 @@ GITLAB_API="${WEAVER_GITLAB_API:-$(env_value WEAVER_GITLAB_API)}"
 GITLAB_PROJECT="${WEAVER_GITLAB_PROJECT:-$(env_value WEAVER_GITLAB_PROJECT)}"
 [ -n "$GITLAB_API" ] && [ -n "$GITLAB_PROJECT" ] || { echo "set WEAVER_GITLAB_API and WEAVER_GITLAB_PROJECT in web.env" >&2; exit 1; }
 TOKEN_FILE="$WEAVER_DEPLOY_ROOT/gitlab-token"
+# The image tag of the last release that passed the health check below.
+HEALTHY_TAG_FILE="$WEAVER_DEPLOY_ROOT/last-healthy-image-tag"
 
 exec 9>"$WEAVER_DEPLOY_ROOT/deploy.lock"
 flock -x 9
@@ -37,13 +39,14 @@ compose() {
 }
 
 # Old image sets keep their short-SHA tags, so `image prune` alone never frees them (about 7 GB per release).
-# Keep this release and the previous one as the rollback target; failures here must not fail a finished upgrade.
+# Keep this release, the pinned one it replaces and the last healthy one: after a failed upgrade the pin
+# names the failed release, and only the healthy one is a rollback target. Failures here must not fail a finished upgrade.
 remove_old_images() {
   repos="$(compose config --images | sed -n "s/:$image_tag\$//p" | sort -u)" || repos=""
   for repo in $repos; do
     docker image ls --format '{{.Tag}}' "$repo" | while IFS= read -r tag; do
       case "$tag" in
-        "$image_tag" | "$previous_tag" | "<none>") ;;
+        "$image_tag" | "$previous_tag" | "$healthy_tag" | "<none>") ;;
         *) docker image rm "$repo:$tag" >/dev/null 2>&1 || echo "kept $repo:$tag (could not remove)" >&2 ;;
       esac
     done
@@ -69,6 +72,7 @@ done
 WEAVER_IMAGE_TAG="$image_tag" docker compose --env-file "$WEAVER_DEPLOY_ROOT/web.env" \
   -f "$work/docker-compose.yml" pull --quiet
 previous_tag="$(sed -n 's/^WEAVER_IMAGE_TAG=//p' "$WEAVER_DEPLOY_ROOT/web.env" | tail -n 1)"
+healthy_tag="$(cat "$HEALTHY_TAG_FILE" 2>/dev/null || true)"
 sed '/^WEAVER_IMAGE_TAG=/d' "$WEAVER_DEPLOY_ROOT/web.env" > "$work/web.env"
 printf '\nWEAVER_IMAGE_TAG=%s\n' "$image_tag" >> "$work/web.env"
 install -m 0600 "$work/web.env" "$WEAVER_DEPLOY_ROOT/web.env"
@@ -94,10 +98,12 @@ for i in $(seq 1 30); do
     if [ "$previous_tag" != "$image_tag" ]; then
       remove_old_images
     fi
+    printf '%s\n' "$image_tag" > "$HEALTHY_TAG_FILE" || echo "could not record $image_tag in $HEALTHY_TAG_FILE" >&2
     echo "upgraded to $expected_sha"
     exit 0
   fi
   sleep 2
 done
 echo "expected revision or healthy workers not ready within 60 s: $url" >&2
+[ -z "$healthy_tag" ] || echo "last healthy image tag: $healthy_tag" >&2
 exit 1

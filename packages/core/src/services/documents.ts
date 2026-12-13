@@ -416,22 +416,23 @@ async function lookupReviewerTargets(
 
 const REVIEWER_ROW_CHUNK = 1000;
 
-/** Replaces the reviewer rows of several documents; links only current members and existing groups. */
-export async function syncDocumentsReviewers(
+type DocumentReviewEntry = {
+  documentId: string;
+  review: DocumentReview | null;
+};
+
+/** The reviewer rows of several documents; links only current members and existing groups. */
+export async function documentReviewerRows(
   tx: Db,
   projectId: string,
-  entries: Array<{ documentId: string; review: DocumentReview | null }>,
-): Promise<void> {
-  if (!entries.length) return;
-  await tx.documentReviewer.deleteMany({
-    where: { documentId: { in: entries.map((e) => e.documentId) } },
-  });
+  entries: DocumentReviewEntry[],
+) {
   const { members, groups } = await lookupReviewerTargets(
     tx,
     projectId,
     entries.flatMap((e) => e.review?.reviewers ?? []),
   );
-  const data = entries.flatMap(({ documentId, review }) =>
+  return entries.flatMap(({ documentId, review }) =>
     (review?.reviewers ?? []).map((ref) => ({
       documentId,
       type: ref.type,
@@ -441,6 +442,19 @@ export async function syncDocumentsReviewers(
       groupId: ref.type === "group" && groups.has(ref.id) ? ref.id : null,
     })),
   );
+}
+
+/** Replaces the reviewer rows of several documents. */
+export async function syncDocumentsReviewers(
+  tx: Db,
+  projectId: string,
+  entries: DocumentReviewEntry[],
+): Promise<void> {
+  if (!entries.length) return;
+  await tx.documentReviewer.deleteMany({
+    where: { documentId: { in: entries.map((e) => e.documentId) } },
+  });
+  const data = await documentReviewerRows(tx, projectId, entries);
   for (let i = 0; i < data.length; i += REVIEWER_ROW_CHUNK)
     await tx.documentReviewer.createMany({
       data: data.slice(i, i + REVIEWER_ROW_CHUNK),
@@ -1278,6 +1292,8 @@ const historicPathCache = new WeakMap<
   Map<string, string | null>
 >();
 const MAX_DOCUMENT_HISTORY_CANDIDATES = 10_000;
+/** Revisions read by one Git process; bounds the document texts held at once. */
+const HISTORY_BLOB_BATCH = 32;
 
 export async function pathAtCommit(
   repo: ProjectRepoReader,
@@ -2016,22 +2032,32 @@ async function validatedDocumentHistory(
       limit: window - scanned + 1,
       commitish: snapshotSha,
     });
-    for (const entry of raw.slice(0, window - scanned)) {
-      const blob = await repo.readBlobsAt(
-        entry.sha,
-        [entry.pathAtSha],
+    const candidates = raw.slice(0, window - scanned);
+    for (
+      let start = 0;
+      start < candidates.length;
+      start += HISTORY_BLOB_BATCH
+    ) {
+      const batch = candidates.slice(start, start + HISTORY_BLOB_BATCH);
+      const blobs = await repo.readBlobRevisions(
+        batch.map((entry) => ({
+          commitish: entry.sha,
+          path: entry.pathAtSha,
+        })),
         MAX_FILE_BYTES,
       );
-      if (
-        !matchesDocumentId(
-          entry.pathAtSha,
-          blob.get(entry.pathAtSha),
-          documentId,
+      for (const [index, entry] of batch.entries()) {
+        if (
+          !matchesDocumentId(
+            entry.pathAtSha,
+            blobs[index] ?? undefined,
+            documentId,
+          )
         )
-      )
-        continue;
-      entries.push(entry);
-      if (entries.length >= want) return entries;
+          continue;
+        entries.push(entry);
+        if (entries.length >= want) return entries;
+      }
     }
     if (raw.length <= window - scanned) return entries;
     if (window >= MAX_DOCUMENT_HISTORY_CANDIDATES)

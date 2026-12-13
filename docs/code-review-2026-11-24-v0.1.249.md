@@ -4,6 +4,15 @@ Reviewed the `main` snapshot at `2dcdc97f75c8646f272ba52d5817ead0a4bcedf1` on No
 
 The review was stopped early. Findings 01 to 17 were traced through the current source and its callers. The candidates in the last section were not checked. No lint, type check or test suite was run, see [Scope and verification](#scope-and-verification).
 
+## Status on December 13, 2026
+
+Checked against `main` at 0.1.254 and closed with 0.1.255. The line links in this report refer to the reviewed snapshot.
+
+- **Findings 01 to 13 and 15 to 17** were fixed in 0.1.250 (`3dd3c274`, `27d13b54`).
+- **Finding 14** was mostly fixed in 0.1.250. 0.1.255 also keeps bracketed text that the document already contains, such as `[k=v]`.
+- **Unverified candidates:** eight of the nine were confirmed and fixed in 0.1.255. The split surrogate pair in `fitPrompt` was already fixed in 0.1.250.
+- **Cleanup candidates** were not examined.
+
 ## Highest priorities
 
 1. **Keep ZIP imports out of Git when the destination folder is kept out of Git.** The import commits the archive's documents and images, and pushes them when a remote is configured, while the folder keeps its "Not in Git" badge.

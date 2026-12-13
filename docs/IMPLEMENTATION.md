@@ -1209,9 +1209,10 @@ to update attributes and changed spans while preserving unrelated undo steps.
 document screens. The creation dialogs' **Keep out of Git** passes `untracked`
 to `document.create`/`folder.create`; everything below an untracked folder is
 untracked too. [`untrackedDocuments.ts`](../packages/core/src/services/untrackedDocuments.ts)
-stores them in `UntrackedDocument` (the same header + body file text as Git, a
-content-hash `revision` standing in for the commit SHA, and explorer projection
-columns), `UntrackedFolder` (`.folder.json` text) and `UntrackedFile` (images,
+stores them in `UntrackedDocument` (the same header + body file text as Git, an
+opaque `revision`, new on every write, standing in for the commit SHA, and
+explorer and review projection columns), `UntrackedDocumentReviewer` (the header's
+reviewers, for the review queue), `UntrackedFolder` (`.folder.json` text) and `UntrackedFile` (images,
 icons). The public document, folder, review, properties, appearance, image and
 download services dispatch to it, so `folder.tree` merges untracked documents
 (`untracked: true`, `index: null`) and folders (`untrackedFolders`), and
@@ -1458,7 +1459,8 @@ whose folder crumbs each open a sibling menu of that folder's contents.
 ### Document review
 
 Every document carries reviewers, a review interval and its last review in the
-header, mirrored into `Document` review columns and `DocumentReviewer` rows
+header, mirrored into `Document` review columns and `DocumentReviewer` rows, or
+`UntrackedDocument` and `UntrackedDocumentReviewer` for documents outside Git
 (migration `20261007090000_document_review`; the new models `ReviewerGroup`,
 `ReviewerGroupMember`, `ProjectDefaultReviewer`, `DocumentReviewer` and
 `Project.defaultReviewEveryMonths` are in the schema).
@@ -1470,6 +1472,7 @@ header, mirrored into `Document` review columns and `DocumentReviewer` rows
 - Marking reviewed, review settings, the due list, the recently reviewed list
   (projection columns only; `20261008100000_document_last_reviewed_index`) and the effective-reviewer
   rule: [`services/documentReview.ts`](../packages/core/src/services/documentReview.ts).
+  The lists and the count merge both stores under one `(date, id)` cursor.
   Groups, project defaults, create/import defaults:
   [`services/reviewerGroups.ts`](../packages/core/src/services/reviewerGroups.ts).
   [`services/folderReview.ts`](../packages/core/src/services/folderReview.ts)

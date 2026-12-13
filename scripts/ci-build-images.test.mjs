@@ -354,6 +354,21 @@ test("rejects an immutable alias with a different digest despite matching build 
   });
 });
 
+test("refuses a version another commit released before building anything", () => {
+  withRegistry((registry, env) => {
+    runBuild({ ...env, TEST_BUILD_ID: "first" });
+    const newer = "fedcba9876543210fedcba9876543210fedcba98";
+    const calls = runBuild(
+      { ...env, COMMIT_SHA: newer, SHORT_SHA: "fedcba98" },
+      1,
+    );
+    assert.deepEqual(builds(calls), []);
+    assert.deepEqual(pushes(calls), []);
+    for (const name of runtimeImages)
+      assert.equal(readImage(registry, name, "latest").commit, commit);
+  });
+});
+
 test("does not republish latest when rerunning a completed older release", () => {
   withRegistry((registry, env) => {
     runBuild({ ...env, TEST_BUILD_ID: "first" });

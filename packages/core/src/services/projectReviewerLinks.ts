@@ -14,6 +14,10 @@ export async function unlinkUserFromProjectReview(
     where: { userId, document: { projectId } },
     data: { userId: null },
   });
+  await db.untrackedDocumentReviewer.updateMany({
+    where: { userId, document: { projectId } },
+    data: { userId: null },
+  });
 }
 
 /** Re-links the documents that still name a user who became a member again. */
@@ -22,13 +26,15 @@ export async function linkUserToProjectReview(
   projectId: string,
   userId: string,
 ): Promise<void> {
-  await db.documentReviewer.updateMany({
-    where: {
-      type: "user",
-      refId: userId,
-      userId: null,
-      document: { projectId },
-    },
+  const unlinked = {
+    type: "user",
+    refId: userId,
+    userId: null,
+    document: { projectId },
+  };
+  await db.documentReviewer.updateMany({ where: unlinked, data: { userId } });
+  await db.untrackedDocumentReviewer.updateMany({
+    where: unlinked,
     data: { userId },
   });
 }

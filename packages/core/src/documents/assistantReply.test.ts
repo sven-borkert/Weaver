@@ -57,6 +57,16 @@ describe("parseDocumentAssistantReply", () => {
     ).toEqual({ reply: "", markdown, action: "replace" });
   });
 
+  it("keeps brackets the document already holds, even around something formula-like", () => {
+    const line = String.raw`Use \[k=v\] here.`;
+    const reply = String.raw`<replace_selection>Use \[k=v\] there: \[a=b\]</replace_selection>`;
+    const context = { before: "", selection: line, after: "" };
+    expect(parseDocumentAssistantReply(reply, context).markdown).toBe(
+      String.raw`Use \[k=v\] there: $$a=b$$`,
+    );
+    expect(parseDocumentAssistantReply(reply).markdown).toContain("$$k=v$$");
+  });
+
   it("formats a reply back into the tagged form for later turns", () => {
     const reply = {
       reply: "Here it is.",

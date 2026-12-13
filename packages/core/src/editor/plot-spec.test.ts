@@ -144,6 +144,8 @@ describe("samplePlotCurve", () => {
   it.each([
     ["tan(x)", "tan(t)", [0, 3]],
     ["1/(x-0.001)", "1/(t-0.001)", [-1, 1]],
+    ["(x-0.001)^-1", "(t-0.001)^-1", [-1, 1]],
+    ["2*(x-0.001)^(-3)", "2*(t-0.001)^(-3)", [-1, 1]],
   ])(
     "breaks equivalent Cartesian and parametric curves for %s",
     (expression, parametric, range) => {

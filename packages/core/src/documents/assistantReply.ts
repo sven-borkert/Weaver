@@ -38,10 +38,14 @@ function documentMarkdown(raw: string): string {
   return MARKDOWN_FENCE_RE.exec(trimmed)?.[2] ?? trimmed;
 }
 
-/** Splits a model reply into the answer and the tagged Markdown for the document. */
+/** Splits a model reply into the answer and the tagged Markdown for the document. `context` is the document text the request showed the model. */
 export function parseDocumentAssistantReply(
   text: string,
+  context?: DocumentAssistantContext,
 ): DocumentAssistantReply {
+  const literal = context
+    ? [context.before, context.selection, context.after].join("\n\n")
+    : "";
   const match = BLOCK_RE.exec(text);
   const markdown = match ? documentMarkdown(match[2] ?? "") : "";
   const reply = (
@@ -55,8 +59,10 @@ export function parseDocumentAssistantReply(
   const action =
     match?.[1]?.toLowerCase() === TAG.replace ? "replace" : "insert";
   return {
-    reply: normalizeLatexDelimiters(reply),
-    markdown: markdown.trim() ? normalizeLatexDelimiters(markdown) : null,
+    reply: normalizeLatexDelimiters(reply, literal),
+    markdown: markdown.trim()
+      ? normalizeLatexDelimiters(markdown, literal)
+      : null,
     action: markdown.trim() ? action : null,
   };
 }
