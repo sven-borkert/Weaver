@@ -90,7 +90,10 @@ const modelFields = {
     .nullish(),
   embeddingDimensionMode: z.enum(llmEmbeddingDimensionModes).optional(),
   upstreamProvider: z.string().trim().min(1).max(200).nullish(),
-  capabilities: z.array(z.enum(llmModelCapabilities)).min(1),
+  capabilities: z
+    .array(z.enum(llmModelCapabilities))
+    .min(1)
+    .max(llmModelCapabilities.length),
   inputCostMicrosPerMillion: z
     .number()
     .int()

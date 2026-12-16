@@ -3,6 +3,20 @@ import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
 import { getPrisma, makeUser, resetDb } from "./_harness";
 
 beforeEach(resetDb);
+it("charges large ZIP entries by size without stalling ordinary uploads", async () => {
+  const user = await makeUser("User", "archive-limit");
+  const db = getPrisma();
+  const results = await Promise.all(
+    Array.from({ length: 3 }, () =>
+      checkUploadRateLimit(db, user.id, "archive", 12, 6),
+    ),
+  );
+  expect(results.filter((decision) => decision.allowed)).toHaveLength(2);
+  expect((await checkUploadRateLimit(db, user.id, "browser", 10)).allowed).toBe(
+    true,
+  );
+});
+
 it("shares upload limits across concurrent requests and resets old windows", async () => {
   const user = await makeUser("User", "upload-limit");
   const db = getPrisma();

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { assertTestEnvironment } from "@weaver/config/testEnvironment";
 import { resetTestState } from "../_reset";
 import { randomUUID } from "node:crypto";
+import { simpleGit } from "simple-git";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
   PrismaClient,
@@ -48,6 +49,19 @@ import type { DocumentContentInput } from "@weaver/core/services/documents";
 import { createCaller } from "~/server/api/root";
 
 export { noKnowledgeRouting };
+
+export function gitForTestCommit(baseDir: string) {
+  return simpleGit({
+    baseDir,
+    allowEnvironment: [
+      "GIT_AUTHOR_NAME",
+      "GIT_AUTHOR_EMAIL",
+      "GIT_AUTHOR_DATE",
+      "GIT_COMMITTER_NAME",
+      "GIT_COMMITTER_EMAIL",
+    ],
+  });
+}
 
 /** The TipTap tree of a document read that must be Markdown. */
 export function markdownContent(document: { content: DocumentContentInput }) {
@@ -135,6 +149,8 @@ export async function resetDb(): Promise<void> {
   );
   await stopKnowledgePublisher();
   await resetTestState(getPrisma(), "integration");
+  // The issuer's JWKS cache must not outlive the truncated signing keys.
+  auth = undefined;
   invalidateLlmRouteCache();
   invalidateDiagnosticsSettingsCache();
 }

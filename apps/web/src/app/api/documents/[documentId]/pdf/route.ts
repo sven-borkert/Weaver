@@ -11,7 +11,11 @@ import {
   exportDocumentPdf,
   PdfLimitError,
 } from "~/server/documents/pdf/export";
-import { PdfBusyError } from "~/server/documents/pdf/limiter";
+import {
+  createPdfAdmission,
+  PdfBusyError,
+  PdfRateLimitError,
+} from "~/server/documents/pdf/limiter";
 import {
   PdfTimeoutError,
   PdfUnavailableError,
@@ -22,6 +26,7 @@ import {
 } from "~/server/ingestion/multipartUpload";
 
 export const dynamic = "force-dynamic";
+const runPdfExport = createPdfAdmission();
 
 function failed(
   projectId: string,
@@ -59,10 +64,8 @@ export async function GET(
     sessionId: user.sessionId,
   });
   try {
-    const { bytes, filename } = await exportDocumentPdf(
-      db,
-      { projectId, documentId },
-      actor,
+    const { bytes, filename } = await runPdfExport(user.id, () =>
+      exportDocumentPdf(db, { projectId, documentId }, actor),
     );
     return new Response(Buffer.from(bytes), {
       status: 200,
@@ -80,6 +83,15 @@ export async function GET(
       failed(projectId, documentId, "limit", error);
       return problem(413, error.message);
     }
+    if (error instanceof PdfRateLimitError)
+      return problem(
+        429,
+        error.message,
+        {},
+        {
+          "retry-after": String(error.retryAfterSeconds),
+        },
+      );
     if (error instanceof PdfBusyError) {
       failed(projectId, documentId, "busy", error);
       return problem(503, error.message, {}, { "retry-after": "5" });

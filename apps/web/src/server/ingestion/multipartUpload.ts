@@ -107,7 +107,7 @@ function requestByteLimit(maxFileBytes: number, maxFiles: number): number {
   return maxFileBytes * maxFiles + MULTIPART_OVERHEAD_BYTES;
 }
 
-function byteLimitTransform(maxBytes: number): Transform {
+export function byteLimitTransform(maxBytes: number): Transform {
   let received = 0;
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {

@@ -40,8 +40,15 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   Core services use their wrapper to preserve the public busy-error mapping.
 - The reader is a runtime facade, not only a TypeScript restriction. Keep
   mutation and worktree methods out of `READER_KEYS`.
+- Archive admission uses `repositoryStorageBytes()` to add packed and loose
+  object disk usage from `git count-objects -v` to the size of every tracked
+  path at `HEAD`. Request only sizes from `ls-tree`. Count shared blobs once per path.
 
 ## Storage and locking invariants
+
+- Keep simple-git in strict mode with only the environment built by `gitFor`.
+  Validate caller-supplied revisions with `assertCommitish` before raw Git calls.
+  Test fixtures setting author fields must explicitly allow those Git variables.
 
 - Normalize project UUID spelling through existing helpers. Storage remains
   under the paired `WEAVER_DATA_DIR` Git root. Use containment checks for every

@@ -312,6 +312,20 @@ describe("OIDC login", () => {
     expect(await getPrisma().user.count()).toBe(1);
   });
 
+  it("rejects a matching subject and email bound to another issuer", async () => {
+    const first = await session(await finish(await begin()));
+    const userId = first!.user.id;
+    const where = { userId, providerId: "oidc" };
+    await getPrisma().account.updateMany({
+      where,
+      data: { issuer: "https://previous.example" },
+    });
+    expect((await session(await finish(await begin())))?.user).toBeUndefined();
+    expect((await getPrisma().account.findFirstOrThrow({ where })).issuer).toBe(
+      "https://previous.example",
+    );
+  });
+
   it("links verified matching email to an existing user without replacing profile or permissions", async () => {
     const user = await makeUser("Admin", "oidc-existing");
     const response = await finish(await begin(), {
@@ -790,7 +804,7 @@ describe("OIDC login", () => {
   it("rejects missing server-controlled generation without exchanging the code", async () => {
     await configureRuntime();
     const flow = await begin();
-    const identifier = flow.url.searchParams.get("state")!;
+    const identifier = `auth-state:${flow.url.searchParams.get("state")!}`;
     const verification = await getPrisma().verification.findFirstOrThrow({
       where: { identifier },
     });

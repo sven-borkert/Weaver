@@ -51,6 +51,7 @@ check membership themselves.
   in CoreError details; the formatter exposes both as nullable error-data fields
   and also supports existing plain tRPC cause metadata.
 - Zod inputs live in `apps/web/src/server/api/schemas/<area>.ts` as `<verb><Entity>Input` plain ZodObjects; LLM schemas are shared with MCP in `packages/core/src/services/llmSchemas.ts` and re-exported by the web module. The same shape is mirrored client-side by the forms (see weaver-forms-dialogs). Change validation surfaces together.
+- Bound request arrays with `.max(...)` before any refinements so Zod can reject oversized input before validating elements. Reuse `folderPathSchema` for folder paths, including appearance targets.
 - Operations whose work can exceed a fixed server batch expose a validated
   stable cursor and return continuation state. `knowledge.retryFailed` uses a
   `{generationId, documentId}` cursor and never locks/updates more than 200

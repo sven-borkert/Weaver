@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { simpleGit } from "simple-git";
 import {
   addMembership,
   callerFor,
@@ -9,6 +8,7 @@ import {
   resetDb,
   securityContextFor,
   markdownContent,
+  gitForTestCommit,
 } from "./_harness";
 import { parseDocumentFile } from "@weaver/core/documents/frontmatter";
 import { pathAtCommit, restoreDocument } from "@weaver/core/services/documents";
@@ -191,7 +191,7 @@ describe("document history", () => {
         "doc.md",
         original.replace("version two", "version three"),
       );
-      const git = simpleGit({ baseDir: repo.dir }).env({
+      const git = gitForTestCommit(repo.dir).env({
         GIT_AUTHOR_NAME: "Email User",
         GIT_AUTHOR_EMAIL: emailUser.email,
         GIT_COMMITTER_NAME: "Weaver",

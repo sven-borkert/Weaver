@@ -48,6 +48,12 @@ issuer or changing the subject mapping requires an intentional identity migratio
 do not silently remap existing accounts. No new schema is needed for ordinary
 provider configuration.
 
+Better Auth 1.7.3+ looks up an account by provider and subject. Weaver keeps
+the required issuer column as a server-owned additional field. The account
+creation hook uses the request's verified provider configuration or
+`local:credential`. The request-scoped adapter checks the stored issuer on
+direct subject lookup and the email fallback before accepting an OIDC login.
+
 ## Login and callback contract
 
 Installed Better Auth 1.7 uses

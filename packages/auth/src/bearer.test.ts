@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   calculateJwkThumbprint,
+  decodeJwt,
   exportJWK,
   generateKeyPair,
   SignJWT,
@@ -280,6 +281,7 @@ describe("verifyResourceRequest (spec §26.7)", () => {
       credential: {
         kind: "oauth",
         tokenId: "jti-1",
+        expiresAtMs: decodeJwt(token).exp! * 1_000,
         userId: "u1",
         clientId: "client-1",
         scopes: ["mcp:use", "content:read"],

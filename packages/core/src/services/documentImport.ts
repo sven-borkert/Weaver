@@ -40,7 +40,10 @@ import {
   documentKindFromFileName,
   type DocumentKind,
 } from "../documents/kinds";
-import { MAX_IMPORTED_IMAGES } from "../documents/limits";
+import {
+  MAX_IMPORTED_IMAGES,
+  MAX_IMPORT_IMAGE_BYTES,
+} from "../documents/limits";
 import { assertSafeSegments } from "../documents/paths";
 import { slugify } from "../documents/slug";
 import { assertPlainText } from "../documents/text";
@@ -189,6 +192,7 @@ type ArchiveImportInput = {
   text: string;
   images: ArchiveImportImage[];
   target: ArchiveImportTarget;
+  reserveReferencedBytes?: (bytes: number) => Promise<void>;
 };
 
 const badImage = (name: string, reason: string) =>
@@ -485,6 +489,15 @@ export async function importDocumentArchiveEntry(
       `a document may carry at most ${MAX_IMPORTED_IMAGES} images`,
       { field: "image" },
     );
+  const suppliedBytes = [...input.images, ...(input.iconAssets ?? [])].reduce(
+    (sum, asset) => sum + asset.bytes.byteLength,
+    0,
+  );
+  if (suppliedBytes > MAX_IMPORT_IMAGE_BYTES)
+    throw new CoreError(
+      "BAD_REQUEST",
+      "Images and icons exceed 64 MiB in total",
+    );
   await assertProjectRole(db, input.projectId, actor, "Editor");
   try {
     assertSafeSegments(input.folderPath);
@@ -510,7 +523,15 @@ export async function importDocumentArchiveEntry(
       contentJson: own.contentJson,
       assetsSlug,
       takenNames: new Set(own.assets.map((asset) => asset.name)),
+      maxTotalBytes: MAX_IMPORT_IMAGE_BYTES - suppliedBytes,
     });
+    if (referenced.assets.length)
+      await input.reserveReferencedBytes?.(
+        referenced.assets.reduce(
+          (sum, asset) => sum + asset.bytes.byteLength,
+          0,
+        ),
+      );
     return {
       contentJson: referenced.contentJson,
       assets: [...own.assets, ...referenced.assets],

@@ -14,17 +14,17 @@
   },
   "dependencies": {
     "@weaver/config": "workspace:*",
-    "@better-auth/api-key": "1.7.2",
-    "@better-auth/cimd": "1.7.2",
-    "@better-auth/core": "1.7.2",
-    "@better-auth/mcp": "1.7.2",
-    "@better-auth/oauth-provider": "1.7.2",
-    "better-auth": "1.7.2",
+    "@better-auth/api-key": "1.7.30",
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/core": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30",
+    "better-auth": "1.7.30",
     "jose": "^6.2.9",
     "pg": "^8.23.0"
   },
   "devDependencies": {
     "typescript": "~5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { version } = require("next/package.json");
-if (version !== "16.3.2") {
+if (version !== "16.4.6") {
   throw new Error(
     "Revalidate Weaver's shutdown adapter before upgrading Next.js",
   );

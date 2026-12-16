@@ -59,8 +59,8 @@ const config: NextConfig = {
   outputFileTracingRoot: repoRoot,
   outputFileTracingIncludes: {
     "/*": [
-      // The PDF route reads the Mermaid bundle from the app's node_modules at runtime.
-      "./node_modules/mermaid/dist/mermaid.min.js",
+      // The PDF route reads the locally bundled Mermaid script at runtime.
+      "./generated/mermaid.min.js",
       // The same route inlines the KaTeX stylesheet and fonts into printed formulas.
       "./node_modules/katex/dist/katex.min.css",
       "./node_modules/katex/dist/fonts/*.woff2",

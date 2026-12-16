@@ -57,7 +57,6 @@ ENV HOSTNAME=0.0.0.0
 # Chromium renders document PDF exports (playwright-core drives the distro build).
 RUN apk add --no-cache git openssh-client tini chromium nss freetype harfbuzz ca-certificates ttf-freefont
 ENV WEAVER_CHROMIUM_PATH=/usr/bin/chromium
-ENV WEAVER_CHROMIUM_NO_SANDBOX=true
 COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@weaver/db/client";
+import { openProjectRepo } from "@weaver/git-store";
 import { CoreError } from "../errors";
 import { withProjectIngestionLifecycleLock } from "../services/ingestion";
 import { retainedBytes } from "./blobReferences";
@@ -9,6 +10,21 @@ const RESERVATION_STEP = 1024 * 1024;
 const quotaExceeded = () =>
   new CoreError("PRECONDITION_FAILED", "project upload quota exceeded");
 
+async function retainedDocumentBytes(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+) {
+  const [outsideGit] = await tx.$queryRaw<Array<{ bytes: bigint }>>(Prisma.sql`
+    SELECT (
+      (SELECT COALESCE(sum(octet_length(content)), 0) FROM "UntrackedDocument" WHERE "projectId" = ${projectId}::uuid)
+      + (SELECT COALESCE(sum(octet_length(metadata)), 0) FROM "UntrackedFolder" WHERE "projectId" = ${projectId}::uuid)
+      + (SELECT COALESCE(sum(octet_length(bytes)), 0) FROM "UntrackedFile" WHERE "projectId" = ${projectId}::uuid)
+    )::bigint AS bytes
+  `);
+  const repo = await openProjectRepo(projectId);
+  return outsideGit!.bytes + (repo ? await repo.repositoryStorageBytes() : 0n);
+}
+
 /** Holds quota for staged bytes until publication or cleanup finishes. */
 export async function reserveUpload(
   db: PrismaClient,
@@ -17,10 +33,14 @@ export async function reserveUpload(
     projectId: string;
     declaredBytes: number;
     quotaBytes: number;
+    includeDocuments?: boolean;
   },
 ) {
   const id = randomUUID();
   const projectId = input.projectId.toLowerCase();
+  const retained = async (tx: Prisma.TransactionClient) =>
+    (await retainedBytes(tx, projectId, [])) +
+    (input.includeDocuments ? await retainedDocumentBytes(tx, projectId) : 0n);
   if (!Number.isSafeInteger(input.declaredBytes) || input.declaredBytes < 0)
     throw new CoreError("BAD_REQUEST", "invalid upload size");
   let reserved = input.declaredBytes;
@@ -46,9 +66,7 @@ export async function reserveUpload(
       _sum: { bytes: true },
     });
     if (
-      (await retainedBytes(tx, projectId, [])) +
-        (total._sum.bytes ?? 0n) +
-        BigInt(reserved) >
+      (await retained(tx)) + (total._sum.bytes ?? 0n) + BigInt(reserved) >
       BigInt(input.quotaBytes)
     )
       throw quotaExceeded();
@@ -105,7 +123,7 @@ export async function reserveUpload(
         });
         const available =
           BigInt(input.quotaBytes) -
-          (await retainedBytes(tx, projectId, [])) -
+          (await retained(tx)) -
           (others._sum.bytes ?? 0n);
         if (BigInt(consumed) > available) throw quotaExceeded();
         reserved = Math.min(

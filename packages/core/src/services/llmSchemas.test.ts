@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   createLlmModelInput,
+  llmModelCapabilities,
   updateLlmModelInput,
   importLlmModelsInput,
 } from "./llmSchemas";
@@ -10,6 +11,28 @@ const model = {
   displayName: "Test",
   capabilities: ["chat"],
 };
+it("caps model capability arrays before validating individual entries", () => {
+  expect(
+    createLlmModelInput.safeParse({
+      connectionId: id,
+      ...model,
+      capabilities: llmModelCapabilities,
+    }).success,
+  ).toBe(true);
+  const result = importLlmModelsInput.safeParse({
+    connectionId: id,
+    updateExisting: true,
+    models: [{ ...model, capabilities: Array<null>(1_000).fill(null) }],
+  });
+  expect(result.error?.issues).toMatchObject([
+    {
+      code: "too_big",
+      maximum: llmModelCapabilities.length,
+      path: ["models", 0, "capabilities"],
+    },
+  ]);
+});
+
 it.each(["contextWindow", "maxOutputTokens"])(
   "rejects zero %s across model entry points",
   (field) => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { MockLanguageModelV4 } from "ai/test";
-import simpleGit from "simple-git";
+import { simpleGit } from "simple-git";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeWikiRun } from "@weaver/ai/wikiRunner";
 import { currentDiagnosticContext } from "@weaver/core/diagnostics/context";

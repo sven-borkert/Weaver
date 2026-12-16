@@ -32,7 +32,7 @@ Weaver is a pnpm 12.14.0/Turborepo workspace. Root scripts in
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@weaver/web`          | Next.js 16/React 19 UI, Better Auth, tRPC adapters, health route, and durable job publishing                                                                                                                                                                                                                                                                                                                    | [`apps/web/package.json`](../apps/web/package.json), [`apps/web/src/`](../apps/web/src/), [`apps/web/next.config.ts`](../apps/web/next.config.ts)                                                                                                                                                                                                                                                                                                                                         |
 | `@weaver/agent-worker` | pg-boss consumers, knowledge reconciliation/enrichment, lifecycle, graceful shutdown, private health server, and role-selected consumers (`WEAVER_WORKER_ROLES`)                                                                                                                                                                                                                                                | [`apps/agent-worker/src/index.ts`](../apps/agent-worker/src/index.ts), [`lifecycle.ts`](../packages/core/src/runtime/lifecycle.ts), [`health.ts`](../apps/agent-worker/src/health.ts)                                                                                                                                                                                                                                                                                                     |
-| `@weaver/external-mcp` | Bounded outbound MCP SDK 2.0 transport: HTTP JSON/SSE legacy negotiation, per-request credentials, local JSON Schema validation, atomic catalog limits, canonical endpoint reporting for private admin configuration (2048-character URLs), and no automatic call replay. Unsupported schemas remain discoverable with a closed unavailable status. Synthetic loopback fixture is exported only at `./testing`. | [`client.ts`](../packages/external-mcp/src/client.ts), [`http.ts`](../packages/external-mcp/src/http.ts), [`schemas.ts`](../packages/external-mcp/src/schemas.ts), [`types.ts`](../packages/external-mcp/src/types.ts)                                                                                                                                                                                                                                                                    |
+| `@weaver/external-mcp` | Bounded outbound MCP SDK 2.5 transport: HTTP JSON/SSE legacy negotiation, per-request credentials, local JSON Schema validation, atomic catalog limits, canonical endpoint reporting for private admin configuration (2048-character URLs), and no automatic call replay. Unsupported schemas remain discoverable with a closed unavailable status. Synthetic loopback fixture is exported only at `./testing`. | [`client.ts`](../packages/external-mcp/src/client.ts), [`http.ts`](../packages/external-mcp/src/http.ts), [`schemas.ts`](../packages/external-mcp/src/schemas.ts), [`types.ts`](../packages/external-mcp/src/types.ts)                                                                                                                                                                                                                                                                    |
 | `@weaver/ingestion`    | `DocumentParser` port, native and Docling adapters, OCR over the `ingestion` route, parse/analyze/link runners, and post-commit stage publication; worker-only, `core ← ai ← ingestion ← agent-worker`; an `apps/web` devDependency for integration specs only                                                                                                                                                  | [`packages/ingestion/src/parser.ts`](../packages/ingestion/src/parser.ts), [`native/index.ts`](../packages/ingestion/src/native/index.ts), [`docling.ts`](../packages/ingestion/src/docling.ts), [`ocr.ts`](../packages/ingestion/src/ocr.ts), [`parseStage.ts`](../packages/ingestion/src/parseStage.ts), [`analyzeStage.ts`](../packages/ingestion/src/analyzeStage.ts), [`linkStage.ts`](../packages/ingestion/src/linkStage.ts), [`publish.ts`](../packages/ingestion/src/publish.ts) |
 | `@weaver/mcp-server`   | Stateless MCP 2026-07-28 Streamable HTTP runtime: composition only (env, Better Auth instance for key/JWKS verification, listen, lifecycle); the endpoint at the resource URL's path, `/health`, and the RFC 9728 document                                                                                                                                                                                      | [`apps/mcp-server/src/index.ts`](../apps/mcp-server/src/index.ts)                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `@weaver/auth`         | Better Auth instance factory (Prisma adapter; admin, organization, jwt, api-key, MCP OAuth 2.1 provider, and CIMD plugins; disabled bypass routes), the transactional seed/bootstrap credential-user helper, `bootstrapAdmin`, the `ApiKeyIssuer`, and `BearerVerifiers`                                                                                                                                        | [`packages/auth/`](../packages/auth/)                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -643,7 +643,10 @@ authentication metadata so reordered capability lists preserve flows. The login
 page exposes only the display name; the callback remains
 `<origin><base path>/api/auth/callback/oidc`. Verified ID-token email enables
 first-login provisioning or same-email linking; issuer/subject identifies the
-account and provider claims cannot grant roles. Upstream access/refresh tokens
+account and provider claims cannot grant roles. Weaver writes its required
+`Account.issuer` through a server-only Better Auth field and checks it on both
+subject lookup and the email fallback in the request-scoped OIDC adapter.
+Upstream access/refresh tokens
 remain encrypted with Better Auth's AUTH_SECRET. Password and session reads do
 not depend on discovery. See [`oidc.spec.ts`](../apps/web/tests/integration/oidc.spec.ts),
 [`oidcSettings.spec.ts`](../apps/web/tests/integration/oidcSettings.spec.ts),
@@ -708,8 +711,11 @@ an exact allowlist
 sign-in, `get-session`, `sign-out`, `change-password`, `/oauth2/authorize`,
 and a consent denial), and the OAuth provider's `postLogin.shouldRedirect`
 sends a flagged user's `/oauth2/authorize` to the consent page ahead of the
-provider's existing-consent shortcut. Session and bearer boundaries reject the
-flag, and `resetUserPassword` also revokes the user's API keys and OAuth grants
+provider's existing-consent shortcut. [The consent adapter](../packages/auth/src/oauthConsentAdapter.ts)
+resolves the signed request's user and client to the current grant generation.
+New consents always get a fresh generation from the database, even after
+concurrent revocation. Session and bearer boundaries reject the flag, and
+`resetUserPassword` also revokes the user's API keys and OAuth grants
 (`revokeAllOAuthGrantsForUser` in
 [`oauthConsents.ts`](../packages/core/src/services/oauthConsents.ts))
 atomically with setting the flag; they do not return after the forced
@@ -825,10 +831,12 @@ and [`/api/documents/[documentId]/pdf`](../apps/web/src/app/api/documents/[docum
 (Viewer-gated PDF of the saved revision: `server/documents/pdf/export.ts` reads
 the document, inlines its images as `data:` URIs and current cross-reference
 titles, `html.ts` renders the viewer markup with a fixed light print
-stylesheet, `render.ts` prints A4 through `playwright-core` Chromium one render
-at a time per process with a queue of four and `WEAVER_PDF_TIMEOUT_MS`;
-`runtime.ts` reports whether Chromium is available, cached like the Git check,
-and the workspace layout hands it to the Export as PDF item of the document actions menu).
+stylesheet, and `render.ts` prints A4 in sandboxed Chromium with networking
+blocked and JavaScript disabled unless the document contains Mermaid).
+[Admission](../apps/web/src/server/documents/pdf/limiter.ts) limits each web
+process to one render and four waiting. Each user gets one pending export
+and six requests per rolling minute. `WEAVER_PDF_TIMEOUT_MS` bounds rendering.
+`runtime.ts` reports Chromium availability to the document actions menu.
 Two more Viewer-gated downloads come from
 [`services/documentDownload.ts`](../packages/core/src/services/documentDownload.ts):
 [`/api/documents/[documentId]/markdown`](../apps/web/src/app/api/documents/[documentId]/markdown/route.ts)
@@ -1125,9 +1133,11 @@ loaded tree, and
 [`zip-import-upload.ts`](../apps/web/src/lib/documents/zip-import-upload.ts)
 posts documents and empty-folder metadata through the same route at
 [`/api/projects/[projectId]/documents/import`](../apps/web/src/app/api/projects/[projectId]/documents/import/route.ts).
-The route bounds and parses the form
-([`archiveImportFields.ts`](../apps/web/src/server/documents/archiveImportFields.ts))
-and calls `importDocumentArchiveEntry` (`services/documentImport.ts`), which
+Before streaming a [bounded form](../apps/web/src/server/documents/archiveImportFields.ts),
+the route checks Editor access, charges per-user upload units, limits concurrent
+imports and [reserves storage](../packages/core/src/ingestion/uploadReservations.ts)
+including the working tree, Git objects and documents outside Git.
+It calls `importDocumentArchiveEntry` (`services/documentImport.ts`), which
 stages missing folders and writes the document with its images and appearance
 assets in one commit, as a new document or onto an existing one. Folder-only
 requests use `importArchiveFolders` and preserve existing folder metadata.
@@ -2354,7 +2364,7 @@ remain untrusted; files re-parse per isolated call without a persistent parser c
 reads, outlines and literal search behind the additive `./text` subpath. It owns
 strict UTF-8 decoding, source line locations and surrogate-safe 128 KiB text
 windows; line ranges preserve CRLF/LF/CR and Markdown sections use positional
-`heading-<line>` ids. Outlines use directly pinned `markdown-it` 15.0.2 CommonMark
+`heading-<line>` ids. Outlines use directly pinned `markdown-it` 15.0.3 CommonMark
 block tokens and physical source-line maps, recognizing container headings while
 excluding fences and HTML blocks/comments. Only normalization/block rules run;
 raw titles retain inline syntax and sections slice original source bytes. Unlimited
@@ -2908,10 +2918,17 @@ metadata, consent resource, and accepted handler path remain identical.
 
 Request pipeline
 ([`packages/mcp/src/http.ts`](../packages/mcp/src/http.ts)): request id →
-Host/Origin validation → `405`/`415` → cheap admission → body cap (`413`) → bearer gate (`401` with
+Host/Origin validation → `405`/`415` → cheap admission → bearer gate (`401` with
 `WWW-Authenticate` naming the RFC 9728 document, `403 insufficient_scope`,
-RFC 9449 `DPoP` challenge) → per-credential and per-client rate limits (`429`,
-`Retry-After`) → the SDK handler. Missing and unrecognized credentials have
+RFC 9449 `DPoP` challenge) → body cap (`413`) → live permission and expiry
+checks → per-credential and per-client rate limits (`429`,
+`Retry-After`) → the SDK handler. The [Node adapter](../packages/mcp/src/node.ts)
+streams the request so the bearer gate runs before buffering. The second
+check reuses verification to avoid charging the key or consuming a DPoP proof
+twice. Weaver rejects
+batches, shares the configured body cap with the SDK and limits tool validation
+and audit parsing to 32,768 object keys and array entries combined.
+Missing and unrecognized credentials have
 separate address budgets, so missing-credential traffic cannot exhaust new-client
 admission. Admission remembers bounded, short-lived
 credential hashes so recently verified clients sharing an address get a separate
@@ -3394,10 +3411,14 @@ four Git-lock pools (4 each) budget 68 connections. Backup, upgrade installation
 and service reload use the same `deploy.lock`; PostgreSQL has a 60-second stop
 grace. CI refuses to overwrite immutable image tags, publishes cache aliases only
 from the default branch, and executes the Next lifecycle preload as a smoke test.
-The web smoke test also launches Chromium through the traced `playwright-core`,
+The image pipelines run `pnpm audit --prod` before building. The web smoke test
+prints a PDF in sandboxed Chromium through the traced `playwright-core`,
 which needs `browsers.json` from `outputFileTracingIncludes` in `next.config.ts`
-(named by the package's real pnpm path), and checks the Mermaid bundle and KaTeX
-stylesheet and fonts the PDF export reads from `apps/web/node_modules/`.
+(named by the package's real pnpm path), and checks the KaTeX
+stylesheet and fonts and the local [Mermaid bundle](../apps/web/mermaid-browser.ts).
+Both the workspace and PDF render Mermaid diagrams as SVG images. Postinstall
+and the web build bundle the ESM entry with the lockfile's DOMPurify version
+for PDF export.
 [`upgrade-behavior.test.mjs`](../scripts/upgrade-behavior.test.mjs) covers strict
 pull, revision mismatch, unhealthy workers, and successful pinned deployment.
 

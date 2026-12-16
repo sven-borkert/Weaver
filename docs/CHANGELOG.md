@@ -2,6 +2,16 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.256] - 2026-12-16
+
+### Security
+
+- Updated production dependencies, including Next.js, Better Auth, the MCP SDK, Zod, simple-git and document readers. Image builds now check for production dependency advisories.
+- MCP authenticates requests before reading the body and limits complex tool inputs. Oversized folder paths and model capability lists are rejected before individual entries are checked.
+- Mermaid diagrams display as images. PDF export requires sandboxed Chromium and limits each account to one pending export and six requests per minute per web process. **Refresh `weaver-upgrade` before deploying** or copy the [sandbox profile](../deploy/examples/chromium-seccomp.json) alongside the example Compose file.
+- ZIP imports now stream uploads, limit concurrent requests and check project storage including Git history. Large imports can pause when a user reaches the upload rate limit.
+- Clarified when to trust the proxy's client IP address. Direct listeners share a sign-in limit per path.
+
 ## [0.1.255] - 2026-12-13
 
 ### Changed

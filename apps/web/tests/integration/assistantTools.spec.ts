@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { simpleGit } from "simple-git";
 import { repoDir } from "@weaver/git-store";
 import { openUploadSink } from "@weaver/core/ingestion/blobStore";
 import { finalizeArtifactUpload } from "@weaver/core/services/artifacts";
@@ -62,6 +61,7 @@ import {
   securityContextFor,
   markdownContent,
   makeWikiInputItem,
+  gitForTestCommit,
 } from "./_harness";
 
 // Table column/row ids must be canonical lowercase UUIDs (packages/core's
@@ -2292,7 +2292,7 @@ describe("wiki read tools", () => {
       });
     });
     const dir = repoDir(f.project.id);
-    const git = simpleGit({ baseDir: dir }).env({
+    const git = gitForTestCommit(dir).env({
       GIT_AUTHOR_NAME: "Intruder",
       GIT_AUTHOR_EMAIL: "x@example.test",
       GIT_COMMITTER_NAME: "Intruder",
@@ -2347,7 +2347,7 @@ describe("wiki read tools", () => {
       await repo.commitAll("trusted marker", author);
     });
     const dir = repoDir(f.project.id);
-    const git = simpleGit({ baseDir: dir }).env({
+    const git = gitForTestCommit(dir).env({
       GIT_AUTHOR_NAME: "Intruder",
       GIT_AUTHOR_EMAIL: "x@example.test",
       GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z",

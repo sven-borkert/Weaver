@@ -44,6 +44,7 @@ services:
     networks: [internal]
 
   web:
+    security_opt: ["seccomp=./deploy/examples/chromium-seccomp.json"]
     stop_grace_period: 135s
     image: ${WEAVER_IMAGE_PREFIX:-weaver}/web:${WEAVER_IMAGE_TAG:-latest}
     restart: unless-stopped

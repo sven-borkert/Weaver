@@ -417,7 +417,12 @@ pnpm exec playwright install chromium
 
 The same Chromium renders document PDF exports locally (`playwright-core` finds
 it through the Playwright browser registry). Without it the Export as PDF button
-is disabled and explains why; the Docker image ships its own Chromium.
+is disabled and explains why. The web image ships Chromium and runs it as
+`node`. PDF export requires a working Chromium sandbox. On Linux, enable
+unprivileged user namespaces for the container and keep the supplied seccomp
+profile on the Compose host. If the sandbox cannot start, the rest of Weaver
+remains available. Each web process admits one pending export and up to six
+exports per rolling minute per account.
 
 ```sh
 
@@ -614,13 +619,16 @@ PostgreSQL, migrations, web on a published port, both workers and MCP, one
 `./data` directory, no reverse proxy. The HTTP ports bind only `127.0.0.1`.
 Public access requires a TLS reverse proxy and `AUTH_URL` set to its public
 HTTPS origin; the example's localhost URL is only for local access.
-Copy `deploy/examples/docker-compose.yml`
-and `deploy/examples/web.env.example` (as `web.env`) from the repository into
+Set `WEAVER_AUTH_TRUST_PROXY=true` in `web.env` only after confirming the
+proxy overwrites `X-Real-IP` on every request and clients cannot reach the web
+port directly. Copy `deploy/examples/docker-compose.yml`,
+[`chromium-seccomp.json`](../deploy/examples/chromium-seccomp.json) and
+`deploy/examples/web.env.example` (as `web.env`) from the repository into
 an empty directory, then:
 
 ```sh
 mkdir weaver && cd weaver
-# copy in docker-compose.yml and web.env from the repository, as above
+# copy in docker-compose.yml, chromium-seccomp.json and web.env as above
 umask 077 && openssl rand -hex 32 > pg_password
 mkdir -m 0750 data && chown 1000:1000 data
 # edit web.env: DATABASE_URL password = pg_password, AUTH_SECRET, WEAVER_ENCRYPTION_KEYS, AUTH_URL
@@ -670,6 +678,10 @@ the storage layer.
 
 ## Scheduled integration CI
 
+GitHub and GitLab image pipelines run `pnpm audit --prod` on the frozen
+lockfile and block publication on any reported production advisory. Neither
+pipeline excludes individual advisories.
+
 `.github/workflows/integration.yml` runs the guarded full integration suite at
 02:23 UTC daily and on manual workflow dispatch. Its isolated pgvector service
 publishes a localhost port, generates `.env.test`, applies test migrations and
@@ -685,7 +697,9 @@ using the pipeline; do not revert to unauthenticated port 2375. See
 ## Production (docker-compose parity)
 
 [`deploy/README.md`](../deploy/README.md) is the install, upgrade, backup and
-restore runbook for a host behind Traefik. Every Compose command passes
+restore runbook for a host behind Traefik. Before upgrading from 0.1.255 or
+earlier, refresh `weaver-upgrade` so it installs the Chromium seccomp profile
+with the Compose file. Every Compose command passes
 `--env-file ${WEAVER_DEPLOY_ROOT}/web.env`, which supplies both the container
 environment and the host values interpolated into `docker-compose.yml`:
 
@@ -849,6 +863,11 @@ explicitly; never enable this setting on a directly reachable web listener.
 With no trusted IP source, Better Auth keeps rate limiting enabled and uses a
 shared per-path bucket. Direct-listener sign-ins therefore share the login limit;
 client-supplied forwarding headers cannot create fresh buckets.
+The same setting selects the source address for CSP reports, external
+ingestion and Project API admission. Before enabling it, send a request
+through the public proxy with a test `X-Real-IP` header and confirm the
+upstream sees only the actual client address. Restrict direct access to
+the listener and apply shared edge limits when running multiple replicas.
 
 `WEAVER_MCP_TRUST_PROXY` defaults to `false`. The supplied Compose service is
 the narrow exception: it has no published port, accepts public traffic through
@@ -973,13 +992,25 @@ resolve outside public unicast and must be listed too; a missing entry now
 surfaces as `endpoint not allowed by the outbound policy` in failure messages.
 Changing an LLM connection origin requires a replacement credential.
 
-Browser uploads are limited to ten requests per user per minute across web
+Browser file and ingestion uploads are limited to ten requests per user per minute across web
 processes. External uploads share a per-user database limit in addition to the
 per-key limiter. `WEAVER_INGESTION_PROJECT_QUOTA_BYTES` defaults to 5 GiB of
 retained uploads per project; `WEAVER_INGESTION_MIN_FREE_BYTES` reserves 1 GiB
 of free space on the shared data volume. Delete completed batches to reclaim
 retained upload storage. The worker exposes `/ready` for a bounded queue/DB
 probe; `/health` remains process liveness.
+
+A ZIP import sends one multipart request per document or folder group.
+Each user gets 1,024 units per minute across web processes. Each request
+uses one unit per started 512 KiB of uploaded data and copied image references
+combined. The server rechecks free space before writing copied images.
+The import dialog waits and retries once
+when this limit rejects a request before a write. Each web process handles
+up to two imports at once and one per user. Archive requests share upload
+reservations. Their quota check also counts tracked files, Git objects
+including history, and documents and assets stored outside Git. It reserves
+twice the declared size for working files and objects, plus any copied image
+references. Deleting a document does not erase its Git history.
 
 Destructive integration/e2e commands accept only `localhost`, `127.0.0.1`,
 `::1`, or the Compose `postgres` hostname in addition to the existing exact

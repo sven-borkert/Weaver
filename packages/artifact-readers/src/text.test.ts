@@ -80,6 +80,15 @@ describe("text artifact readers", () => {
     expect(second.nextPosition).toBeNull();
   });
 
+  it("finishes a Markdown outline with an 800 KiB unclosed reference title", () => {
+    const data = bytes(
+      '[ref]: /page "' + "abcdefg\n".repeat(102400) + "\n# After\n",
+    );
+    expect(readTextOverview(data, { markdown: true }).headings).toMatchObject([
+      { title: "After", level: 1 },
+    ]);
+  });
+
   it("outline_ignores_fenced_headings_and_supports_setext", () => {
     const data = bytes(
       "Intro\n# Parent #\nbody\n```md\n# hidden\n```\nChild\n-----\ntext\n~~~\nHidden\n======\n~~~\n# Next\n",

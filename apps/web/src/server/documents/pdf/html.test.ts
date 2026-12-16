@@ -142,15 +142,34 @@ describe("buildDocumentPrintHtml", () => {
     expect(withBundle).toContain(
       '<pre class="mermaid">graph TD; A--&gt;B</pre>',
     );
-    expect(withBundle).toContain("<script>window.__m=1</script>");
+    const nonce = /script-src 'nonce-([^']+)'/.exec(withBundle)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(withBundle.split(`<script nonce="${nonce}">`)).toHaveLength(3);
+    expect(withBundle).toContain("window.__m=1</script>");
     expect(withBundle).toContain("mermaid.render(");
+    expect(withBundle).toContain('securityLevel: "strict"');
+    expect(withBundle).toContain(
+      'image.src = "data:image/svg+xml;charset=utf-8,"',
+    );
+    expect(withBundle).not.toContain("innerHTML");
     expect(withBundle).not.toContain('data-weaver-ready="true"');
     const noBlocks = html("Plain.\n", { mermaidScript: "window.__m=1" });
     expect(noBlocks).toContain('data-weaver-ready="true"');
+    expect(noBlocks).toContain("script-src 'none'");
     expect(noBlocks).not.toContain("window.__m=1");
     const noBundle = html("```mermaid\ngraph TD; A-->B\n```\n");
     expect(noBundle).toContain('data-weaver-ready="true"');
     expect(noBundle).toContain("<pre><code>graph TD; A--&gt;B</code></pre>");
+  });
+
+  it("keeps diagram source as text and grants script execution only to the per-export bundle and runner", () => {
+    const source = '```mermaid\ngraph TD; A["</pre><script>1</script>"]\n```\n';
+    const page = () => html(source, { mermaidScript: "window.__m=1" });
+    const first = page();
+    expect(first).toContain("&lt;/pre&gt;&lt;script&gt;1&lt;/script&gt;");
+    expect(first).not.toContain("<script>1</script>");
+    expect(first).toContain("default-src 'none'");
+    expect(first).not.toBe(page());
   });
 
   it("refuses a Mermaid bundle that would close the script tag", () => {

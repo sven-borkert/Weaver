@@ -80,7 +80,9 @@ Standing Rule #4 decides the authorized tier.
   `getPrisma`; use a unique suffix for each spec/describe. Route handlers use
   the `@weaver/db` singleton, a different client: spy on `db` from `@weaver/db`
   (not `getPrisma()`) to inject faults into code reached through a route. `testAuth()`
-  returns the shared Better Auth instance and `securityContextFor(user)`
+  returns the Better Auth instance shared until the next `resetDb()`. Recreate
+  bearer verifiers and their servers after each reset because the signing keys
+  are truncated and JWKS refreshes have a cooldown. `securityContextFor(user)`
   builds a `SecurityContext` directly when a spec needs one without going
   through `callerFor`.
 - For a caller authenticated as an API key or OAuth token rather than a

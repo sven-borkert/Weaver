@@ -2,7 +2,6 @@ import {
   getCurrentAdapter,
   runWithTransaction,
 } from "@better-auth/core/context";
-import { createLocalAccountIssuer } from "@better-auth/core/db";
 import type { WeaverAuth } from "./index";
 import { createCredentialUser } from "./users";
 
@@ -50,7 +49,6 @@ export async function bootstrapAdmin(
     const account = await ctx.internalAdapter.linkAccount({
       userId: user.id,
       providerId: "credential",
-      issuer: createLocalAccountIssuer("credential"),
       accountId: user.id,
       password,
     });

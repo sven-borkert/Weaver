@@ -1,3 +1,7 @@
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import busboy from "busboy";
 import { isIconAssetPath } from "@weaver/core/appearance/icons";
 import {
   parseFolderMetadata,
@@ -22,13 +26,26 @@ import type {
   ArchiveImportImage,
   ArchiveImportTarget,
 } from "@weaver/core/services/documentImport";
-import { UploadProblem } from "~/server/ingestion/multipartUpload";
+import {
+  byteLimitTransform,
+  UploadProblem,
+} from "~/server/ingestion/multipartUpload";
 
 const MAX_MARKDOWN_BYTES = MAX_MARKDOWN_CHARS * 4;
+const MAX_METADATA_BYTES = 1024 ** 2;
+const MAX_ICONS = 100;
+const FIELD_NAMES = new Set([
+  "folderPath",
+  "folderNames",
+  "folderMetadata",
+  "mode",
+  "targetDocumentId",
+  "expectedHeadCommitSha",
+]);
 
 /** Document text, images and multipart framing of one document. */
 export const MAX_ARCHIVE_IMPORT_BODY_BYTES =
-  MAX_MARKDOWN_BYTES + MAX_IMPORT_IMAGE_BYTES + 1024 ** 2;
+  MAX_MARKDOWN_BYTES + MAX_IMPORT_IMAGE_BYTES + MAX_METADATA_BYTES;
 
 export type ParsedArchiveImport = {
   folderPath: string[];
@@ -53,12 +70,10 @@ const fieldsSchema = z.object({
     .optional(),
 });
 
-function json(form: FormData, name: string): unknown {
+function json(form: Map<string, string>, name: string): unknown {
   const value = form.get(name);
   if (typeof value !== "string")
     throw new UploadProblem(400, `${name} is required`);
-  if (new TextEncoder().encode(value).byteLength > 1024 ** 2)
-    throw new UploadProblem(413, `${name} exceeds the metadata size limit`);
   try {
     return JSON.parse(value) as unknown;
   } catch {
@@ -66,16 +81,123 @@ function json(form: FormData, name: string): unknown {
   }
 }
 
-function decodedText(buffer: ArrayBuffer): string {
-  const text = decodeUtf8Strict(new Uint8Array(buffer));
+function decodedText(buffer: Uint8Array): string {
+  const text = decodeUtf8Strict(buffer);
   if (text === null) throw new UploadProblem(400, "the file is not UTF-8 text");
   return text;
 }
 
-/** Validates one document's import form and reads its files into memory. */
+/** Bound the stream before retaining file payloads for the atomic document write. */
 export async function parseArchiveImportForm(
-  form: FormData,
+  req: Request,
+  declaredBytes: number,
+  maxImageBytes: number,
 ): Promise<ParsedArchiveImport> {
+  if (!req.body) throw new UploadProblem(400, "multipart body is required");
+  if (!/^multipart\/form-data\s*;/i.test(req.headers.get("content-type") ?? ""))
+    throw new UploadProblem(400, "invalid multipart content type");
+  const maxFiles = 1 + MAX_IMPORTED_IMAGES + MAX_ICONS;
+  let parser: ReturnType<typeof busboy>;
+  try {
+    parser = busboy({
+      headers: Object.fromEntries(req.headers),
+      defParamCharset: "utf8",
+      limits: {
+        fields: FIELD_NAMES.size,
+        fieldSize: MAX_METADATA_BYTES + 1,
+        files: maxFiles,
+        parts: maxFiles + FIELD_NAMES.size + 1,
+      },
+    });
+  } catch {
+    throw new UploadProblem(400, "invalid multipart content type");
+  }
+  const source = Readable.fromWeb(
+    req.body as unknown as NodeReadableStream<Uint8Array>,
+  );
+  const form = new Map<string, string>();
+  const documents: { kind: DocumentKind; part: ArchiveImportImage }[] = [];
+  const images: ArchiveImportImage[] = [];
+  const icons: ArchiveImportImage[] = [];
+  let imageBytes = 0;
+  let failure: UploadProblem | undefined;
+  function fail(status: number, message: string) {
+    failure ??= new UploadProblem(status, message);
+    source.destroy(failure);
+  }
+  parser.on("field", (name, value, info) => {
+    if (
+      info.nameTruncated ||
+      info.valueTruncated ||
+      Buffer.byteLength(value) > MAX_METADATA_BYTES
+    )
+      return fail(413, "multipart field is too large");
+    if (!FIELD_NAMES.has(name) || form.has(name))
+      return fail(400, "unexpected or repeated multipart field");
+    form.set(name, value);
+  });
+  parser.on("file", (name, stream, { filename }) => {
+    stream.on("error", () => undefined);
+    const part: ArchiveImportImage = {
+      name: filename,
+      bytes: new Uint8Array(),
+    };
+    const isDocument = name === "markdown" || name === "python";
+    if (!filename) fail(400, "file name is required");
+    else if (isDocument && !documents.length)
+      documents.push({ kind: name, part });
+    else if (name === "image") images.push(part);
+    else if (name === "icon") icons.push(part);
+    else fail(400, "unexpected or repeated document file");
+    if (images.length > MAX_IMPORTED_IMAGES || icons.length > MAX_ICONS)
+      fail(413, "too many images or icons");
+    const limit = isDocument
+      ? MAX_MARKDOWN_BYTES
+      : name === "icon"
+        ? MAX_ICON_BYTES
+        : maxImageBytes;
+    let size = 0;
+    stream.on("data", (chunk: Buffer) => {
+      if (failure) return;
+      size += chunk.length;
+      if (!isDocument) imageBytes += chunk.length;
+      if (size > limit || imageBytes > MAX_IMPORT_IMAGE_BYTES)
+        return fail(413, "file or combined image size limit exceeded");
+      // Avoid retaining one buffer per fragment on a slow, fragmented upload.
+      if (size > part.bytes.length) {
+        const capacity = Math.min(
+          limit,
+          Math.max(4096, size, part.bytes.length * 2),
+        );
+        const next = new Uint8Array(capacity);
+        next.set(part.bytes);
+        part.bytes = next;
+      }
+      part.bytes.set(chunk, size - chunk.length);
+    });
+    stream.on("end", () => {
+      part.bytes = part.bytes.subarray(0, size);
+    });
+  });
+  for (const event of ["fieldsLimit", "filesLimit", "partsLimit"])
+    parser.on(event, () => fail(413, "too many multipart parts"));
+  try {
+    await pipeline(
+      source,
+      byteLimitTransform(
+        Math.min(declaredBytes, MAX_ARCHIVE_IMPORT_BODY_BYTES),
+      ),
+      parser,
+      {
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(120_000)]),
+      },
+    );
+  } catch (error) {
+    if (failure) throw failure;
+    if (error instanceof UploadProblem) throw error;
+    throw new UploadProblem(400, "malformed or interrupted multipart body");
+  }
+  if (failure) throw failure;
   const fields = fieldsSchema.safeParse({
     folderPath: json(form, "folderPath"),
     folderNames: json(form, "folderNames"),
@@ -122,67 +244,29 @@ export async function parseArchiveImportForm(
       folderMetadata[path] = parsed;
     }
   }
-  const documentParts = (["markdown", "python"] as const).flatMap((kind) =>
-    form.getAll(kind).map((part) => ({ kind, part })),
-  );
-  const document = documentParts[0];
-  if (
-    mode !== "folders" &&
-    (documentParts.length !== 1 || !(document!.part instanceof File))
-  )
+  const document = documents[0];
+  if (mode !== "folders" && !document)
     throw new UploadProblem(
       400,
       "exactly one markdown or python file is required",
     );
-  if (document?.part instanceof File && document.part.size > MAX_MARKDOWN_BYTES)
-    throw new UploadProblem(413, "the file exceeds the import size limit");
-  const imageParts = form.getAll("image");
-  if (imageParts.length > MAX_IMPORTED_IMAGES)
-    throw new UploadProblem(413, "a document may carry at most 100 images");
   if (
     mode === "folders" &&
-    (documentParts.length ||
-      imageParts.length ||
-      !Object.keys(folderMetadata).length)
+    (document || images.length || !Object.keys(folderMetadata).length)
   )
     throw new UploadProblem(
       400,
       "folder imports require metadata and no document files",
     );
-  const images: ArchiveImportImage[] = [];
-  let imageBytes = 0;
-  for (const part of imageParts) {
-    if (!(part instanceof File))
-      throw new UploadProblem(400, "image parts must be files");
-    imageBytes += part.size;
-    if (imageBytes > MAX_IMPORT_IMAGE_BYTES)
-      throw new UploadProblem(413, "images exceed 64 MiB in total");
-    images.push({
-      name: part.name,
-      bytes: new Uint8Array(await part.arrayBuffer()),
-    });
-  }
   const iconAssets: AppearanceAsset[] = [];
-  const iconParts = form.getAll("icon");
-  if (iconParts.length > 100)
-    throw new UploadProblem(413, "too many icon assets");
-  for (const part of iconParts) {
-    if (
-      !(part instanceof File) ||
-      !isIconAssetPath(`.weaver-icons/${part.name}`)
-    )
+  for (const part of icons) {
+    if (!isIconAssetPath(`.weaver-icons/${part.name}`))
       throw new UploadProblem(400, "invalid icon part");
-    imageBytes += part.size;
-    if (part.size > MAX_ICON_BYTES || imageBytes > MAX_IMPORT_IMAGE_BYTES)
-      throw new UploadProblem(
-        413,
-        "icon or combined image size limit exceeded",
-      );
     const [digest, extension] = part.name.split(".");
     iconAssets.push({
       digest: digest!,
       extension: extension as AppearanceAsset["extension"],
-      bytes: new Uint8Array(await part.arrayBuffer()),
+      bytes: part.bytes,
     });
   }
   validateAppearanceAssets(iconAssets);
@@ -200,11 +284,8 @@ export async function parseArchiveImportForm(
           }
         : { mode },
     kind: document?.kind ?? "markdown",
-    fileName: document?.part instanceof File ? document.part.name : "",
-    text:
-      document?.part instanceof File
-        ? decodedText(await document.part.arrayBuffer())
-        : "",
+    fileName: document?.part.name ?? "",
+    text: document ? decodedText(document.part.bytes) : "",
     images,
   };
 }

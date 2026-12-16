@@ -34,7 +34,7 @@ p.meta { color: var(--text-2); font-size: 9pt; margin: 0 0 18pt; }
 .document-prose :where(pre) { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; margin: 1.25em 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
 .document-prose :where(pre code) { background: transparent; border: 0; padding: 0; }
 .document-prose :where(pre.mermaid) { background: transparent; border: 0; padding: 0; text-align: center; }
-.document-prose :where(pre.mermaid svg) { max-width: 100%; height: auto; }
+.document-prose pre.mermaid img { margin: 0 auto; }
 .document-prose [data-inline-math] { display: inline-block; position: relative; max-width: 100%; overflow: clip; overflow-clip-margin: 0.25em; }
 .document-prose [data-math-block] { position: relative; overflow: hidden; }
 .document-prose :where([data-math-plot]) { margin: 1.25em 0; break-inside: avoid; }

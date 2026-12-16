@@ -24,7 +24,11 @@ import { registerExternalTools, type ExternalToolDeps } from "./externalTools";
 import { buildMcpInstructions } from "./instructions";
 import { META_TOOL_NAMES, registerMetaTools } from "./metaTools";
 import { registerResources } from "./resources";
-import { registerContractTools, type ToolDeps } from "./tools";
+import {
+  MAX_TOOL_INPUT_ELEMENTS,
+  registerContractTools,
+  type ToolDeps,
+} from "./tools";
 
 export type ServerDeps = {
   db: PrismaClient;
@@ -83,6 +87,7 @@ export function createWeaverMcpServer(deps: ServerDeps): McpServer {
   const server = new McpServer(
     { name: "weaver", version: deps.config.version },
     {
+      maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       capabilities: {
         tools: { listChanged: false },
         resources: { listChanged: false },

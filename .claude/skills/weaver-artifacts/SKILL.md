@@ -726,7 +726,7 @@ is exclusive, `lineCount` counts source lines touched by the returned nonempty
 text (including terminators), and `nextPosition` is null at the selected range's
 end. All non-null continuations point at the next unsent source character.
 
-Markdown outlines use directly pinned `markdown-it` 15.0.2 (bundled types) in
+Markdown outlines use directly pinned `markdown-it` 15.0.3 (bundled types) in
 CommonMark mode with only the public `normalize` and `block` core rules enabled.
 ATX/setext heading tokens carry physical source-line maps, including list/blockquote
 containers; code fences and HTML blocks/comments cannot create headings. Use raw

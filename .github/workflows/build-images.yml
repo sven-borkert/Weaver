@@ -31,6 +31,7 @@ jobs:
       - run: corepack prepare "$(node -p "require('./package.json').packageManager.split('+')[0]")" --activate
       # postinstall runs prisma generate with the placeholder DATABASE_URL above.
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod
       - run: pnpm check
       - run: pnpm format:check
       # Package test pools running at once oversubscribe a small runner into timeouts.

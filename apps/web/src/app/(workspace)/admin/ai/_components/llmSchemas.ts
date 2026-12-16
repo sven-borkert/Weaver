@@ -175,7 +175,8 @@ export const modelFormSchema = z
     upstreamProvider: z.string().trim().max(200),
     capabilities: z
       .array(z.enum(capabilities))
-      .min(1, "Select at least one capability"),
+      .min(1, "Select at least one capability")
+      .max(capabilities.length),
     inputCostMicrosPerMillion: optionalPostgresInteger,
     outputCostMicrosPerMillion: optionalPostgresInteger,
     currency: z.string().trim().max(8),

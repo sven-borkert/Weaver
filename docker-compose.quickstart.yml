@@ -91,6 +91,7 @@ services:
       WEAVER_BOOTSTRAP_ADMIN_PASSWORD: ${WEAVER_BOOTSTRAP_ADMIN_PASSWORD:?run scripts/quickstart-env.sh}
 
   web:
+    security_opt: ["seccomp=./deploy/examples/chromium-seccomp.json"]
     image: weaver-quickstart/web:local
     build:
       context: .

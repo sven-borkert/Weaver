@@ -41,6 +41,7 @@ test("weaver-upgrade fetches every deploy file for the requested ref", () => {
   const upgrade = readFileSync("deploy/weaver-upgrade", "utf8");
   for (const file of [
     "docker-compose.yml",
+    "deploy/examples/chromium-seccomp.json",
     "deploy/weaver-compose-up",
     "deploy/weaver-upgrade",
     "deploy/weaver-backup",

@@ -160,22 +160,22 @@ describe("parseServerEnv", () => {
     ).toThrow();
   });
 
-  it("defaults the PDF export settings and parses the sandbox flag", () => {
+  it("defaults the PDF export settings and ignores the retired sandbox flag", () => {
     const parsed = parseServerEnv(base);
     expect(parsed.WEAVER_PDF_TIMEOUT_MS).toBe(30_000);
     expect(parsed.WEAVER_CHROMIUM_PATH).toBeUndefined();
-    expect(parsed.WEAVER_CHROMIUM_NO_SANDBOX).toBe(false);
+    expect(
+      parseServerEnv({ ...base, WEAVER_CHROMIUM_NO_SANDBOX: "true" }),
+    ).not.toHaveProperty("WEAVER_CHROMIUM_NO_SANDBOX");
     expect(
       parseServerEnv({
         ...base,
         WEAVER_PDF_TIMEOUT_MS: "5000",
         WEAVER_CHROMIUM_PATH: "/usr/bin/chromium",
-        WEAVER_CHROMIUM_NO_SANDBOX: "true",
       }),
     ).toMatchObject({
       WEAVER_PDF_TIMEOUT_MS: 5_000,
       WEAVER_CHROMIUM_PATH: "/usr/bin/chromium",
-      WEAVER_CHROMIUM_NO_SANDBOX: true,
     });
     expect(() =>
       parseServerEnv({ ...base, WEAVER_PDF_TIMEOUT_MS: "4999" }),

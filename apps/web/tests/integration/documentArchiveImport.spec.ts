@@ -753,6 +753,84 @@ it("tampered_icon_digest_rejected_without_commit", async () => {
   expect(await tracked(project.id)).not.toContain("new/.folder.json");
 });
 
+it("enforces archive rate, reservation and stream limits, and releases reservations on errors", async () => {
+  const { POST } =
+    await import("~/app/api/projects/[projectId]/documents/import/route");
+  const { getSessionUser } = await import("~/server/auth");
+  const { NextRequest } = await import("next/server");
+  const { env } = await import("~/env");
+  const { project, actor } = await fixture("admission");
+  const db = getPrisma();
+  vi.mocked(getSessionUser).mockResolvedValue({
+    id: actor.userId,
+    role: "User",
+    name: actor.name,
+    email: actor.email,
+    sessionId: actor.credentialId,
+    mustChangePassword: false,
+  });
+  const request = (length = 4096) => {
+    const body = new FormData();
+    body.set("folderPath", "[]");
+    body.set("folderNames", "{}");
+    body.set("mode", "create");
+    body.set("markdown", new File(["# Report"], "report.md"));
+    return new NextRequest(
+      `http://localhost:3000/api/projects/${project.id}/documents/import`,
+      {
+        method: "POST",
+        body,
+        headers: {
+          origin: "http://localhost:3000",
+          "content-length": String(length),
+        },
+      },
+    );
+  };
+  const post = (req: InstanceType<typeof NextRequest>) =>
+    POST(req, { params: Promise.resolve({ projectId: project.id }) });
+  expect((await post(request(1))).status).toBe(413);
+  expect(await db.uploadReservation.count()).toBe(0);
+  expect((await post(request())).status).toBe(201);
+  expect(await db.uploadReservation.count()).toBe(0);
+  const repo = (await openProjectRepo(project.id))!;
+  const retained = await repo.repositoryStorageBytes();
+  const working = (await repo.listTrackedBlobs()).reduce(
+    (size, blob) => size + BigInt(blob.size),
+    0n,
+  );
+  expect(retained).toBeGreaterThan(working);
+  expect(working).toBeGreaterThan(0n);
+  // The new request would fit without either the working copy or the Git history.
+  await db.uploadReservation.create({
+    data: {
+      id: crypto.randomUUID(),
+      projectId: project.id,
+      userId: actor.userId,
+      expiresAt: new Date(Date.now() + 120_000),
+      bytes:
+        BigInt(env.WEAVER_INGESTION_PROJECT_QUOTA_BYTES) -
+        retained -
+        8192n +
+        1n,
+    },
+  });
+  const quota = request();
+  expect((await post(quota)).status).toBe(412);
+  expect(quota.bodyUsed).toBe(false);
+  await db.uploadRateLimit.updateMany({
+    where: { userId: actor.userId, channel: "archive" },
+    data: { count: 1024, windowStart: new Date(Date.now() + 120_000) },
+  });
+  const throttled = request();
+  const limited = await post(throttled);
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get("retry-after")).toBe("60");
+  expect(limited.headers.get("x-weaver-archive")).toBe("rate-limited");
+  expect(throttled.bodyUsed).toBe(false);
+  expect(await db.document.count({ where: { projectId: project.id } })).toBe(1);
+});
+
 it("empty_styled_folder_roundtrips", async () => {
   const { POST } =
     await import("~/app/api/projects/[projectId]/documents/import/route");

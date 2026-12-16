@@ -13,6 +13,7 @@
 /data
 /data-test
 /data-e2e
+/apps/web/generated
 /packages/db/generated
 
 .env

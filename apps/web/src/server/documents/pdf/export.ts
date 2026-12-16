@@ -16,7 +16,12 @@ import {
   resolveRefs,
 } from "@weaver/core/services/documents";
 import type { ProjectActor } from "@weaver/core/services/projectAccess";
-import { buildDocumentPrintHtml, hasMath, type PrintImage } from "./html";
+import {
+  buildDocumentPrintHtml,
+  hasMath,
+  hasMermaid,
+  type PrintImage,
+} from "./html";
 import { mathStylesSource } from "./mathStyles";
 import { getPdfRenderer, mermaidBundleSource } from "./render";
 
@@ -85,6 +90,9 @@ export async function exportDocumentPdf(
         );
   }
 
+  const mermaidScript = hasMermaid(contentJson)
+    ? await mermaidBundleSource()
+    : "";
   const html = buildDocumentPrintHtml({
     title: document.title,
     metadata: {
@@ -96,11 +104,13 @@ export async function exportDocumentPdf(
     contentJson,
     images,
     crossrefTitles,
-    mermaidScript: await mermaidBundleSource(),
+    mermaidScript,
     mathStyles: hasMath(contentJson) ? await mathStylesSource() : "",
   });
   return {
-    bytes: await getPdfRenderer().render(html),
+    bytes: await getPdfRenderer().render(html, {
+      hasMermaid: Boolean(mermaidScript),
+    }),
     filename: `${document.slug}.pdf`,
   };
 }

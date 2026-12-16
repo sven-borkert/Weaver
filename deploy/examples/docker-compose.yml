@@ -1,5 +1,5 @@
-# Weaver on one host, from the GitLab registry images. Copy this file and
-# web.env.example next to each other, fill web.env, then:
+# Weaver on one host, from the GitLab registry images. Copy this file,
+# chromium-seccomp.json and web.env.example next to each other, fill web.env, then:
 # docker compose --env-file web.env up -d (docs/setup.md, "Run from registry images").
 # Plain HTTP listeners bind loopback; public access requires a TLS reverse proxy.
 name: weaver
@@ -40,6 +40,7 @@ services:
     env_file: [web.env]
 
   web:
+    security_opt: ["seccomp=./chromium-seccomp.json"]
     image: ${WEAVER_IMAGE_PREFIX:-weaver}/web:${WEAVER_IMAGE_TAG:-latest}
     stop_grace_period: 135s
     restart: unless-stopped
@@ -51,6 +52,8 @@ services:
     environment:
       NODE_ENV: production
       NODE_OPTIONS: "--disable-warning=ExperimentalWarning"
+      # Opt in only behind a proxy that replaces client-supplied X-Real-IP.
+      WEAVER_AUTH_TRUST_PROXY: ${WEAVER_AUTH_TRUST_PROXY:-false}
       NEXT_PUBLIC_BASE_PATH: ${WEAVER_BASE_PATH:-/weaver}
       WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX: ${WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX:-2}
       WEAVER_DATA_DIR: /data
@@ -137,6 +140,8 @@ services:
     environment:
       NODE_ENV: production
       NODE_OPTIONS: "--disable-warning=ExperimentalWarning"
+      # Opt in only behind a proxy that replaces client-supplied X-Real-IP.
+      WEAVER_AUTH_TRUST_PROXY: ${WEAVER_AUTH_TRUST_PROXY:-false}
       NEXT_PUBLIC_BASE_PATH: ${WEAVER_BASE_PATH:-/weaver}
       WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX: ${WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX:-2}
       WEAVER_DATA_DIR: /data

@@ -437,6 +437,12 @@ test("web smoke launches Chromium through the traced playwright-core", () => {
   assert.match(web, /apps\/web\/\.next\/node_modules\/playwright-core-\*/);
   assert.match(web, /chromium\.launch\(/);
   assert.match(web, /WEAVER_CHROMIUM_PATH/);
+  assert.match(web, /chromiumSandbox:true/);
+  assert.match(
+    web,
+    /--security-opt seccomp=deploy\/examples\/chromium-seccomp\.json/,
+  );
+  assert.doesNotMatch(web, /--no-sandbox|--disable-setuid-sandbox/);
 });
 
 test("web smoke finds the Mermaid bundle where the PDF export reads it", () => {
@@ -444,15 +450,13 @@ test("web smoke finds the Mermaid bundle where the PDF export reads it", () => {
   const web = calls.find(
     (call) => call.startsWith("run ") && call.includes("apps/web/server.js"),
   );
-  assert.match(
-    web,
-    /test -s apps\/web\/node_modules\/mermaid\/dist\/mermaid\.min\.js/,
-  );
+  assert.match(web, /test -s apps\/web\/generated\/mermaid\.min\.js/);
+  assert.match(web, /page\.addScriptTag\(.*mermaid\.render\(.*page\.pdf\(/);
   const render = readFileSync(
     "apps/web/src/server/documents/pdf/render.ts",
     "utf8",
   );
-  assert.match(render, /"node_modules\/mermaid\/dist\/mermaid\.min\.js"/);
+  assert.match(render, /"generated\/mermaid\.min\.js"/);
   assert.doesNotMatch(
     render,
     /createRequire|require\.resolve|import\.meta\.resolve/,

@@ -12,7 +12,10 @@ import {
   createAuthMiddleware,
   getSessionFromCtx,
 } from "better-auth/api";
-import { consentGuardedAdapter } from "./oauthConsentAdapter";
+import {
+  consentGuardedAdapter,
+  consentReferenceId,
+} from "./oauthConsentAdapter";
 import { admin, jwt, organization } from "better-auth/plugins";
 import { apiKey } from "@better-auth/api-key";
 import { cimd } from "@better-auth/cimd";
@@ -24,6 +27,7 @@ import {
   API_KEY_MAX_EXPIRY_DAYS,
   API_KEY_MAX_RATE_LIMIT_PER_MINUTE,
   isReservedEmail,
+  OIDC_PROVIDER_ID,
   OAUTH_SCOPES,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -138,6 +142,7 @@ export const DISABLED_OAUTH_MANAGEMENT_PATHS = [
   "/oauth2/update-client",
   "/oauth2/delete-client",
   "/oauth2/client/rotate-secret",
+  "/oauth2/client/rotate-keys",
   "/oauth2/get-clients",
   "/admin/oauth2/create-client",
   "/admin/oauth2/update-client",
@@ -224,6 +229,9 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
       maxPasswordLength: PASSWORD_MAX_LENGTH,
     },
     account: {
+      additionalFields: {
+        issuer: { type: "string", required: true, input: false },
+      },
       encryptOAuthTokens: true,
       accountLinking: {
         enabled: true,
@@ -282,6 +290,25 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
       }),
     },
     databaseHooks: {
+      account: {
+        create: {
+          before: async (account, ctx) => {
+            const issuer =
+              account.providerId === "credential"
+                ? "local:credential"
+                : account.providerId === OIDC_PROVIDER_ID
+                  ? ctx?.context.socialProviders.find(
+                      (p) => p.id === OIDC_PROVIDER_ID,
+                    )?.issuer
+                  : undefined;
+            if (!issuer)
+              throw new APIError("FORBIDDEN", {
+                message: "Missing account issuer",
+              });
+            return { data: { ...account, issuer } };
+          },
+        },
+      },
       user: {
         create: {
           // Every creation path ends here: admin create, bootstrap, seed, OIDC.
@@ -387,8 +414,7 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
               // authorization always lands on the consent page, which denies it.
               postLogin: {
                 page: options.mcp.consentPage,
-                // Consent generations are assigned by a database trigger.
-                consentReferenceId: () => undefined,
+                consentReferenceId,
                 shouldRedirect: ({ user }) => isPasswordChangeRequired(user),
               },
             }),

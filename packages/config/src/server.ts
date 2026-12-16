@@ -109,13 +109,9 @@ export const serverEnvShape = {
   WEAVER_ONENOTE_READER_PATH: z.string().min(1).optional(),
   /** Largest image accepted by the document image upload route. */
   WEAVER_DOCUMENT_IMAGE_MAX_BYTES: boundedInt(1_024, 104_857_600, 10_485_760),
-  /** PDF export: Chromium render cap, browser path in the image, and its sandbox flag. */
+  /** PDF export uses sandboxed Chromium. */
   WEAVER_PDF_TIMEOUT_MS: boundedInt(5_000, 120_000, 30_000),
   WEAVER_CHROMIUM_PATH: z.string().min(1).optional(),
-  WEAVER_CHROMIUM_NO_SANDBOX: z
-    .enum(["true", "false"])
-    .default("false")
-    .transform((value) => value === "true"),
   /** Vision calls per file for scanned pages and images (spec §6); 0 disables OCR. */
   WEAVER_INGESTION_MAX_OCR_PAGES: boundedInt(0, 500, 50),
   /** Submissions per minute one API key may push to the external feed (Phase 5 §8). */

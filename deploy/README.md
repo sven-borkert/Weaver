@@ -202,6 +202,11 @@ provider origin must also be listed in
 
 ## Upgrades
 
+**Before upgrading from 0.1.255 or earlier**, refresh
+`/usr/local/sbin/weaver-upgrade` using the download and chmod commands in
+[First install](#first-install). The older helper does not install
+`deploy/examples/chromium-seccomp.json`, which the new Compose file requires.
+
 ```sh
 ssh root@weaver.example.com
 systemctl start weaver-backup.service
@@ -224,8 +229,11 @@ upgrade, whose own set goes with the next one. A failed upgrade leaves its tag
 pinned in `web.env` and prints the last healthy tag. Each set takes about 7 GB. `docker image prune` alone never frees them, because every set
 keeps its short-SHA tag.
 
-The web image includes Chromium for PDF export since 0.1.147 (about 300 MB
-larger); nothing to configure.
+PDF export runs Chromium as the unprivileged web user. The web container
+uses the [seccomp profile](examples/chromium-seccomp.json) based on the
+[Moby default](https://github.com/moby/profiles/blob/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/seccomp/default.json)
+with namespace calls for Chromium. The host must allow unprivileged user
+namespaces. A failed sandbox check disables export without affecting sign-in.
 
 Upgrading from 0.1.143 or earlier: the first background maintenance pass after
 the upgrade rewrites every document file into the header format of 0.1.143

@@ -35,6 +35,7 @@ export type VerifiedAccessToken = {
   kind: "oauth";
   /** JWT `jti`; becomes UserSecurityContext.credentialId. */
   tokenId: string;
+  expiresAtMs: number;
   userId: string;
   clientId: string;
   scopes: string[];
@@ -129,6 +130,7 @@ function credentialFromPayload(payload: JWTPayload): BearerVerification {
   if (
     typeof payload.sub !== "string" ||
     typeof payload.jti !== "string" ||
+    typeof payload.exp !== "number" ||
     typeof payload.scope !== "string" ||
     clientId === null
   ) {
@@ -139,6 +141,7 @@ function credentialFromPayload(payload: JWTPayload): BearerVerification {
     credential: {
       kind: "oauth",
       tokenId: payload.jti,
+      expiresAtMs: payload.exp * 1_000,
       userId: payload.sub,
       clientId,
       scopes: payload.scope.split(" ").filter(Boolean),
@@ -208,6 +211,8 @@ async function dpopReplayReservations(
   };
 }
 
+class JwksFetchFailure extends Error {}
+
 export function createBearerVerifiers(
   auth: WeaverAuth,
   options: BearerVerifierOptions,
@@ -217,7 +222,14 @@ export function createBearerVerifiers(
   // Better Auth caches a function source under a stable key with the same TTL
   // and kid-miss refetch rules it applies to a JWKS URL (spec §26.7 "bounded cache").
   const jwksCacheKey = {};
-  const jwksFetch = async () => await getJwks();
+  const jwksFetch = async () => {
+    try {
+      return await getJwks();
+    } catch (cause) {
+      // The provider logs raw TypeErrors and discards their identity.
+      throw new JwksFetchFailure("Unable to load signing keys", { cause });
+    }
+  };
   let replayStore: Promise<DpopReplayStore> | undefined;
   const getReplayStore = () =>
     (replayStore ??= dpopReplayReservations(auth).then(createDpopReplayStore));
@@ -295,6 +307,7 @@ export function createBearerVerifiers(
           },
         });
       } catch (error) {
+        if (error instanceof JwksFetchFailure) throw error.cause;
         if (
           !(error instanceof joseErrors.JOSEError) ||
           error instanceof joseErrors.JWKSTimeout ||

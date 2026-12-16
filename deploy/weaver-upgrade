@@ -63,6 +63,7 @@ fetch() {
 }
 
 for file in docker-compose.yml \
+  deploy/examples/chromium-seccomp.json \
   deploy/weaver-compose-up deploy/weaver-upgrade deploy/weaver-backup \
   deploy/weaver-docker.service deploy/weaver-backup.service deploy/weaver-backup.timer; do
   fetch "$file"
@@ -77,6 +78,7 @@ sed '/^WEAVER_IMAGE_TAG=/d' "$WEAVER_DEPLOY_ROOT/web.env" > "$work/web.env"
 printf '\nWEAVER_IMAGE_TAG=%s\n' "$image_tag" >> "$work/web.env"
 install -m 0600 "$work/web.env" "$WEAVER_DEPLOY_ROOT/web.env"
 
+install -D -m 0640 "$work/deploy/examples/chromium-seccomp.json" "$WEAVER_DEPLOY_ROOT/deploy/examples/chromium-seccomp.json"
 install -m 0640 "$work/docker-compose.yml" "$WEAVER_DEPLOY_ROOT/docker-compose.yml"
 # GNU install unlinks the target first, so replacing this running script is safe.
 install -m 0755 "$work/deploy/weaver-compose-up" "$work/deploy/weaver-upgrade" "$work/deploy/weaver-backup" /usr/local/sbin/

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { renderToHTMLString } from "@tiptap/static-renderer/pm/html-string";
 import { documentExtensions } from "@weaver/core/editor/extensions";
@@ -49,7 +50,7 @@ function metadataLine(metadata: PrintHtmlInput["metadata"]): string {
   return `Created ${utcMinute(metadata.createdAt)}${by(metadata.createdBy)} · Updated ${utcMinute(metadata.updatedAt)}${by(metadata.updatedBy)}`;
 }
 
-function hasMermaid(node: JSONContent): boolean {
+export function hasMermaid(node: JSONContent): boolean {
   if (node.type === "mermaid") return true;
   return (node.content ?? []).some(hasMermaid);
 }
@@ -117,7 +118,11 @@ const MERMAID_RUNNER = `
       const source = block.textContent ?? "";
       try {
         const { svg } = await mermaid.render("d" + Math.random().toString(36).slice(2), source);
-        block.innerHTML = svg;
+        const image = new Image();
+        image.alt = "Mermaid diagram";
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        await image.decode();
+        block.replaceChildren(image);
       } catch {
         const pre = document.createElement("pre");
         const code = document.createElement("code");
@@ -142,13 +147,16 @@ export function buildDocumentPrintHtml(input: PrintHtmlInput): string {
     throw new Error("math styles contain a closing style tag");
   const body = renderBody(input, mermaid);
   const readyAttr = mermaid ? "" : ' data-weaver-ready="true"';
+  const nonce = mermaid ? randomBytes(18).toString("base64") : "";
+  const scriptPolicy = mermaid ? `'nonce-${nonce}'` : "'none'";
   const scripts = mermaid
-    ? `<script>${input.mermaidScript}</script><script>${MERMAID_RUNNER}</script>`
+    ? `<script nonce="${nonce}">${input.mermaidScript}</script><script nonce="${nonce}">${MERMAID_RUNNER}</script>`
     : "";
   return `<!doctype html>
 <html lang="en"${readyAttr}>
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptPolicy}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
 <title>${escapeHtml(input.title)}</title>
 <style>${PRINT_STYLES}${mathStyles}</style>
 </head>

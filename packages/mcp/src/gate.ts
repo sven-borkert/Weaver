@@ -2,7 +2,7 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { BearerVerifiers } from "@weaver/auth";
 import { isCoreError, type CoreError } from "@weaver/core/errors";
 import {
-  resolveMcpPrincipal,
+  resolveVerifiedMcpPrincipal,
   type McpPrincipal,
 } from "@weaver/core/security/bearer";
 import type { PrismaClient } from "@weaver/db/client";
@@ -35,7 +35,12 @@ export type GateDeps = {
 };
 
 export type GateResult =
-  | { ok: true; principal: McpPrincipal; authInfo: AuthInfo }
+  | {
+      ok: true;
+      principal: McpPrincipal;
+      authInfo: AuthInfo;
+      reauthorize: () => Promise<GateResult>;
+    }
   | { ok: false; response: Response; reason: string };
 
 const authenticatedPrincipals = new WeakSet<object>();
@@ -138,25 +143,34 @@ export async function authenticate(
   request: Request,
   requestId: string,
 ): Promise<GateResult> {
-  try {
-    const principal = await resolveMcpPrincipal(deps.db, deps.verifiers, {
-      authorizationHeader: request.headers.get("authorization"),
-      dpopProofJwt: request.headers.get("dpop"),
-      method: request.method,
-      url: deps.resourceUrl,
-    });
-    return {
-      ok: true,
-      principal,
-      authInfo: tokenFreeAuthInfo(principal, requestId),
-    };
-  } catch (error) {
-    if (!isCoreError(error)) throw error;
-    return {
-      ok: false,
-      response: challengeFor(error, deps),
-      reason:
-        error.code === "FORBIDDEN" ? "insufficient_scope" : reasonOf(error),
-    };
-  }
+  const verification = await deps.verifiers.verifyResourceRequest({
+    authorizationHeader: request.headers.get("authorization"),
+    dpopProofJwt: request.headers.get("dpop"),
+    method: request.method,
+    url: deps.resourceUrl,
+  });
+  const authorize = async (): Promise<GateResult> => {
+    try {
+      const principal = await resolveVerifiedMcpPrincipal(
+        deps.db,
+        verification,
+        deps.resourceUrl,
+      );
+      return {
+        ok: true,
+        principal,
+        authInfo: tokenFreeAuthInfo(principal, requestId),
+        reauthorize: authorize,
+      };
+    } catch (error) {
+      if (!isCoreError(error)) throw error;
+      return {
+        ok: false,
+        response: challengeFor(error, deps),
+        reason:
+          error.code === "FORBIDDEN" ? "insufficient_scope" : reasonOf(error),
+      };
+    }
+  };
+  return authorize();
 }

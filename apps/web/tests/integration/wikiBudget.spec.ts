@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import simpleGit from "simple-git";
+import { simpleGit } from "simple-git";
 import { parseDocumentBody } from "@weaver/core/editor/markdown";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
 import {

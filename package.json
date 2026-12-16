@@ -1,6 +1,6 @@
 {
   "name": "weaver",
-  "version": "0.1.255",
+  "version": "0.1.256",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,7 +25,7 @@
     "lint:fix": "turbo run lint -- --fix && eslint scripts --fix",
     "notebook:build": "cargo build --release --locked --manifest-path packages/ingestion/native/onenote-reader/Cargo.toml",
     "notebook:test": "cargo test --locked --manifest-path packages/ingestion/native/onenote-reader/Cargo.toml",
-    "postinstall": "pnpm db:generate",
+    "postinstall": "pnpm db:generate && pnpm --filter @weaver/web bundle:mermaid",
     "secrets:rotate": "node scripts/require-env.mjs .env weaver ./data -- pnpm --filter @weaver/core exec tsx scripts/rotate-secrets.ts",
     "start": "dotenv -e .env -- turbo run start --filter=@weaver/web --filter=@weaver/agent-worker --filter=@weaver/mcp-server",
     "start:web": "dotenv -e .env -- turbo run start --filter=@weaver/web",
@@ -54,11 +54,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
-    "@vitest/ui": "^4.1.11",
+    "@vitest/ui": "^4.1.12",
     "dotenv": "^17.4.2",
     "dotenv-cli": "^11.0.0",
     "eslint": "^10.9.0",
-    "eslint-config-next": "^16.3.2",
+    "eslint-config-next": "16.4.6",
     "postcss": "^8.5.26",
     "prettier": "^3.9.6",
     "prettier-plugin-tailwindcss": "^0.8.1",
@@ -67,6 +67,6 @@
     "typescript-eslint": "^8.67.0",
     "vite-tsconfig-paths": "^6.1.1",
     "turbo": "2.10.12",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }

@@ -1,4 +1,3 @@
-import { createLocalAccountIssuer } from "@better-auth/core/db";
 import { describe, expect, it, vi } from "vitest";
 import type { WeaverAuth } from "./index";
 import { createCredentialUser } from "./users";
@@ -52,12 +51,9 @@ describe("createCredentialUser", () => {
       { method: "email-password" },
     );
     expect(fake.hash).toHaveBeenCalledWith("password12345");
-    // Guards against drift between this helper and Better Auth's own issuer constant.
-    expect(createLocalAccountIssuer("credential")).toBe("local:credential");
     expect(fake.linkAccount).toHaveBeenCalledWith({
       userId: "11111111-1111-4111-8111-111111111111",
       providerId: "credential",
-      issuer: createLocalAccountIssuer("credential"),
       accountId: "11111111-1111-4111-8111-111111111111",
       password: "hashed:password12345",
     });

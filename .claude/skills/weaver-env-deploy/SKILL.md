@@ -76,17 +76,24 @@ For repository mechanics use `weaver-git-store`; for per-user peer OAuth tokens 
   (`require.resolve`): a glob through `apps/web/node_modules/<package>` copies
   the file beside the symlink, where the server never looks. `next start`, dev
   and e2e use the full `node_modules` and cannot show this, so the CI web smoke
-  test launches Chromium inside the built image.
+  test prints a PDF inside the built image. Launch as the unprivileged user with
+  `chromiumSandbox: true`. Compose and smoke use `deploy/examples/chromium-seccomp.json`,
+  the Moby default with the user namespace calls required by Chromium. Keep the
+  profile on the Compose host and enable unprivileged user namespaces. Web still
+  runs if Chromium cannot start, but PDF export stays unavailable.
 - Bundled server code cannot ask for a package file's path: the bundler compiles
   `createRequire(import.meta.url).resolve("<literal>")` to a numeric module id.
   Read such a file by path from the app directory's `node_modules/…` (the
   working directory in dev, `next start` and standalone, whose `server.js`
   changes into it; the integration suite starts in the repository root, so
   `apps/web` is the second candidate) and copy it there with an include through
-  `./node_modules/<package>/…`. The Mermaid bundle and KaTeX stylesheet and fonts for PDF export work this
-  way; the web smoke test checks it.
-- Compose is split: `docker-compose.yml` is deployable on its own and names
-  registry images; `docker-compose.build.yml` is the only file with build
+  `./node_modules/<package>/…` for the KaTeX stylesheet and fonts. The web
+  `bundle:mermaid` script builds `apps/web/generated/mermaid.min.js` from the module
+  entry and the workspace DOMPurify version at postinstall and build time.
+  Include this file in tracing too. The web smoke test checks both paths.
+- Compose is split. `docker-compose.yml` uses registry images and requires the
+  Chromium profile. Refresh `weaver-upgrade` before upgrading an example deployment.
+  Only `docker-compose.build.yml` defines build
   contexts. `scripts/compose-services.test.mjs` pins both plus the generic
   example; `scripts/ci-build-images.test.mjs` drives the CI build script with a
   stub `docker`; `scripts/deploy-scripts.test.mjs` parses the host scripts.
@@ -179,26 +186,25 @@ For repository mechanics use `weaver-git-store`; for per-user peer OAuth tokens 
   WEAVER_TASK_TICK_CRON="* * * * *"
   ```
 
-| Variable                                          | Default / constraint                                                                                                                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WEAVER_JOBS_ENABLED`                             | `true`; literal boolean string                                                                                                              |
-| `WEAVER_JOB_WORKER_CONCURRENCY`                   | `2`; positive integer per queue worker                                                                                                      |
-| `WEAVER_KNOWLEDGE_RECONCILE_CRON`                 | `*/15 * * * *`; nonempty pg-boss cron                                                                                                       |
-| `WEAVER_ASSISTANT_RECONCILE_CRON`                 | `* * * * *`; assistant-run recovery, keep near the 30 s lease                                                                               |
-| `WEAVER_TASK_TICK_CRON`                           | `* * * * *`; scheduled-task tick — claims due tasks, re-dispatches stale runs, expires abandoned leases (`weaver-scheduled-tasks`)          |
-| `WEAVER_INGESTION_MAX_FILE_BYTES`                 | 52,428,800; validated 1,024..268,435,456                                                                                                    |
-| `WEAVER_ARTIFACT_MAX_FILE_BYTES`                  | 536,870,912; validated 1,024..536,870,912; Files upload/read cap, independent of Imports                                                    |
-| `WEAVER_PDF_TIMEOUT_MS`                           | 30,000; validated 5,000..120,000; Chromium render cap for document PDF export (`weaver-documents`)                                          |
-| `WEAVER_CHROMIUM_PATH`                            | Optional Chromium executable for PDF export; unset uses the Playwright-managed browser, the web image sets `/usr/bin/chromium`              |
-| `WEAVER_CHROMIUM_NO_SANDBOX`                      | `true`/`false` (default `false`); the web image sets `true` because the distro Chromium runs as the unprivileged `node` user in a container |
-| `WEAVER_ONENOTE_READER_PATH`                      | Optional executable override; local default is the native reader's release target, Docker uses `/usr/local/bin/weaver-onenote-reader`       |
-| `WEAVER_DOCUMENT_IMAGE_MAX_BYTES`                 | 10,485,760; validated 1,024..104,857,600; per-image cap for document image uploads (`weaver-documents`)                                     |
-| `WEAVER_INGESTION_EXTERNAL_RATE_LIMIT_PER_MINUTE` | 60; validated 1..100,000; per-key in-process window for the external feed (Phase 5 §8)                                                      |
-| `WEAVER_INGESTION_MAX_OCR_PAGES`                  | 50; validated 0..500, `0` disables OCR (spec §6)                                                                                            |
-| `WEAVER_INGESTION_TMP_TTL_MINUTES`                | 60; validated 1..10,080; upload storage cleanup only, independent of ingestion job recovery                                                 |
-| `WEAVER_WORKER_ROLES`                             | `knowledge,assistant,ingestion,tasks,git,wiki`; comma list, at least one valid role (spec §3.1)                                             |
-| `WEAVER_MCP_OPERATION_LOCK_POOL_MAX`              | 16; independent MCP write locks, 1..128                                                                                                     |
-| `WEAVER_ENCRYPTION_KEYS`                          | Versioned 32-byte base64 keys; required before storing provider credentials                                                                 |
+| Variable                                          | Default / constraint                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `WEAVER_JOBS_ENABLED`                             | `true`; literal boolean string                                                                                                        |
+| `WEAVER_JOB_WORKER_CONCURRENCY`                   | `2`; positive integer per queue worker                                                                                                |
+| `WEAVER_KNOWLEDGE_RECONCILE_CRON`                 | `*/15 * * * *`; nonempty pg-boss cron                                                                                                 |
+| `WEAVER_ASSISTANT_RECONCILE_CRON`                 | `* * * * *`; assistant-run recovery, keep near the 30 s lease                                                                         |
+| `WEAVER_TASK_TICK_CRON`                           | `* * * * *`; scheduled-task tick — claims due tasks, re-dispatches stale runs, expires abandoned leases (`weaver-scheduled-tasks`)    |
+| `WEAVER_INGESTION_MAX_FILE_BYTES`                 | 52,428,800; validated 1,024..268,435,456                                                                                              |
+| `WEAVER_ARTIFACT_MAX_FILE_BYTES`                  | 536,870,912; validated 1,024..536,870,912; Files upload/read cap, independent of Imports                                              |
+| `WEAVER_PDF_TIMEOUT_MS`                           | 30,000; validated 5,000..120,000; Chromium render cap for document PDF export (`weaver-documents`)                                    |
+| `WEAVER_CHROMIUM_PATH`                            | Optional Chromium executable for PDF export; unset uses the Playwright-managed browser, the web image sets `/usr/bin/chromium`        |
+| `WEAVER_ONENOTE_READER_PATH`                      | Optional executable override; local default is the native reader's release target, Docker uses `/usr/local/bin/weaver-onenote-reader` |
+| `WEAVER_DOCUMENT_IMAGE_MAX_BYTES`                 | 10,485,760; validated 1,024..104,857,600; per-image cap for document image uploads (`weaver-documents`)                               |
+| `WEAVER_INGESTION_EXTERNAL_RATE_LIMIT_PER_MINUTE` | 60; validated 1..100,000; per-key in-process window for the external feed (Phase 5 §8)                                                |
+| `WEAVER_INGESTION_MAX_OCR_PAGES`                  | 50; validated 0..500, `0` disables OCR (spec §6)                                                                                      |
+| `WEAVER_INGESTION_TMP_TTL_MINUTES`                | 60; validated 1..10,080; upload storage cleanup only, independent of ingestion job recovery                                           |
+| `WEAVER_WORKER_ROLES`                             | `knowledge,assistant,ingestion,tasks,git,wiki`; comma list, at least one valid role (spec §3.1)                                       |
+| `WEAVER_MCP_OPERATION_LOCK_POOL_MAX`              | 16; independent MCP write locks, 1..128                                                                                               |
+| `WEAVER_ENCRYPTION_KEYS`                          | Versioned 32-byte base64 keys; required before storing provider credentials                                                           |
 
 - Assigning the two knowledge routes sends document chunks and end-user
   semantic search queries to their configured providers; entity text may be sent for

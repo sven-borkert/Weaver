@@ -31,7 +31,12 @@ import {
 import { recordMcpAudit } from "@weaver/core/services/mcpOperations";
 import type { PrismaClient } from "@weaver/db/client";
 import type { McpRuntimeConfig } from "./config";
-import { authenticate, MCP_SCOPES, principalFromAuthInfo } from "./gate";
+import {
+  authenticate,
+  MCP_SCOPES,
+  principalFromAuthInfo,
+  type GateResult,
+} from "./gate";
 import { innerToolArguments, innerToolName, isMetaToolName } from "./metaTools";
 import { emitMcpResourceDiagnostic, parseWeaverUri } from "./resources";
 import { DPOP_ALGS, jsonRpcError, withRequestId } from "./responses";
@@ -300,6 +305,7 @@ export function createMcpHttpHandler(deps: McpHttpDeps): McpHttpHandlerLike {
     },
     {
       legacy: "stateless",
+      maxRequestBodySize: config.maxBodyBytes,
       onerror: (error) =>
         log({ level: "error", event: "mcp.handler", error: error.name }),
     },
@@ -374,12 +380,7 @@ export function createMcpHttpHandler(deps: McpHttpDeps): McpHttpHandlerLike {
           }),
         );
       }
-      const body = await readBody(request, config.maxBodyBytes);
-      if (!body.ok)
-        return respond(jsonRpcError(413, -32600, "request body too large"));
-
-      const auth = await authenticate(gate, request, requestId);
-      if (!auth.ok) {
+      const deny = (auth: Extract<GateResult, { ok: false }>) => {
         knownCredentials.delete(credentialHash);
         log({
           level: "warn",
@@ -389,12 +390,20 @@ export function createMcpHttpHandler(deps: McpHttpDeps): McpHttpHandlerLike {
           status: auth.response.status,
         });
         return respond(auth.response);
-      }
+      };
+      const admitted = await authenticate(gate, request, requestId);
+      if (!admitted.ok) return deny(admitted);
       // Recognition changes admission only; every request still revalidates live authority.
       knownCredentials.delete(credentialHash);
       if (knownCredentials.size >= 10_000)
         knownCredentials.delete(knownCredentials.keys().next().value!);
       knownCredentials.set(credentialHash, Date.now() + MINUTE_MS);
+      const body = await readBody(request, config.maxBodyBytes);
+      if (!body.ok)
+        return respond(jsonRpcError(413, -32600, "request body too large"));
+      // Uploads can outlive a permission change, token expiry, or revocation.
+      const auth = await admitted.reauthorize();
+      if (!auth.ok) return deny(auth);
       const { security } = auth.principal;
       const toolsets = parseToolsets(request.headers.get(MCP_TOOLSETS_HEADER));
       const diagnosticContext = {

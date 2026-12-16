@@ -1,3 +1,4 @@
+import { request } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { McpNodeServer } from "./node";
 import { createMcpNodeServer } from "./node";
@@ -18,6 +19,36 @@ afterEach(async () => {
 });
 
 describe("MCP node adapter", () => {
+  it("can reject a request before the client sends any body bytes", async () => {
+    server = await createMcpNodeServer(
+      {
+        fetch: async () => new Response(null, { status: 401 }),
+        close: async () => undefined,
+      },
+      { port: 0, host: "127.0.0.1" },
+    );
+    const client = request(`http://127.0.0.1:${server.port}/mcp`, {
+      method: "POST",
+      headers: { "content-length": 1_024, "content-type": "application/json" },
+    });
+    try {
+      const status = await new Promise<number | undefined>(
+        (resolve, reject) => {
+          client.once("response", (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          });
+          client.once("error", reject);
+          client.setTimeout(2_000, () => reject(new Error("waited for body")));
+          client.flushHeaders();
+        },
+      );
+      expect(status).toBe(401);
+    } finally {
+      client.destroy();
+    }
+  });
+
   it("serves the fetch handler and closes both layers", async () => {
     const close = vi.fn(async () => undefined);
     server = await createMcpNodeServer(

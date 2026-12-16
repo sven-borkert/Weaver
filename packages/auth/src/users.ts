@@ -1,5 +1,4 @@
 import { runWithTransaction } from "@better-auth/core/context";
-import { createLocalAccountIssuer } from "@better-auth/core/db";
 import type { GlobalRole, WeaverAuth } from "./index";
 
 export type CredentialUserInput = {
@@ -33,7 +32,6 @@ export async function createCredentialUser(
     const account = await context.internalAdapter.linkAccount({
       userId: user.id,
       providerId: "credential",
-      issuer: createLocalAccountIssuer("credential"),
       accountId: user.id,
       password,
     });

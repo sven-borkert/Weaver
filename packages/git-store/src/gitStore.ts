@@ -576,16 +576,15 @@ function gitFor(dir: string, author?: CommitAuthor): SimpleGit {
   // Stops repository discovery escaping the data dir: a repo deleted mid-write would
   // otherwise resolve to the enclosing checkout and `add -A` would stage that tree.
   currentProjectLock()?.signal.throwIfAborted();
+  const env = { ...localGitEnvironment(dir), ...authorEnv };
   return simpleGit({
     baseDir: dir,
-    // The only custom config path is the fixed /dev/null global-config opt-out.
-    unsafe: { allowUnsafeConfigPaths: true },
+    strict: true,
+    // Only the isolated environment above may provide Git variables.
+    allowEnvironment: Object.keys(env),
     timeout: { block: 60_000 },
     ...(currentProjectLock() ? { abort: currentProjectLock()!.signal } : {}),
-  }).env({
-    ...localGitEnvironment(dir),
-    ...authorEnv,
-  });
+  }).env(env);
 }
 
 async function resolveCommit(
@@ -1137,6 +1136,7 @@ function makeRepo(dir: string) {
       return sha;
     },
     async commitDate(commitish: string) {
+      assertCommitish(commitish);
       const out = await gitFor(dir).raw([
         "show",
         "-s",
@@ -1209,6 +1209,7 @@ function makeRepo(dir: string) {
       ];
     },
     async blobShaAt(commitish: string, relPath: string) {
+      assertCommitish(commitish);
       try {
         return (await gitFor(dir).revparse([`${commitish}:${relPath}`])).trim();
       } catch {
@@ -1216,6 +1217,7 @@ function makeRepo(dir: string) {
       }
     },
     async blobSizeAt(commitish: string, relPath: string) {
+      assertCommitish(commitish);
       const output = await gitFor(dir).raw([
         "ls-tree",
         "-l",
@@ -1236,6 +1238,7 @@ function makeRepo(dir: string) {
       return null;
     },
     async showFileAt(commitish: string, relPath: string) {
+      assertCommitish(commitish);
       return gitFor(dir).raw(["show", `${commitish}:${relPath}`]);
     },
     async readFileFromWorktree(relPath: string) {
@@ -1292,6 +1295,8 @@ function makeRepo(dir: string) {
       toCommitish: string,
       relPath: string,
     ) {
+      assertCommitish(fromCommitish);
+      assertCommitish(toCommitish);
       try {
         const out = await gitFor(dir).raw([
           "diff",
@@ -1324,6 +1329,7 @@ function makeRepo(dir: string) {
       );
     },
     async listTrackedFiles(commitish = "HEAD") {
+      assertCommitish(commitish);
       // -z keeps non-ASCII paths literal; without it Git C-quotes them.
       const out = await gitFor(dir).raw([
         "ls-tree",
@@ -1373,7 +1379,27 @@ function makeRepo(dir: string) {
         request === null ? null : (blobs.get(request) ?? null),
       );
     },
+    async repositoryStorageBytes() {
+      const git = gitFor(dir);
+      // Count shared blobs once per path without materializing names and hashes.
+      const sizes = await git.raw([
+        "ls-tree",
+        "-r",
+        "--format=%(objectsize)",
+        "HEAD",
+      ]);
+      let working = 0n;
+      for (const size of sizes.split("\n")) {
+        if (size && size !== "-") working += BigInt(size);
+      }
+      const report = await git.raw(["count-objects", "-v"]);
+      const loose = /^size: (\d+)$/m.exec(report)?.[1];
+      const packed = /^size-pack: (\d+)$/m.exec(report)?.[1];
+      if (!loose || !packed) throw new Error("Cannot measure Git object store");
+      return working + (BigInt(loose) + BigInt(packed)) * 1024n;
+    },
     async listTrackedBlobs(commitish = "HEAD") {
+      assertCommitish(commitish);
       const out = await gitFor(dir).raw([
         "ls-tree",
         "-r",
@@ -1391,6 +1417,7 @@ function makeRepo(dir: string) {
       });
     },
     async listTreeEntries(commitish = "HEAD") {
+      assertCommitish(commitish);
       const out = await gitFor(dir).raw(["ls-tree", "-r", "-z", commitish]);
       return out.split("\0").flatMap((line) => {
         const match = /^(\d+) (\w+) [0-9a-f]+\t([\s\S]+)$/.exec(line);
@@ -1400,6 +1427,8 @@ function makeRepo(dir: string) {
       });
     },
     async orderCommits(commitish: string, shas: string[]) {
+      assertCommitish(commitish);
+      for (const sha of shas) assertCommitish(sha);
       const wanted = new Set(shas);
       if (wanted.size === 0) return [];
       if (wanted.size === 1) return [...wanted];
@@ -1460,6 +1489,7 @@ function makeRepo(dir: string) {
         trustedOperationsOnly?: boolean;
       },
     ) {
+      assertCommitish(commitish);
       if (trustedOperationsOnly && (relPath !== "." || !operationId))
         throw new Error(
           "trusted operation history requires a repository-wide operation id lookup",
@@ -1593,6 +1623,7 @@ function makeRepo(dir: string) {
       commitish: string,
       options: { limit: number },
     ): Promise<GitChangeEntry[]> {
+      assertCommitish(commitish);
       let raw: string;
       try {
         raw = await gitFor(dir).raw([
@@ -1733,6 +1764,7 @@ function makeRepo(dir: string) {
       author: CommitAuthor,
       parents: string[],
     ) {
+      for (const parent of parents) assertCommitish(parent);
       if (isWikiAgentAuthor(author))
         throw new Error("wiki agent cannot author a merge commit");
       const git = gitFor(dir, author);
@@ -1793,6 +1825,7 @@ const READER_KEYS = [
   "blobSizeAt",
   "lastCommitForPath",
   "listTrackedFiles",
+  "repositoryStorageBytes",
   "listTrackedBlobs",
   "readBlob",
   "readBlobsAt",

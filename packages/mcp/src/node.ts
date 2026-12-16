@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
-import { toNodeHandler } from "@modelcontextprotocol/node";
+import { getRequestListener, RequestError } from "@hono/node-server";
 import type { McpHttpHandlerLike } from "./http";
+import { jsonRpcError } from "./responses";
 
 export type McpNodeServer = {
   port: number;
@@ -20,36 +21,41 @@ export async function createMcpNodeServer(
   },
 ): Promise<McpNodeServer> {
   let closing = false;
-  const server = createServer((request, response) => {
-    if (closing) {
-      response.writeHead(503, {
-        connection: "close",
-        "content-type": "application/json",
-      });
-      response.end(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          error: { code: -32000, message: "server shutting down" },
-        }),
+  // The SDK's toNodeHandler buffers the entire body before our authentication gate.
+  const listener = getRequestListener(
+    (request, { incoming }) => {
+      if (closing)
+        return jsonRpcError(503, -32000, "server shutting down", {
+          connection: "close",
+        });
+      const socketAddress = incoming.socket.remoteAddress?.replace(
+        /^::ffff:/,
+        "",
       );
-      return;
-    }
-    const socketAddress = request.socket.remoteAddress?.replace(/^::ffff:/, "");
-    const forwarded = request.headers["x-forwarded-for"];
-    // A trusted single proxy appends the direct client address as the right-most hop.
-    const directClient = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-      ?.split(",")
-      .at(-1)
-      ?.trim();
-    const clientAddress =
-      options.trustProxy && directClient ? directClient : socketAddress;
-    const node = toNodeHandler(
-      {
-        fetch: (webRequest) => handler.fetch(webRequest, { clientAddress }),
+      // A trusted single proxy appends the direct client address as the right-most hop.
+      const directClient = request.headers
+        .get("x-forwarded-for")
+        ?.split(",")
+        .at(-1)
+        ?.trim();
+      const clientAddress =
+        options.trustProxy && directClient ? directClient : socketAddress;
+      return handler.fetch(request, { clientAddress });
+    },
+    {
+      overrideGlobalObjects: false,
+      errorHandler(error) {
+        if (error instanceof RequestError)
+          return jsonRpcError(400, -32600, "invalid request");
+        options.onError?.(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+        return jsonRpcError(500, -32603, "internal server error");
       },
-      { onerror: options.onError },
-    );
-    void node(request, response);
+    },
+  );
+  const server = createServer((request, response) => {
+    void listener(request, response);
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

@@ -110,6 +110,6 @@ describe("wiki agent registry", () => {
     expect({
       always: sum(WIKI_AGENT_TOOLS),
       loadable: sum(WIKI_AGENT_LOADABLE_TOOLS),
-    }).toEqual({ always: 13_995, loadable: 8_638 });
+    }).toEqual({ always: 13_995, loadable: 8_633 });
   });
 });

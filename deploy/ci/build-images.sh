@@ -49,7 +49,13 @@ build() {
 no_internal='for p in .git .claude .codex .superpowers CLAUDE.md AGENTS.md docs deploy; do if [ -e "$p" ]; then echo "internal path in image: $p" >&2; exit 1; fi; done'
 
 smoke() {
-  $DOCKER run --rm --entrypoint sh "$IMAGE/$1:$SHORT_SHA" -c "$no_internal; $2"
+  smoke_image="$IMAGE/$1:$SHORT_SHA"
+  smoke_command="$no_internal; $2"
+  shift 2
+  if [ "$smoke_image" = "$IMAGE/web:$SHORT_SHA" ]; then
+    set -- --security-opt seccomp=deploy/examples/chromium-seccomp.json
+  fi
+  $DOCKER run --rm "$@" --entrypoint sh "$smoke_image" -c "$smoke_command"
 }
 
 fail() { echo "$*" >&2; exit 1; }
@@ -136,10 +142,13 @@ if [ -z "$existing_manifest" ]; then
   # `prisma --version` never connects; the tools image has no runtime value.
   smoke tools 'DATABASE_URL=postgresql://weaver:smoke@localhost:5432/weaver?schema=public pnpm --filter @weaver/db exec prisma --version'
   # playwright-core reads browsers.json when it loads; a trace that drops it disables PDF export.
-  launch_chromium='node -e "require(process.argv[1]).chromium.launch({executablePath:process.env.WEAVER_CHROMIUM_PATH,args:process.argv.slice(2)}).then((browser)=>browser.close())"'
-  launch_chromium="$launch_chromium"' -- "$PWD"/apps/web/.next/node_modules/playwright-core-* --no-sandbox --disable-setuid-sandbox'
+  launch_chromium='node -e "require(process.argv[1]).chromium.launch({executablePath:process.env.WEAVER_CHROMIUM_PATH,chromiumSandbox:true}).then(async browser=>{try{'
+  launch_chromium="$launch_chromium"'const page=await browser.newPage();await page.addScriptTag({path:\"apps/web/generated/mermaid.min.js\"});'
+  launch_chromium="$launch_chromium"'await page.evaluate(async()=>{mermaid.initialize({startOnLoad:false,securityLevel:\"strict\"});const {svg}=await mermaid.render(\"smoke\",\"graph TD; A-->B\");if(!svg.includes(\"<svg\"))throw Error(\"Missing SVG\")});'
+  launch_chromium="$launch_chromium"'await page.pdf()}finally{await browser.close()}})"'
+  launch_chromium="$launch_chromium"' -- "$PWD"/apps/web/.next/node_modules/playwright-core-*'
   # The PDF export reads the Mermaid bundle from the app directory at runtime.
-  smoke web 'test -f apps/web/server.js && test -s apps/web/node_modules/mermaid/dist/mermaid.min.js && test -s apps/web/node_modules/katex/dist/katex.min.css && test -s apps/web/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2 && node --import ./apps/web/server-lifecycle.mjs -e "" && '"$launch_chromium"
+  smoke web 'test -f apps/web/server.js && test -s apps/web/generated/mermaid.min.js && test -s apps/web/node_modules/katex/dist/katex.min.css && test -s apps/web/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2 && node --import ./apps/web/server-lifecycle.mjs -e "" && '"$launch_chromium"
   smoke worker 'test -x /usr/local/bin/weaver-onenote-reader && test -d packages/db/generated'
   smoke mcp 'test -d packages/db/generated && test -f apps/mcp-server/package.json'
 fi

@@ -26,6 +26,10 @@ import {
 import type { ProjectRepoReader, ProjectRepoWriter } from "./gitStore";
 import type * as AdvisoryLockModule from "./advisoryLock";
 
+function gitForTestCommit(baseDir: string, env: Record<string, string>) {
+  return simpleGit({ baseDir, allowEnvironment: Object.keys(env) }).env(env);
+}
+
 const lockDoubles = vi.hoisted(() => ({
   poolConstructor: vi.fn(),
   withProjectAdvisoryLock: vi.fn(
@@ -147,6 +151,7 @@ describe("Git-store contracts", () => {
       "readCommittedFile",
       "readCommittedFileAt",
       "renamedPathBetween",
+      "repositoryStorageBytes",
       "resolveHead",
       "showFileAt",
     ]);
@@ -291,6 +296,27 @@ describe("Git-store contracts", () => {
     expect(await reader.logChangesForShas([])).toEqual([]);
   }, 20_000);
 
+  it("measures an empty repository and counts every working copy of a shared blob", async () => {
+    const { openProjectRepo, withProjectRepo } = await import("./gitStore");
+    const projectId = randomUUID();
+    expect(await openProjectRepo(projectId)).toBeNull();
+    await withProjectRepo(projectId, async (repo) => {
+      const initial = await repo.repositoryStorageBytes();
+      expect(initial).toBeGreaterThanOrEqual(0n);
+      const bytes = Buffer.alloc(512 * 1024);
+      await repo.writeBinaryFileAtomic("guide.assets/a.png", bytes);
+      await repo.writeBinaryFileAtomic("guide.assets/b.png", bytes);
+      await repo.commitAll("Add shared images", {
+        name: "Alice",
+        email: "alice@test.local",
+        userId: randomUUID(),
+      });
+      expect(await repo.repositoryStorageBytes()).toBeGreaterThanOrEqual(
+        initial + 2n * BigInt(bytes.length),
+      );
+    });
+  });
+
   it("writes and reads binary blobs byte-exactly and refuses oversize reads", async () => {
     const { openProjectRepo, withProjectRepo } = await import("./gitStore");
     const projectId = "77777777-7777-4777-8777-777777777777";
@@ -399,6 +425,7 @@ describe("Git-store contracts", () => {
       "readCommittedFile",
       "readCommittedFileAt",
       "renamedPathBetween",
+      "repositoryStorageBytes",
       "resolveHead",
       "showFileAt",
     ]);
@@ -726,7 +753,7 @@ describe("Git-store contracts", () => {
     await withProjectRepo(projectId, async (repo) => {
       await repo.writeFileAtomic("legacy.md", "legacy\n");
     });
-    const git = simpleGit({ baseDir: repoDir(projectId) }).env({
+    const git = gitForTestCommit(repoDir(projectId), {
       GIT_AUTHOR_NAME: "Legacy",
       GIT_AUTHOR_EMAIL: "legacy@example.test",
       GIT_COMMITTER_NAME: "Legacy",
@@ -756,7 +783,7 @@ describe("Git-store contracts", () => {
     await withProjectRepo(projectId, async (repo) => {
       await repo.writeFileAtomic("forged.md", "content\n");
     });
-    const git = simpleGit({ baseDir: repoDir(projectId) }).env({
+    const git = gitForTestCommit(repoDir(projectId), {
       GIT_AUTHOR_NAME: "Forger",
       GIT_AUTHOR_EMAIL: "forger@example.test",
       GIT_COMMITTER_NAME: "Forger",
@@ -1136,6 +1163,15 @@ describe("pull merge primitives", () => {
       await expect(
         repo.checkoutPathsFrom("--upload-pack=x", ["a.md"]),
       ).rejects.toThrow("invalid commitish");
+      await expect(repo.showFileAt("--help", "a.md")).rejects.toThrow(
+        "invalid commitish",
+      );
+      await expect(repo.listTrackedBlobs("--help")).rejects.toThrow(
+        "invalid commitish",
+      );
+      await expect(repo.orderCommits("HEAD", ["--help"])).rejects.toThrow(
+        "invalid commitish",
+      );
       await expect(repo.deleteRef("main")).rejects.toThrow();
     });
   });
@@ -2058,14 +2094,12 @@ it("keeps rebuild heads on the retained merge lineage", async () => {
   await withProjectRepo(randomUUID(), async (repo) => {
     const pinDate = async (day: number) => {
       const date = `2026-01-${String(day).padStart(2, "0")}T12:00:00Z`;
-      await simpleGit(repo.dir)
-        .env({
-          GIT_AUTHOR_DATE: date,
-          GIT_COMMITTER_DATE: date,
-          GIT_COMMITTER_NAME: "Weaver",
-          GIT_COMMITTER_EMAIL: "weaver@local",
-        })
-        .raw(["commit", "--amend", "--no-edit", "--date", date]);
+      await gitForTestCommit(repo.dir, {
+        GIT_AUTHOR_DATE: date,
+        GIT_COMMITTER_DATE: date,
+        GIT_COMMITTER_NAME: "Weaver",
+        GIT_COMMITTER_EMAIL: "weaver@local",
+      }).raw(["commit", "--amend", "--no-edit", "--date", date]);
       return repo.resolveHead();
     };
     await repo.writeFileAtomic("page.md", "base");

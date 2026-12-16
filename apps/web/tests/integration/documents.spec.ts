@@ -15,6 +15,7 @@ import {
   securityContextFor,
   testEncryptionKeys,
   markdownContent,
+  gitForTestCommit,
 } from "./_harness";
 import { encryptSecret, secretAad } from "@weaver/core/security/encryption";
 import {
@@ -2280,7 +2281,7 @@ describe("document router", () => {
           userId: actor.id,
         });
 
-        const git = simpleGit({ baseDir: repo.dir }).env({
+        const git = gitForTestCommit(repo.dir).env({
           GIT_COMMITTER_NAME: "Weaver",
           GIT_COMMITTER_EMAIL: "weaver@local",
         });
@@ -2600,7 +2601,7 @@ describe("document router", () => {
                   path.join(projectRepoDir, "new.md"),
                   externalFile(randomUUID(), "New", "new file"),
                 );
-                const git = simpleGit({ baseDir: projectRepoDir }).env({
+                const git = gitForTestCommit(projectRepoDir).env({
                   GIT_AUTHOR_NAME: "Maintainer",
                   GIT_AUTHOR_EMAIL: actor.email,
                   GIT_COMMITTER_NAME: "Weaver",

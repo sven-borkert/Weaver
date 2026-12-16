@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "next build",
+    "build": "pnpm bundle:mermaid && next build",
+    "bundle:mermaid": "esbuild mermaid-browser.ts --bundle --minify --legal-comments=inline --outfile=generated/mermaid.min.js",
     "dev": "NODE_ENV=development NEXT_EXIT_TIMEOUT_MS=25000 node --import ./server-lifecycle.mjs ./node_modules/next/dist/bin/next dev",
     "lint": "eslint src tests *.ts *.mjs",
     "start": "NODE_ENV=production node --import ./server-lifecycle.mjs ./node_modules/next/dist/bin/next start",
@@ -11,7 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@better-auth/oauth-provider": "1.7.2",
+    "@better-auth/oauth-provider": "1.7.30",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/language": "^6.13.1",
@@ -45,17 +46,17 @@
     "@weaver/git-store": "workspace:*",
     "ag-grid-community": "36.1.0",
     "ag-grid-react": "36.1.0",
-    "better-auth": "1.7.2",
+    "better-auth": "1.7.30",
     "busboy": "^1.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cytoscape": "3.34.2",
     "diff": "^9.0.0",
-    "katex": "^0.16.47",
+    "katex": "0.18.10",
     "lowlight": "^3.3.0",
     "lucide-react": "^1.33.0",
-    "mermaid": "^11.17.2",
-    "next": "16.3.2",
+    "mermaid": "^12.4.1",
+    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "playwright-core": "1.62.1",
     "radix-ui": "^1.6.7",
@@ -68,10 +69,10 @@
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.4.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.0.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@prisma/adapter-pg": "^7.9.1",
     "@types/busboy": "^1.5.4",
     "@types/react-test-renderer": "19.1.0",
@@ -82,6 +83,7 @@
     "@weaver/ingestion": "workspace:*",
     "@weaver/mcp": "workspace:*",
     "ai": "7.0.90",
+    "esbuild": "0.28.2",
     "execa": "^9.6.1",
     "jose": "^6.2.9",
     "jszip": "3.10.1",
@@ -89,7 +91,7 @@
     "pg-boss": "12.28.0",
     "pgvector": "0.3.0",
     "react-test-renderer": "19.2.8",
-    "shadcn": "^4.19.0",
-    "simple-git": "^3.36.0"
+    "shadcn": "^4.24.1",
+    "simple-git": "^4.3.0"
   }
 }

@@ -103,7 +103,7 @@ streaming parser and exact-limit handling; do not replace it with
 stream immediately; label and file-name validation happens before staging bytes.
 Uploads reserve their declared request size before staging; chunked bodies grow a
 database-backed reservation before each write. At most three live reservations
-per user span Files/Imports/external feeds. Project retained bytes plus staging
+per user span Files/Imports/external feeds and ZIP imports. Project retained bytes plus staging
 reservations must fit the quota. Artifact admission grants no replacement credit before the real manifest is known;
 all retained originals and concurrent reservations count until publication. Reservations heartbeat and expire after a crashed
 process, and release only after publication or cleanup.
@@ -111,6 +111,12 @@ Browser and external submissions enforce `WEAVER_INGESTION_PROJECT_QUOTA_BYTES`
 (5 GiB default) at finalization under the lifecycle lock, counting distinct
 retained digests once. Each staged write checks
 `WEAVER_INGESTION_MIN_FREE_BYTES` (1 GiB default); capacity failures return 507.
+For ZIP imports `reserveUpload({ includeDocuments: true })` additionally bills
+committed worktree files by path, Git object storage including history and the
+PostgreSQL documents, folders, images and icons outside Git. The route reserves
+twice the declared body size for the worktree and Git objects. Before extending
+the reservation for copied images, it rechecks free space against the combined
+size. It releases the reservation after publication or error.
 The browser normalizes Windows Excel-typed CSV to `text/csv`, shows server-authored
 400/413/415 details, reports upload progress, and exposes cancellation.
 

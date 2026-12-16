@@ -389,6 +389,78 @@ describe("oauthConsent router (spec §26.2 item 14)", () => {
     });
   });
 
+  it("assigns a new generation if consent is revoked between the provider's two lookups", async () => {
+    const user = await makeUser("User", "consent-lookup-race");
+    const cookie = await sessionCookieFor(user.email);
+    const old = await obtainAccessToken(cookie, "mcp:use content:read");
+    const where = { userId: user.id, clientId: TEST_OAUTH_CLIENT_ID };
+    const prior = await getPrisma().oauthConsent.findFirstOrThrow({ where });
+    const { challenge, verifier } = pkce();
+    const target = await redirectTargetOf(
+      await testAuth().handler(
+        new Request(
+          authorizeUrl(challenge, "mcp:use content:read content:write"),
+          {
+            headers: { cookie },
+          },
+        ),
+      ),
+    );
+    expect(target).toContain("/consent?");
+    const { adapter } = await testAuth().$context;
+    const original = adapter.findOne.bind(adapter);
+    let revoked = false;
+    const spy = vi
+      .spyOn(adapter, "findOne")
+      .mockImplementation(async (input) => {
+        const row = await original(input);
+        if (
+          !revoked &&
+          input.model === "oauthConsent" &&
+          input.select?.includes("referenceId")
+        ) {
+          revoked = true;
+          await callerFor(user).oauthConsent.revoke({ consentId: prior.id });
+        }
+        return row;
+      });
+    let response: Response;
+    try {
+      response = await testAuth().handler(
+        new Request(`${TEST_ISSUER}/oauth2/consent`, {
+          method: "POST",
+          headers: {
+            cookie,
+            origin: TEST_ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            accept: true,
+            oauth_query: new URL(target, TEST_ORIGIN).search.slice(1),
+          }),
+        }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(revoked).toBe(true);
+    const replacement = await getPrisma().oauthConsent.findFirstOrThrow({
+      where,
+    });
+    expect(replacement.referenceId).not.toBe(prior.referenceId);
+    const code = new URL(await redirectTargetOf(response)).searchParams.get(
+      "code",
+    );
+    expect(code).toBeTruthy();
+    expect((await exchangeAuthorizationCode(code!, verifier)).status).toBe(200);
+    await expect(
+      resolveMcpPrincipal(getPrisma(), verifiers(), request(old.access_token)),
+    ).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+      details: { reason: "consent_revoked" },
+    });
+  });
+
   it("rejects a stale broad authorization code persisted after narrower re-consent", async () => {
     const user = await makeUser("User", "consent-code-race");
     const cookie = await sessionCookieFor(user.email);

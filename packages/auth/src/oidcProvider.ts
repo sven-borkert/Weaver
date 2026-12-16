@@ -43,7 +43,6 @@ export function createOidcProvider(
     id: OIDC_PROVIDER_ID,
     name: snapshot.displayName,
     issuer: metadata.issuer,
-    accountIssuer: metadata.issuer,
     accountSubject: ({ profile }) =>
       "sub" in profile && typeof profile.sub === "string" ? profile.sub : "",
     requiresIdTokenNonce: true,

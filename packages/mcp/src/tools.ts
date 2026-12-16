@@ -22,6 +22,9 @@ import { citationResource, RESOURCE_MIME, resourceUriFor } from "./resources";
 export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Leave room for a 1 MiB table write with UUID-keyed cells.
+export const MAX_TOOL_INPUT_ELEMENTS = 32_768;
+
 export type ToolAuditEvent = {
   name: string;
   projectId: string | null;
@@ -96,12 +99,35 @@ export type ValidatedToolMetadata = {
   argumentNames: string[];
 };
 
+// Rate-limited calls and SDK rejections reach the audit path without SDK validation.
+function withinToolInputLimit(args: unknown): boolean {
+  const pending = [args];
+  let remaining = MAX_TOOL_INPUT_ELEMENTS;
+  while (pending.length) {
+    const node = pending.pop();
+    if (Array.isArray(node)) {
+      if (node.length > remaining) return false;
+      remaining -= node.length;
+      for (const value of node) pending.push(value);
+    } else if (isRecord(node)) {
+      for (const key in node) {
+        if (!Object.hasOwn(node, key)) continue;
+        if (--remaining < 0) return false;
+        pending.push(node[key]);
+      }
+    }
+  }
+  return true;
+}
+
 /** Derives diagnostic metadata only from values accepted by the current contract. */
 export async function validatedToolMetadata(
   contract: AnyToolContract,
   args: unknown,
 ): Promise<ValidatedToolMetadata> {
   try {
+    if (!withinToolInputLimit(args))
+      return { valid: false, projectId: null, argumentNames: [] };
     const parsed = await contract.inputSchema.safeParseAsync(args);
     if (!parsed.success) {
       return { valid: false, projectId: null, argumentNames: [] };

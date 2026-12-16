@@ -33,6 +33,6 @@
     "@weaver/db": "workspace:*",
     "@weaver/external-mcp": "workspace:*",
     "ai": "7.0.90",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   }
 }

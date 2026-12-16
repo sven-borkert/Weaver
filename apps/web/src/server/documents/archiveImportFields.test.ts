@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { UploadProblem } from "~/server/ingestion/multipartUpload";
-import { parseArchiveImportForm } from "./archiveImportFields";
+import {
+  MAX_ARCHIVE_IMPORT_BODY_BYTES,
+  parseArchiveImportForm as parseRequest,
+} from "./archiveImportFields";
+
+function parseArchiveImportForm(
+  body: FormData,
+  bytes = MAX_ARCHIVE_IMPORT_BODY_BYTES,
+  maxImageBytes = 1024,
+) {
+  return parseRequest(
+    new Request("http://localhost/import", { method: "POST", body }),
+    bytes,
+    maxImageBytes,
+  );
+}
 
 function form(overrides: Record<string, string | null> = {}): FormData {
   const data = new FormData();
@@ -19,6 +34,29 @@ function form(overrides: Record<string, string | null> = {}): FormData {
 }
 
 describe("parseArchiveImportForm", () => {
+  it("counts multipart framing and actual bytes before parsing, including an understated length", async () => {
+    await expect(parseArchiveImportForm(form(), 1)).rejects.toMatchObject({
+      status: 413,
+    });
+    await expect(parseArchiveImportForm(form(), 4096, 1)).rejects.toMatchObject(
+      { status: 413 },
+    );
+    await expect(
+      parseArchiveImportForm(form(), 4096, 2),
+    ).resolves.toMatchObject({ fileName: "plan.md" });
+  });
+
+  it("rejects repeated fields and oversized metadata", async () => {
+    const duplicate = form();
+    duplicate.append("mode", "replace");
+    await expect(parseArchiveImportForm(duplicate)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      parseArchiveImportForm(form({ folderNames: " ".repeat(1024 ** 2 + 1) })),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+
   it("reads the fields, the Markdown and the images", async () => {
     const parsed = await parseArchiveImportForm(form());
 

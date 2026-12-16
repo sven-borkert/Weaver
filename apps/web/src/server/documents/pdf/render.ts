@@ -1,25 +1,34 @@
 import { chromium, type Browser } from "playwright-core";
 import { env } from "~/env";
 import { readAppFile } from "./appFiles";
-import { createLimiter } from "./limiter";
+import { createLimiter, MAX_WAITING_RENDERS } from "./limiter";
 
 export class PdfTimeoutError extends Error {}
 export class PdfUnavailableError extends Error {}
 
 export type PdfRenderer = {
-  render(html: string, options?: { timeoutMs?: number }): Promise<Uint8Array>;
+  render(
+    html: string,
+    options?: { timeoutMs?: number; hasMermaid?: boolean },
+  ): Promise<Uint8Array>;
   close(): Promise<void>;
 };
 
 export function launchChromium(): Promise<Browser> {
   return chromium.launch({
     headless: true,
+    chromiumSandbox: true,
+    // Keep application credentials out of Chromium and its child processes.
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      LANG: process.env.LANG,
+      TMPDIR: process.env.TMPDIR,
+      SystemRoot: process.env.SystemRoot,
+    },
     ...(env.WEAVER_CHROMIUM_PATH
       ? { executablePath: env.WEAVER_CHROMIUM_PATH }
       : {}),
-    args: env.WEAVER_CHROMIUM_NO_SANDBOX
-      ? ["--no-sandbox", "--disable-setuid-sandbox"]
-      : [],
   });
 }
 
@@ -37,7 +46,7 @@ export function createPdfRenderer(
   const timeoutMs = options.timeoutMs ?? env.WEAVER_PDF_TIMEOUT_MS;
   const limiter = createLimiter({
     concurrency: 1,
-    maxWaiting: options.maxWaiting ?? 4,
+    maxWaiting: options.maxWaiting ?? MAX_WAITING_RENDERS,
   });
   let browser: Promise<Browser> | null = null;
 
@@ -68,7 +77,10 @@ export function createPdfRenderer(
         const cap = renderOptions?.timeoutMs ?? timeoutMs;
         const instance = await getBrowser();
         const context = await instance
-          .newContext({ javaScriptEnabled: true })
+          .newContext({
+            javaScriptEnabled: renderOptions?.hasMermaid === true,
+            serviceWorkers: "block",
+          })
           .catch((error: unknown) => {
             browser = null;
             throw error;
@@ -126,7 +138,7 @@ export function getPdfRenderer(): PdfRenderer {
   return singleton;
 }
 
-const MERMAID_BUNDLE = "node_modules/mermaid/dist/mermaid.min.js";
+const MERMAID_BUNDLE = "generated/mermaid.min.js";
 
 let bundle: Promise<string> | undefined;
 // Read by path, where next.config's tracing include copies it.

@@ -98,9 +98,36 @@ export function oidcPlugin(options: {
             const others = ctx.context.socialProviders.filter(
               (p) => p.id !== OIDC_PROVIDER_ID,
             );
+            // Better Auth now matches provider + subject, including accounts loaded by email.
+            const adapter = ctx.context.internalAdapter;
+            const issuer = provider?.issuer;
+            const checkIssuer = (account: { providerId: string }) => {
+              if (
+                account.providerId === OIDC_PROVIDER_ID &&
+                (!issuer || !("issuer" in account) || account.issuer !== issuer)
+              ) {
+                throw new APIError("FORBIDDEN", {
+                  message: "OIDC issuer mismatch",
+                });
+              }
+            };
+            const internalAdapter: typeof adapter = {
+              ...adapter,
+              async findAccountOwnerByKey(key) {
+                const owner = await adapter.findAccountOwnerByKey(key);
+                if (owner) checkIssuer(owner.account);
+                return owner;
+              },
+              async findUserByEmail(email, options) {
+                const match = await adapter.findUserByEmail(email, options);
+                match?.accounts.forEach(checkIssuer);
+                return match;
+              },
+            };
             return {
               context: {
                 context: {
+                  internalAdapter,
                   socialProviders: provider ? [...others, provider] : others,
                 },
               },

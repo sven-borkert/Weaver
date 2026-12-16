@@ -17,12 +17,14 @@ afterAll(() => renderer.close());
 describe("renderDocumentPdf", () => {
   it("prints a page with the page footer", async () => {
     const bytes = await renderer.render(
-      `<!doctype html><html data-weaver-ready="true"><body><h1>Hello PDF</h1><p>Body text.</p></body></html>`,
+      `<!doctype html><html data-weaver-ready="true"><body><h1>Hello PDF</h1><p>Body text.</p>
+        <script>document.body.textContent = "Unexpected script execution";</script></body></html>`,
     );
     expect(Buffer.from(bytes.subarray(0, 5)).toString()).toBe("%PDF-");
     const pages = await readPdfPages(bytes);
     expect(pages.pageCount).toBe(1);
     expect(pages.pages[0]!.text).toContain("Hello PDF");
+    expect(pages.pages[0]!.text).not.toContain("Unexpected script execution");
     expect(pages.pages[0]!.text).toContain("1 / 1");
   });
 

@@ -5,21 +5,27 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("leaves the consent redirect to the form instead of navigating twice", async () => {
+it("forwards the signed consent query and leaves navigation to the form", async () => {
+  const signed =
+    "client_id=client&ba_param=client_id&ba_param=ba_param&sig=test";
   const location = {
     href: "http://localhost:3000/consent",
     origin: "http://localhost:3000",
-    search: "",
+    search: `?${signed}&extra=ignored`,
   };
   vi.stubGlobal("window", { location });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({ redirect: true, url: "http://127.0.0.1:4545/callback" }),
-    ),
+  const send = vi.fn<typeof fetch>(async () =>
+    Response.json({ redirect: true, url: "http://127.0.0.1:4545/callback" }),
   );
+  vi.stubGlobal("fetch", send);
   const { authClient } = await import("./authClient");
   const result = await authClient.oauth2.consent({ accept: true });
+  const body = send.mock.calls[0]?.[1]?.body;
+  if (typeof body !== "string") throw new Error("Expected a JSON request body");
+  expect(JSON.parse(body)).toEqual({
+    accept: true,
+    oauth_query: signed,
+  });
   expect(result.error).toBeNull();
   expect(result.data).toMatchObject({
     redirect: true,

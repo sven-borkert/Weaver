@@ -224,7 +224,7 @@ test("outbound MCP isolates the SDK and synthetic fixture from browser/runtime c
   );
   assert.equal(manifest.exports["."], "./src/index.ts");
   assert.equal(manifest.exports["./testing"], "./src/testing/server.ts");
-  assert.equal(manifest.dependencies["@modelcontextprotocol/client"], "2.0.0");
+  assert.equal(manifest.dependencies["@modelcontextprotocol/client"], "2.5.0");
   assert.equal(
     manifest.dependencies["@modelcontextprotocol/server"],
     undefined,

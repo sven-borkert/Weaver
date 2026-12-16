@@ -40,6 +40,7 @@ test:
     # postinstall runs prisma generate with the placeholder DATABASE_URL above.
     - pnpm install --frozen-lockfile
   script:
+    - pnpm audit --prod
     - pnpm check
     - pnpm format:check
     # Package test pools running at once oversubscribe a small runner into timeouts.

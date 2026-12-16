@@ -8,7 +8,7 @@ import type { RenderMappings } from "~/lib/editor/render";
 
 type MermaidRenderState =
   | { key: string; status: "loading" }
-  | { key: string; status: "ready"; svg: string }
+  | { key: string; status: "ready"; src: string }
   | { key: string; status: "error"; detail: string | null };
 
 function firstErrorLine(error: unknown): string | null {
@@ -54,7 +54,12 @@ export function MermaidRenderer({ source }: { source: string }) {
           source,
           theme,
         );
-        if (active) setState({ key: renderKey, status: "ready", svg });
+        if (active)
+          setState({
+            key: renderKey,
+            status: "ready",
+            src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+          });
       } catch (error) {
         if (active) {
           setState({
@@ -103,9 +108,18 @@ export function MermaidRenderer({ source }: { source: string }) {
     <div
       role="img"
       aria-label="Mermaid diagram"
-      className="border-line bg-surface overflow-x-auto rounded-lg border p-4 [&_svg]:mx-auto [&_svg]:max-w-full"
-      dangerouslySetInnerHTML={{ __html: currentState.svg }}
-    />
+      className="border-line bg-surface overflow-x-auto rounded-lg border p-4"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- Keep generated SVG in an inert image context. */}
+      <img
+        alt=""
+        className="mx-auto h-auto max-w-full"
+        src={currentState.src}
+        onError={() =>
+          setState({ key: renderKey, status: "error", detail: null })
+        }
+      />
+    </div>
   );
 }
 

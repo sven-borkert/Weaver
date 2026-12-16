@@ -16,7 +16,7 @@
   "dependencies": {
     "@weaver/config": "workspace:*",
     "pg": "^8.23.0",
-    "simple-git": "^3.36.0"
+    "simple-git": "^4.3.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"

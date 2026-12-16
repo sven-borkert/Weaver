@@ -488,11 +488,16 @@ src>` can become an image without width and unknown attributes are dropped.
   Chromium by the inlined bundle; a failing diagram prints its source) and
   `crossref` (current title, else stored label) mappings, A4 with page numbers,
   light theme. Limits: `MAX_MARKDOWN_CHARS`, 100 images or 64 MiB of image
-  bytes (`413`), one render at a
-  time per process with four waiting (`503` + `Retry-After`), `WEAVER_PDF_TIMEOUT_MS`
-  (`504`), no Chromium (`503`). Failures emit `document.pdf.failed`.
-  `mermaidBundleSource` reads the bundle by path from the app's `node_modules`
-  (see `weaver-env-deploy`); only a production build shows a break there.
+  bytes (`413`), one render at a time per process with four waiting (`503` +
+  `Retry-After`). Admission includes assembly, with one outstanding export and
+  six requests per rolling minute per account per process (`429` + `Retry-After`).
+  Chromium must run sandboxed. The context blocks network requests and disables
+  JavaScript unless a diagram needs the nonce-authorized Mermaid scripts.
+  `WEAVER_PDF_TIMEOUT_MS` yields `504`, missing Chromium or sandbox yields `503`.
+  Render failures emit `document.pdf.failed`.
+  `mermaidBundleSource` reads `apps/web/generated/mermaid.min.js` from the web app.
+  Keep the local build against the workspace DOMPurify version and the
+  standalone tracing include in sync (see `weaver-env-deploy`).
 
 - A document archive (`createDocumentArchive`) uses the HEAD resolved with
   document identity and path and holds
@@ -511,9 +516,18 @@ src>` can become an image without width and unknown attributes are dropped.
   and removes assets the new body no longer references in the same commit.
   Collisions (same Weaver id, else same title in the target folder,
   case-insensitive) are found client-side in `zip-import.ts` against
-  `folder.tree`; the server never guesses a replace target. The route has no
-  upload rate limit: a folder ZIP sends one request per document, and the
-  shared per-minute upload counter would stall it and block image uploads.
+  `folder.tree`; the server never guesses a replace target. The import route
+  checks Editor access before reserving quota or reading the multipart stream.
+  Busboy enforces the declared and actual body caps, a two-minute read deadline,
+  field and file limits. Supplied images, icons and copied `weaver-image:` assets
+  share the 64 MiB image budget. Each process admits two concurrent imports,
+  at most one per user. Each user has a separate database-backed archive
+  allowance of 1,024 units per minute across web processes. Each request costs
+  one unit per started 512 KiB of the upload and copied references combined.
+  `archiveImportBudget.ts` charges only the extra units for copies and checks
+  free space again for the combined size. Only an explicit pre-write 429 with
+  `X-Weaver-Archive: rate-limited` and `Retry-After` triggers one cancellable
+  retry in `zip-import-upload.ts`. Preserve the same preview revision.
 - Downloads read committed state only. The Markdown download is the blob at
   the path and snapshot SHA `getDocument` resolved, unparsed and
   unchanged. A folder archive pins one `HEAD`, lists its blobs once, and holds
@@ -634,7 +648,8 @@ src>` can become an image without width and unknown attributes are dropped.
   lazy-loads Mermaid and serializes the complete initialize+render operation,
   reasserting strict security, resolved theme, and suppressed library error DOM
   for every diagram; one local accessible component owns errors and late results
-  are ignored.
+  are ignored. Both viewer and PDF display the returned SVG through encoded
+  image URLs so diagram markup stays outside the document DOM.
 - Slugs are unique per project. Auto-suffix collisions after consulting the
   index, worktree, and path history; never overwrite drift and never collide a
   title-only update against its own path/history.

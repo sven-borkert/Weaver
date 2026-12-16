@@ -113,6 +113,14 @@ async function resolveVerifiedCredentialContext(
     );
   }
   const { credential } = verification;
+  if (credential.kind === "oauth" && credential.expiresAtMs <= Date.now()) {
+    rejected("expired", options.credentialPrefix);
+    throw new CoreError(
+      "UNAUTHORIZED",
+      "Invalid bearer credential",
+      options.includeRejectionReason ? { reason: "expired" } : undefined,
+    );
+  }
   const user = await db.user.findUnique({
     where: { id: credential.userId },
     select: {
@@ -162,6 +170,7 @@ async function resolveVerifiedCredentialContext(
       FROM "ApiKey" k
       LEFT JOIN "ApiKeyProject" p ON p."apiKeyId" = k."id"
       WHERE k."id" = ${credential.keyId}::uuid
+        AND (k."expiresAt" IS NULL OR k."expiresAt" > timezone('UTC', now()))
       GROUP BY k."id"
     `);
     if (!policy || policy.enabled === false || policy.referenceId !== user.id) {
@@ -207,6 +216,15 @@ export async function resolveMcpPrincipal(
   input: ResourceRequestInput,
 ): Promise<McpPrincipal> {
   const verification = await verifiers.verifyResourceRequest(input);
+  return resolveVerifiedMcpPrincipal(db, verification, input.url);
+}
+
+/** Re-read live policy without spending another API key use or DPoP proof. */
+export async function resolveVerifiedMcpPrincipal(
+  db: PrismaClient,
+  verification: BearerVerification,
+  resourceUrl: string,
+): Promise<McpPrincipal> {
   const principal = await resolveVerifiedCredentialContext(db, verification, {
     includeRejectionReason: true,
     credentialPrefix: null,
@@ -257,7 +275,7 @@ export async function resolveMcpPrincipal(
         },
       );
     }
-    if (!consent.resources.includes(input.url)) {
+    if (!consent.resources.includes(resourceUrl)) {
       rejected("resource_mismatch", null);
       throw new CoreError(
         "UNAUTHORIZED",

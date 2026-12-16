@@ -3,16 +3,7 @@ import { finalizeArtifactUpload } from "@weaver/core/services/artifacts";
 import { randomUUID } from "node:crypto";
 import { access, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -772,7 +763,11 @@ describe("MCP server over Streamable HTTP (spec §16, §20.3, §26)", () => {
       );
     }
   });
-  beforeAll(async () => {
+  beforeEach(async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    await resetDb();
+    await ensureOAuthResource();
+    await insertOAuthClient();
     const handler = createMcpHttpHandler({
       db: getPrisma(),
       verifiers: createBearerVerifiers(testAuth(), {
@@ -785,17 +780,7 @@ describe("MCP server over Streamable HTTP (spec §16, §20.3, §26)", () => {
     });
     server = await createMcpNodeServer(handler, { port: 0, host: "127.0.0.1" });
     baseUrl = `http://127.0.0.1:${server.port}`;
-  });
-
-  afterAll(async () => {
-    await server.close();
-  });
-
-  beforeEach(async () => {
-    vi.stubEnv("NODE_ENV", "test");
-    await resetDb();
-    await ensureOAuthResource();
-    await insertOAuthClient();
+    return () => server.close();
   });
 
   afterEach(() => {
@@ -3751,6 +3736,10 @@ describe("MCP server over Streamable HTTP (spec §16, §20.3, §26)", () => {
       data: { dpopBoundAccessTokens: true },
     });
     const { user } = await fixture("dpop-prune");
+    const cookie = await sessionCookieFor(user.email);
+    const key = await generateDpopKey();
+    const bound = await obtainDpopBoundToken(cookie, key);
+    // Seed after token issuance, which can independently prune expired verifications.
     const now = Date.now();
     const expiredDpopId = randomUUID();
     const liveDpopId = randomUUID();
@@ -3777,9 +3766,6 @@ describe("MCP server over Streamable HTTP (spec §16, §20.3, §26)", () => {
         },
       ],
     });
-    const cookie = await sessionCookieFor(user.email);
-    const key = await generateDpopKey();
-    const bound = await obtainDpopBoundToken(cookie, key);
     const proof = await dpopProofFor(key, {
       htm: "POST",
       htu: TEST_MCP_RESOURCE,

@@ -114,6 +114,7 @@ describe("createWeaverAuth", () => {
       "delete-consent",
       "end-session",
       "end-session/confirm",
+      "client/rotate-keys",
     ]) {
       expect(auth.options.disabledPaths).toContain(`/oauth2/${path}`);
     }

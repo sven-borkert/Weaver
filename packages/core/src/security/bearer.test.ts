@@ -54,6 +54,7 @@ function fixture(input: {
       credential: {
         kind: "oauth",
         tokenId: "token-1",
+        expiresAtMs: Date.now() + 60_000,
         userId: "u1",
         clientId: "client-1",
         scopes: input.scopes,

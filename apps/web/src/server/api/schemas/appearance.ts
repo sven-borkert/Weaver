@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppearancePatch } from "@weaver/core/appearance/metadata";
-import { assertSafeSegments } from "@weaver/core/documents/paths";
+import { folderPathSchema } from "./folder";
 
 const projectId = z.uuid();
 const item = { projectId, id: z.uuid() };
@@ -12,13 +12,7 @@ export const appearanceTarget = z.discriminatedUnion("kind", [
       projectId,
       kind: z.literal("folder"),
       scope: z.enum(["documents", "tables"]),
-      path: z.array(z.string()).superRefine((path, ctx) => {
-        try {
-          assertSafeSegments(path);
-        } catch {
-          ctx.addIssue({ code: "custom", message: "Invalid folder path" });
-        }
-      }),
+      path: folderPathSchema,
     })
     .strict(),
 ]);

@@ -1,4 +1,3 @@
-import { createLocalAccountIssuer } from "@better-auth/core/db";
 import type { GlobalRole, WeaverAuth } from "./index";
 
 /**
@@ -105,7 +104,6 @@ export function createUserAdministrator(auth: WeaverAuth): UserAdministrator {
         await context.internalAdapter.createAccount({
           userId: input.userId,
           providerId: "credential",
-          issuer: createLocalAccountIssuer("credential"),
           accountId: input.userId,
           password: hashed,
         });

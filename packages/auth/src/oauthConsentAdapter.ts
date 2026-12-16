@@ -1,7 +1,30 @@
 import { tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { getOAuthProviderState } from "@better-auth/oauth-provider";
 import { APIError } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { withUserCredentialLock } from "./userCredentialLock";
+
+// Better Auth matches consent by exact reference. Only new grants need a trigger-assigned ID.
+export async function consentReferenceId({ user }: { user: { id: string } }) {
+  const context = tryGetCurrentAuthEndpointContext()?.context;
+  const state = await getOAuthProviderState();
+  const clientId = new URLSearchParams(state?.query).get("client_id");
+  if (!context || !clientId)
+    throw new APIError("BAD_REQUEST", {
+      message: "Invalid authorization request",
+    });
+  const current = await context.adapter.findOne<{ referenceId: string | null }>(
+    {
+      model: "oauthConsent",
+      where: [
+        { field: "userId", value: user.id },
+        { field: "clientId", value: clientId },
+      ],
+      select: ["referenceId"],
+    },
+  );
+  return current?.referenceId ?? undefined;
+}
 
 type ConsentDatabase = {
   $transaction<T>(
@@ -66,7 +89,15 @@ export function consentGuardedAdapter(
     };
     return {
       ...adapter,
-      create: (input) => guarded(input.model, (target) => target.create(input)),
+      create: (input) =>
+        guarded(input.model, (target) =>
+          target.create(
+            // A revocation may have raced the provider's lookup. Inserts always start a new generation.
+            input.model === "oauthConsent"
+              ? { ...input, data: { ...input.data, referenceId: null } }
+              : input,
+          ),
+        ),
       update: (input) => guarded(input.model, (target) => target.update(input)),
     };
   };

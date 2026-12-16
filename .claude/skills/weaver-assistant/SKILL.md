@@ -494,9 +494,16 @@ Buffer finite legacy SSE responses before audit fallback and admission cleanup,
 so shutdown drains tool execution; reject JSON-RPC batches because audit and
 cancellation state belong to one operation. Keep coverage for both protocol
 eras; GET/DELETE sessions remain unsupported. The gate
-(`packages/mcp/src/gate.ts`) calls `resolveMcpPrincipal`
-(`packages/core/src/security/bearer.ts`), never a second verifier; the SDK
-receives an `AuthInfo` whose `token` is empty. `packages/mcp/src/server.ts`
+(`packages/mcp/src/gate.ts`) verifies the credential once. It calls
+`resolveVerifiedMcpPrincipal` (`packages/core/src/security/bearer.ts`) before
+and after reading the body so a slow upload cannot outlive revocation, key
+permission changes or expiry. Only the refreshed principal reaches the SDK
+in an `AuthInfo` with an empty `token`. Keep the Node adapter streaming
+so admission and authentication finish before the first body read. Both
+`readBody` and the SDK handler use `WEAVER_MCP_MAX_BODY_BYTES`. Set
+`maxToolInputElements` to `MAX_TOOL_INPUT_ELEMENTS` (32,768 array entries
+and object keys combined). The audit paths for rate limits and SDK rejections
+must enforce the same bound before calling Zod. `packages/mcp/src/server.ts`
 builds one `McpServer` per request: `selectMcpTools` applies the
 `X-Weaver-Toolsets` selection (core by default), then the credential's
 capabilities; `search_tools`/`describe_tool`/`call_tool` are always listed and
@@ -537,7 +544,7 @@ ceiling pinned in `toolsets.test.ts`. Admin tools
 must never enter `ASSISTANT_TOOLS`.
 `WIKI_TOOLS` (`find_page`, `inspect_links`, `list_recent_changes`, `get_wiki_guide`) are in `ASSISTANT_TOOLS` (last) and the MCP `wiki` toolset; see `weaver-wiki`.
 The wiki agent's tools are a separate allowlist (`wikiAgentRegistry.ts`), never in `ASSISTANT_TOOLS` or `MCP_TOOLS`. `toAiToolSet` is generic over the tool context so both use it. A read the agent shares is `defineSharedReadTool`.
-The assistant prompt pins now read 43 tools, tool definitions 71,075 B, instructions 3,981 B (floor 89,400 tokens; 88,100 with 70,026 B before the `properties` field on `create_document`/`patch_document` and their proposal tools, `list_documents` filters), after the wiki tools, the guide rule and the LaTeX math rule (+87 B).
+The assistant prompt pins now read 43 tools, tool definitions 71,040 B, instructions 3,981 B (floor 89,300 tokens; 88,100 with 70,026 B before the `properties` field on `create_document`/`patch_document` and their proposal tools, `list_documents` filters), after the wiki tools, the guide rule and the LaTeX math rule (+87 B).
 The admin read surface includes ingestion inspection
 (`ingestionInspection.ts` → `list_ingestion_batches`, `list_ingestion_files`,
 `get_ingestion_file`); draft markdown is clamped to the tool output budget.

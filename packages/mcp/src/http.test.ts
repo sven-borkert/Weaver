@@ -138,18 +138,23 @@ function fakeVerifiers(): BearerVerifiers {
             credential: {
               kind: "oauth",
               tokenId: "t1",
+              expiresAtMs: Date.now() + 60_000,
               userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
               clientId: "client-1",
               scopes: ["content:read"],
               authorizationId: null,
             },
           };
-        if (header === "Bearer mcp-only-token")
+        if (
+          header === "Bearer mcp-only-token" ||
+          (header === "DPoP valid" && input.dpopProofJwt === "proof")
+        )
           return {
             ok: true,
             credential: {
               kind: "oauth",
               tokenId: "t2",
+              expiresAtMs: Date.now() + 60_000,
               userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
               clientId: "client-1",
               scopes: ["mcp:use"],
@@ -309,7 +314,7 @@ describe("MCP HTTP pipeline (spec §26.2 item 8)", () => {
     await h.close();
   });
 
-  it("rejects GET/DELETE, non-JSON bodies, and oversized bodies before authentication", async () => {
+  it("rejects GET/DELETE and non-JSON bodies before authentication", async () => {
     const h = handler();
     const get = await h.fetch(new Request("http://127.0.0.1:3200/mcp"));
     expect(get.status).toBe(405);
@@ -323,10 +328,90 @@ describe("MCP HTTP pipeline (spec §26.2 item 8)", () => {
     ).toBe(405);
     const text = await h.fetch(post("{}", { "content-type": "text/plain" }));
     expect(text.status).toBe(415);
-    const big = await h.fetch(
-      post({ pad: "x".repeat(2_000) }, discoverHeaders),
-    );
-    expect(big.status).toBe(413);
+    await h.close();
+  });
+
+  it.each(["", "Bearer invalid"])(
+    "authenticates %j without reading the body",
+    async (authorization) => {
+      const h = handler();
+      const request = post(
+        { pad: "x".repeat(2_000) },
+        { ...discoverHeaders, authorization },
+      );
+      const reader = vi.spyOn(request.body!, "getReader");
+      expect((await h.fetch(request)).status).toBe(401);
+      expect(reader).not.toHaveBeenCalled();
+      await h.close();
+    },
+  );
+
+  it.each([
+    ["key revocation", "Bearer wvr_good", 401],
+    ["consent revocation", "DPoP valid", 401],
+    ["token expiry", "DPoP valid", 401],
+  ] as const)(
+    "rechecks %s during upload without verifying twice",
+    async (change, authorization, status) => {
+      const db = fakeDb();
+      const verifiers = fakeVerifiers();
+      const verify = vi.spyOn(verifiers, "verifyResourceRequest");
+      const h = createMcpHttpHandler({
+        db,
+        verifiers,
+        config,
+        log: () => undefined,
+      });
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            expect(verify).toHaveBeenCalledOnce();
+            if (change === "key revocation") {
+              vi.spyOn(db, "$queryRaw").mockResolvedValue([]);
+            } else if (change === "consent revocation") {
+              vi.spyOn(db.oauthConsent, "findFirst").mockResolvedValue(null);
+            } else {
+              vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+            }
+            controller.enqueue(
+              new TextEncoder().encode(JSON.stringify(discover)),
+            );
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const request = new Request(config.resourceUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...discoverHeaders,
+          authorization,
+          ...(authorization.startsWith("DPoP ") ? { dpop: "proof" } : {}),
+        },
+        body,
+        duplex: "half",
+      } as RequestInit & { duplex: "half" });
+      try {
+        expect((await h.fetch(request)).status).toBe(status);
+        expect(verify).toHaveBeenCalledOnce();
+      } finally {
+        await h.close();
+      }
+    },
+  );
+
+  it("rejects an oversized declared length without reading the body", async () => {
+    const h = handler();
+    const request = post(discover, {
+      ...discoverHeaders,
+      authorization: "Bearer wvr_good",
+      "content-length": String(config.maxBodyBytes + 1),
+    });
+    const reader = vi.spyOn(request.body!, "getReader");
+    expect((await h.fetch(request)).status).toBe(413);
+    expect(reader).not.toHaveBeenCalled();
+    await h.close();
   });
 
   it("stops reading a streamed body without Content-Length once the byte cap is exceeded", async () => {
@@ -350,6 +435,7 @@ describe("MCP HTTP pipeline (spec §26.2 item 8)", () => {
       headers: {
         "content-type": "application/json",
         ...discoverHeaders,
+        authorization: "Bearer wvr_good",
       },
       body: stream,
       duplex: "half",
@@ -1772,6 +1858,28 @@ describe("MCP toolsets and meta-tools", () => {
     ).toMatchObject({ readOnlyHint: false, destructiveHint: true });
   });
 
+  it("uses the current key permissions when a write grant is removed during upload", async () => {
+    const db = fakeDb();
+    const policy = vi.spyOn(db, "$queryRaw").mockResolvedValueOnce([
+      {
+        permissions: JSON.stringify({ content: ["read", "write"] }),
+        enabled: true,
+        referenceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        projectIds: [],
+      },
+    ]);
+    const h = handler({ db });
+    try {
+      expect((await listed(h)).map((tool) => tool.name)).toEqual([
+        ...CORE_READ,
+        ...META,
+      ]);
+      expect(policy).toHaveBeenCalledTimes(2);
+    } finally {
+      await h.close();
+    }
+  });
+
   it("adds the toolsets named in X-Weaver-Toolsets, ignores unknown names and never widens capabilities", async () => {
     const names = (
       await listed(handler(), { "x-weaver-toolsets": " Tables , bogus, admin" })
@@ -1868,6 +1976,51 @@ describe("MCP toolsets and meta-tools", () => {
     expect(admin.isError).toBeFalsy();
     expect(admin.structuredContent.tools).toEqual([]);
   });
+
+  it.each(["read_document", "call_tool"])(
+    "bounds %s before tool validation and both audit paths",
+    async (name) => {
+      const contract = mcpToolByName("read_document")!;
+      const validate = vi.spyOn(contract.inputSchema, "safeParseAsync");
+      const db = fakeDb();
+      const h = handler({
+        db,
+        config: { ...config, maxBodyBytes: 1_048_576, rateLimitPerMinute: 1 },
+      });
+      const args = { items: Array.from({ length: 16_384 }, () => ({ n: 0 })) };
+      const input =
+        name === "call_tool" ? { name: contract.name, arguments: args } : args;
+      try {
+        expect(await callTool(h, name, input, 10)).toMatchObject({
+          isError: true,
+          structuredContent: { error: { code: "BAD_REQUEST" } },
+        });
+        const limited = await h.fetch(
+          post(
+            {
+              jsonrpc: "2.0",
+              id: 11,
+              method: "tools/call",
+              params: { name, arguments: input, _meta: ENVELOPE },
+            },
+            {
+              "mcp-protocol-version": "2026-07-28",
+              "mcp-method": "tools/call",
+              "mcp-name": name,
+              authorization: "Bearer wvr_good",
+            },
+          ),
+        );
+        expect(limited.status).toBe(429);
+        expect(validate).not.toHaveBeenCalled();
+        expect(
+          db.auditCreate.mock.calls.map(([{ data }]) => data.errorCode),
+        ).toEqual(["BAD_REQUEST", "RATE_LIMITED"]);
+      } finally {
+        await h.close();
+      }
+    },
+  );
 
   it("audits and stabilizes a meta-tool call whose arguments the SDK rejects", async () => {
     const db = fakeDb();
