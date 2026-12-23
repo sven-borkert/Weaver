@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { toolFilterSchema } from "@weaver/core/externalMcp/schema";
 import { externalToolState } from "@weaver/core/externalMcp/toolState";
+import { zUuid } from "@weaver/core/security/uuid";
 import { encodePageCursor } from "@weaver/core/services/adminPaging";
 import {
   getExternalConnection,
@@ -63,7 +64,7 @@ export const getExternalConnectionTool = defineTool({
     "One of your MCP connections with its tool count and a preview of its first tools. Use list_external_tools for the full catalog.",
   kind: "read",
   capability: "external:manage",
-  inputSchema: z.object({ id: z.uuid() }),
+  inputSchema: z.object({ id: zUuid() }),
   async execute(input, ctx) {
     const { tools, ...connection } = await getExternalConnection(
       ctx.db,
@@ -108,7 +109,7 @@ export const getExternalToolTool = defineTool({
     "One external tool with its discovered input schema and support status.",
   kind: "read",
   capability: "external:manage",
-  inputSchema: z.object({ toolId: z.uuid() }),
+  inputSchema: z.object({ toolId: zUuid() }),
   async execute(input, ctx) {
     const tool = await getExternalTool(ctx.db, ctx.actor, input.toolId);
     const definition = tool.discoveredDefinition as {

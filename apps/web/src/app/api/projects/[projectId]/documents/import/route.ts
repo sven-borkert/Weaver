@@ -1,7 +1,7 @@
 import { statfs } from "node:fs/promises";
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
 import { reserveUpload } from "@weaver/core/ingestion/uploadReservations";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
@@ -40,8 +40,8 @@ export async function POST(
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
   if (!sameOrigin(req)) return problem(403, "same-origin request required");
-  const { projectId } = await ctx.params;
-  if (!UUID_RE.test(projectId)) return problem(404, "not found");
+  const projectId = parseUuid((await ctx.params).projectId);
+  if (!projectId) return problem(404, "not found");
   const length = req.headers.get("content-length");
   if (!length || !/^\d+$/.test(length))
     return problem(411, "content-length is required");

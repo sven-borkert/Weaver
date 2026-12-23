@@ -7,6 +7,7 @@ import {
   type KnowledgeGenerationDocumentRow,
   type KnowledgeGenerationRow,
 } from "@weaver/core/services/knowledgeInspection";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   MAX_TOOL_OUTPUT_CHARS,
   ToolError,
@@ -62,7 +63,7 @@ export const listKnowledgeGenerationsTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     status: z.enum(generationStatuses).optional(),
     ...listInput,
   }),
@@ -85,8 +86,8 @@ export const listGenerationDocumentsTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    generationId: z.uuid(),
+    projectId: zUuid(),
+    generationId: zUuid(),
     status: z.enum(documentStatuses).optional(),
     ...listInput,
   }),
@@ -108,7 +109,7 @@ export const getKnowledgeStatusTool = defineTool({
     "Knowledge readiness, current generations, queue counts, and recent safe failures for one project.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ projectId: z.uuid() }),
+  inputSchema: z.object({ projectId: zUuid() }),
   async execute(input, ctx) {
     requireScope(ctx, input.projectId);
     const status = await getKnowledgeStatus(

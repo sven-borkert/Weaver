@@ -7,6 +7,7 @@ import {
   listScheduledTasksForInspection,
   listScheduledTaskRunsForInspection,
 } from "@weaver/core/services/scheduledTaskInspection";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   MAX_TOOL_OUTPUT_CHARS,
   ToolError,
@@ -96,8 +97,8 @@ export const listScheduledTasksTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    ownerId: z.uuid().optional(),
+    projectId: zUuid(),
+    ownerId: zUuid().optional(),
     status: z.enum(["active", "paused"]).optional(),
     order: z.enum(["oldest", "newest"]).optional(),
     ...listInput,
@@ -120,8 +121,8 @@ export const getScheduledTaskTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    taskId: z.uuid(),
+    projectId: zUuid(),
+    taskId: zUuid(),
     ...detailInput,
   }),
   async execute(input, ctx) {
@@ -143,8 +144,8 @@ export const listScheduledTaskRunsTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    taskId: z.uuid(),
+    projectId: zUuid(),
+    taskId: zUuid(),
     status: z
       .enum(["queued", "running", "succeeded", "failed", "skipped"])
       .optional(),
@@ -170,8 +171,8 @@ export const getScheduledTaskRunTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    runId: z.uuid(),
+    projectId: zUuid(),
+    runId: zUuid(),
     ...detailInput,
   }),
   async execute(input, ctx) {

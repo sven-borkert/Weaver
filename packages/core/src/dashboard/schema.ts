@@ -7,6 +7,7 @@ import type {
 } from "../jobs/backgroundWorkSchema";
 import type { DocumentKind } from "../documents/kinds";
 import type { ProjectRoleName } from "../roles";
+import { zUuid } from "../security/uuid";
 
 export const DASHBOARD_LIMITS = {
   contentActivityDays: 30,
@@ -42,7 +43,7 @@ const contentKind = z.enum(["document", "table"]);
 export const activityInput = z
   .object({
     audience: z.enum(["mine", "projects"]).default("mine"),
-    projectId: z.uuid().optional(),
+    projectId: zUuid().optional(),
     view: z.enum(["all", "others", "results"]).default("all"),
     limit: z.number().int().min(1).max(50).default(20),
     cursor: z.string().min(1).max(2000).optional(),
@@ -55,21 +56,21 @@ export const activityInput = z
 
 export const recentContentInput = z
   .object({
-    projectId: z.uuid().optional(),
+    projectId: zUuid().optional(),
     limit: z.number().int().min(1).max(20).default(8),
   })
   .strict();
 
-export const projectOverviewInput = z.object({ projectId: z.uuid() }).strict();
+export const projectOverviewInput = z.object({ projectId: zUuid() }).strict();
 
 export const reportsInput = z
-  .object({ projectId: z.uuid().optional() })
+  .object({ projectId: zUuid().optional() })
   .strict()
   .optional();
 
 export const pinCandidatesInput = z
   .object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     kind: contentKind.optional(),
     search: z.string().max(200).optional(),
   })
@@ -77,14 +78,14 @@ export const pinCandidatesInput = z
 
 export const pinContentInput = z
   .object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     kind: contentKind,
-    resourceId: z.uuid(),
+    resourceId: zUuid(),
   })
   .strict();
 
 export const unpinContentInput = z
-  .object({ projectId: z.uuid(), pinId: z.uuid() })
+  .object({ projectId: zUuid(), pinId: zUuid() })
   .strict();
 
 export type ContentKind = "document" | "table";

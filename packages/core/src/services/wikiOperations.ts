@@ -8,6 +8,7 @@ import { parseDocumentFile } from "../documents/frontmatter";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
 import { CoreError } from "../errors";
 import { createWikiAgentSecurityContext } from "../security/context";
+import { zUuid } from "../security/uuid";
 import { wikiAgentContentAuthor } from "./contentAuthor";
 import {
   applyDocumentCreate,
@@ -63,7 +64,7 @@ export type WikiWriteGuards = {
 
 const sourceRefSchema = z.strictObject({
   kind: z.enum(["document", "table"]),
-  id: z.uuid(),
+  id: zUuid(),
 });
 
 // Strict: no title on a patch and no author metadata, structurally.
@@ -71,7 +72,7 @@ const sourceRefSchema = z.strictObject({
 export const wikiOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("document.create"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     folderPath,
     title,
     markdown: z.string().max(MAX_MARKDOWN_CHARS),
@@ -80,8 +81,8 @@ export const wikiOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("document.patch"),
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     baseCommitSha: sha,
     actions: z.array(patchActionSchema).max(50),
     properties: wikiPagePropertiesToolSchema.optional(),
@@ -90,7 +91,7 @@ export const wikiOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("content.lifecycle"),
     action: z.literal("folder_create"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     parentPath: folderPath,
     name: z.string().trim().min(1).max(80),
   }),

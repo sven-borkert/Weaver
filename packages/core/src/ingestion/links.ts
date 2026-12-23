@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_DOCUMENT_SECTION_ANCHOR_CHARACTERS } from "../knowledge/sectionAnchors";
+import { zUuid } from "../security/uuid";
 
 export const MAX_PROPOSED_LINKS = 10;
 export const MAX_LINK_QUERIES = 5;
@@ -10,7 +11,7 @@ const MAX_QUERY_WORDS = 12;
 const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}-]{3,}/gu;
 
 export const proposedLinkSchema = z.object({
-  documentId: z.uuid(),
+  documentId: zUuid(),
   title: z.string().max(200),
   anchor: z
     .string()

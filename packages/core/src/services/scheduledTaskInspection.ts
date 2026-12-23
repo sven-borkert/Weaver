@@ -14,6 +14,7 @@ import {
   assertSystemAdmin,
   type UserSecurityContext,
 } from "../security/context";
+import { zUuid } from "../security/uuid";
 import {
   clampLimit,
   decodeTimestampIdPageCursor,
@@ -101,7 +102,7 @@ function taskProjectIds(task: {
 }
 
 const contextProjectsSchema = z.object({
-  projects: z.array(z.object({ projectId: z.uuid() })).optional(),
+  projects: z.array(z.object({ projectId: zUuid() })).optional(),
 });
 
 export async function listScheduledTasksForInspection(
@@ -277,7 +278,7 @@ export async function getScheduledTaskRunForInspection(
   const heads =
     run.projectHeads === null
       ? {}
-      : z.record(z.uuid(), z.string()).parse(run.projectHeads);
+      : z.record(zUuid(), z.string()).parse(run.projectHeads);
   const context =
     run.contextSummary === null
       ? []

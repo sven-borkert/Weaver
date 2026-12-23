@@ -17,6 +17,7 @@ import {
 } from "@weaver/core/services/aiUsageQueries";
 import { encodePageCursor } from "@weaver/core/services/adminPaging";
 import { listMcpAuditEvents } from "@weaver/core/services/mcpAuditQueries";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   MAX_TOOL_OUTPUT_CHARS,
   ToolError,
@@ -63,8 +64,8 @@ export const listQueueJobsTool = defineTool({
     name: z.string().max(80).optional(),
     state: z.enum(QUEUE_JOB_STATES).optional(),
     since: isoDate.optional(),
-    generationId: z.uuid().optional(),
-    runId: z.uuid().optional(),
+    generationId: zUuid().optional(),
+    runId: zUuid().optional(),
     ...listInput,
   }),
   async execute(input, ctx) {
@@ -83,7 +84,7 @@ export const getQueueJobTool = defineTool({
   description: "One pg-boss job by id with safe payload and error metadata.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ id: z.uuid() }),
+  inputSchema: z.object({ id: zUuid() }),
   async execute(input, ctx) {
     const job = await getQueueJob(ctx.db, ctx.actor, input.id);
     if (!job) throw new ToolError("NOT_FOUND", "not found or not accessible");
@@ -139,10 +140,10 @@ export const listAiUsageTool = defineTool({
     outcome: z.enum(usageOutcomes).optional(),
     operation: z.string().max(80).optional(),
     model: z.string().max(200).optional(),
-    connectionId: z.uuid().optional(),
-    projectId: z.uuid().optional(),
+    connectionId: zUuid().optional(),
+    projectId: zUuid().optional(),
     jobId: z.string().max(64).optional(),
-    runId: z.uuid().optional(),
+    runId: zUuid().optional(),
     ...listInput,
   }),
   async execute(input, ctx) {
@@ -196,7 +197,7 @@ export const listMcpAuditEventsTool = defineTool({
   capability: "system:admin",
   inputSchema: z.object({
     since: isoDate.optional(),
-    userId: z.uuid().optional(),
+    userId: zUuid().optional(),
     outcome: z.enum(["ok", "error", "denied"]).optional(),
     name: z.string().max(500).optional(),
     ...listInput,

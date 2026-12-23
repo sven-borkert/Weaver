@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { CoreError } from "../errors";
+import { zUuid } from "../security/uuid";
 
 export const CONTENT_CURSOR_KINDS = [
   "document",
@@ -17,8 +18,8 @@ const cursorSchema = z
   .object({
     v: z.literal(1),
     kind: z.enum(CONTENT_CURSOR_KINDS),
-    projectId: z.uuid(),
-    resourceId: z.uuid(),
+    projectId: zUuid(),
+    resourceId: zUuid(),
     snapshotCommitSha: z.string().regex(/^[0-9a-f]{40}$/),
     query: z.string().regex(/^[0-9a-f]{64}$/),
     position: z.number().int().min(0),

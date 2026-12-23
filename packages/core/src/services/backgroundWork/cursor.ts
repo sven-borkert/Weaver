@@ -7,11 +7,12 @@ import {
   backgroundWorkListInput,
   type BackgroundWorkListInput,
 } from "../../jobs/backgroundWorkSchema";
+import { zUuid } from "../../security/uuid";
 
 const cursorSchema = z
   .object({
     version: z.literal(1),
-    actorId: z.uuid(),
+    actorId: zUuid(),
     filters: z.string().max(1000),
     asOf: z.iso.datetime(),
     windowStart: z.iso.datetime(),
@@ -19,7 +20,7 @@ const cursorSchema = z
       .object({
         sortAt: z.iso.datetime(),
         kind: z.enum(BACKGROUND_WORK_KINDS),
-        id: z.uuid(),
+        id: zUuid(),
       })
       .strict(),
   })

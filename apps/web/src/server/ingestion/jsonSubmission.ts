@@ -11,6 +11,7 @@ import {
   isAllowedMimeType,
   normalizeMimeType,
 } from "@weaver/core/ingestion/mimeTypes";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   normalizedLabel,
   validateUploadFileName,
@@ -26,9 +27,9 @@ const JSON_OVERHEAD_BYTES = 4_096;
 const SNIFF_BYTES = 16;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
-const projectSchema = z.object({ projectId: z.uuid() });
+const projectSchema = z.object({ projectId: zUuid() });
 const submissionSchema = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   fileName: z.string().min(1).max(255),
   contentType: z.string().min(1).max(128),
   label: z.string().max(200).optional(),

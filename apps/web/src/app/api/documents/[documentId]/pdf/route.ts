@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
 import { isCoreError } from "@weaver/core/errors";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 
 import { attachmentDisposition } from "~/lib/http/contentDisposition";
@@ -54,10 +54,9 @@ export async function GET(
   const user = await getSessionUser(req.headers);
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
-  const { documentId } = await ctx.params;
-  const projectId = new URL(req.url).searchParams.get("projectId") ?? "";
-  if (!UUID_RE.test(documentId) || !UUID_RE.test(projectId))
-    return problem(404, "not found");
+  const documentId = parseUuid((await ctx.params).documentId);
+  const projectId = parseUuid(new URL(req.url).searchParams.get("projectId"));
+  if (!documentId || !projectId) return problem(404, "not found");
   const actor = createSessionSecurityContext({
     userId: user.id,
     globalRole: user.role,

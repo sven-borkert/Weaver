@@ -1,4 +1,5 @@
 import { listContentFolders } from "@weaver/core/services/folders";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -14,7 +15,7 @@ export const listContentFoldersTool = defineSharedReadTool({
   description:
     "List a project's folders for documents or tables at one pinned project revision. Returns baseProjectCommitSha, which content_lifecycle requires for every folder action.",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     resourceType: z.enum(["document", "table"]).optional(),
   }),
   async execute(input, ctx) {

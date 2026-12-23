@@ -1,5 +1,6 @@
 import { CoreError } from "@weaver/core/errors";
 import type { ChangeSummaryView } from "@weaver/core/documents/changeSummaryMessage";
+import { zUuid } from "@weaver/core/security/uuid";
 import { listDeletedContent } from "@weaver/core/services/contentRecovery";
 import { getDiff, getHistory } from "@weaver/core/services/documents";
 import { getTableDiff, getTableHistory } from "@weaver/core/services/tables";
@@ -50,10 +51,10 @@ export const contentHistoryTool = defineSharedReadTool({
   description:
     "Read a resource's history at a pinned revision. mode=versions lists commits for one document or table; mode=diff compares two of its revisions; mode=deleted lists recoverable deleted documents and tables across the project. Pass the sourceSha and deletedAtSha from a deleted item to restore_content.",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     mode: z.enum(["versions", "diff", "deleted"]),
     resourceType: z.enum(["document", "table"]).optional(),
-    resourceId: z.uuid().optional(),
+    resourceId: zUuid().optional(),
     fromSha: z
       .string()
       .regex(/^[0-9a-f]{40}$/)

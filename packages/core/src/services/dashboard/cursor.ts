@@ -7,11 +7,12 @@ import {
   activityInput,
   type ActivityInput,
 } from "../../dashboard/schema";
+import { zUuid } from "../../security/uuid";
 
 const cursorSchema = z
   .object({
     version: z.literal(1),
-    actorId: z.uuid(),
+    actorId: zUuid(),
     filters: z.string().max(1000),
     asOf: z.iso.datetime(),
     workWindowStart: z.iso.datetime(),
@@ -20,7 +21,7 @@ const cursorSchema = z
       .object({
         sortAt: z.iso.datetime(),
         source: z.enum(ACTIVITY_SOURCES),
-        id: z.uuid(),
+        id: zUuid(),
       })
       .strict(),
   })

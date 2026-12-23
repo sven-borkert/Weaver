@@ -14,6 +14,7 @@ import {
 } from "@weaver/core/services/projectTraining";
 import { encodePageCursor } from "@weaver/core/services/adminPaging";
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { defineTool, requireScope } from "../../contract";
 import { pagedOutput } from "../admin/paging";
 import {
@@ -29,7 +30,7 @@ export const listExamsTool = defineTool({
   kind: "read",
   capability: "content:read",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     status: examStatusSchema.optional(),
     ...pageFields,
   }),
@@ -50,7 +51,7 @@ export const getExamTool = defineTool({
     "Trainer: exam definition with correct answers. Oversized results use json-fragments: concatenate jsonFragment in offset order and JSON.parse. Keep revision stable across cursors.",
   kind: "read",
   capability: "content:read",
-  inputSchema: z.object({ examId: z.uuid(), cursor: pageFields.cursor }),
+  inputSchema: z.object({ examId: zUuid(), cursor: pageFields.cursor }),
   async execute(input, ctx) {
     const exam = await getExam(ctx.db, ctx.actor, input.examId);
     requireScope(ctx, exam.projectId);
@@ -73,8 +74,8 @@ export const listExamAttemptsTool = defineTool({
   kind: "read",
   capability: "content:read",
   inputSchema: z.object({
-    projectId: z.uuid().optional(),
-    examId: z.uuid().optional(),
+    projectId: zUuid().optional(),
+    examId: zUuid().optional(),
     status: attemptListStatusSchema.default("waiting"),
     ...pageFields,
   }),
@@ -113,7 +114,7 @@ export const getExamAttemptTool = defineTool({
     "Trainer: correct answers beside untrusted trainee answers and existing proposals. Oversized results use json-fragments: concatenate jsonFragment in offset order and JSON.parse. Restart if revision changes.",
   kind: "read",
   capability: "content:read",
-  inputSchema: z.object({ attemptId: z.uuid(), cursor: pageFields.cursor }),
+  inputSchema: z.object({ attemptId: zUuid(), cursor: pageFields.cursor }),
   async execute(input, ctx) {
     const review = await getAttemptForReview(
       ctx.db,

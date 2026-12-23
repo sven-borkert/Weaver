@@ -9,6 +9,7 @@ import {
   type ExamDefinitionInput,
 } from "../exams/schema";
 import type { UserSecurityContext } from "../security/context";
+import { zUuid } from "../security/uuid";
 import {
   createExamInTx,
   loadExamDetailInTx,
@@ -24,14 +25,14 @@ import { assertTrainer } from "./projectTraining";
 export const examProposalOperationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("exam.create"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     status: z.enum(["draft", "published"]).optional(),
     definition: examDefinitionInputSchema,
   }),
   z.object({
     kind: z.literal("exam.update"),
-    projectId: z.uuid(),
-    examId: z.uuid(),
+    projectId: zUuid(),
+    examId: zUuid(),
     expectedRevision: z.number().int().positive(),
     status: examStatusSchema.optional(),
     definition: z.object({

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zUuid } from "../security/uuid";
 
 export const BACKGROUND_WORK_KINDS = [
   "task",
@@ -59,7 +60,7 @@ export type WorkDestination =
 export const workReferenceSchema = z
   .object({
     kind: z.enum(PERSONAL_WORK_KINDS),
-    id: z.uuid(),
+    id: zUuid(),
     revision: z.string().regex(/^[a-f0-9]{32}$/),
   })
   .strict();
@@ -67,7 +68,7 @@ export type WorkReference = z.infer<typeof workReferenceSchema>;
 export const backgroundWorkListInput = z
   .object({
     audience: z.enum(["mine", "projects"]).default("mine"),
-    projectId: z.uuid().optional(),
+    projectId: zUuid().optional(),
     kind: z.enum(BACKGROUND_WORK_KINDS).optional(),
     view: z.enum(["active", "recent", "all"]).default("all"),
     state: z.enum(BACKGROUND_WORK_STATES).optional(),

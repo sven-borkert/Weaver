@@ -27,6 +27,7 @@ import {
   type SecurityContext,
   type UserSecurityContext,
 } from "../../security/context";
+import { zUuid } from "../../security/uuid";
 import { assertProjectRole, notDeleted } from "../projectAccess";
 import {
   requireOwnedConversation,
@@ -78,7 +79,7 @@ async function assertPrincipal(
     if (!hasCapability(actor, "assistant:use"))
       throw new CoreError("FORBIDDEN");
   } else if (actor.authenticationMethod === "task") {
-    const id = z.uuid().safeParse(actor.credentialId.replace(/^task-run:/, ""));
+    const id = zUuid().safeParse(actor.credentialId.replace(/^task-run:/, ""));
     if (!actor.credentialId.startsWith("task-run:") || !id.success)
       throw new CoreError("NOT_FOUND");
     const run = await deps.db.scheduledTaskRun.findFirst({

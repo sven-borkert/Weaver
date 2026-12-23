@@ -10,6 +10,7 @@ import { withExamOperation } from "@weaver/core/services/examOperations";
 import { assertTrainer } from "@weaver/core/services/projectTraining";
 import { hasCapability } from "@weaver/core/security/context";
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { defineTool, requireScope, type ToolContext } from "../../contract";
 import {
   examQuestionCreateInput,
@@ -34,7 +35,7 @@ export const createExamTool = defineTool({
   kind: "write",
   capability: "content:write",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     idempotencyKey,
     ...fields,
     status: z.enum(["draft", "published"]).optional(),
@@ -77,7 +78,7 @@ export const updateExamTool = defineTool({
   kind: "write",
   capability: "content:write",
   inputSchema: z.object({
-    examId: z.uuid(),
+    examId: zUuid(),
     idempotencyKey,
     expectedRevision: revision,
     title: fields.title.optional(),
@@ -137,7 +138,7 @@ export const gradeExamAttemptTool = defineTool({
   kind: "write",
   capability: "content:write",
   inputSchema: z.object({
-    attemptId: z.uuid(),
+    attemptId: zUuid(),
     idempotencyKey,
     expectedRevision: revision,
     grades: z.array(examGradeEntrySchema).max(100),

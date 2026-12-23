@@ -1,4 +1,5 @@
 import { hasCapability } from "@weaver/core/security/context";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   contentOperationSchema,
   rowChangesSchema,
@@ -154,8 +155,8 @@ export const updateTableSchemaTool = defineTool({
   capability: "content:write",
   description: "Add, rename, or remove table columns directly.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     baseCommitSha: sha,
     changes: z.array(schemaChangeSchema).min(1).max(100),
     idempotencyKey,
@@ -179,8 +180,8 @@ export const updateTableRowsTool = defineTool({
     "Insert, update (by row id, cells merged), or delete table rows directly.",
   inputSchema: z
     .object({
-      projectId: z.uuid(),
-      tableId: z.uuid(),
+      projectId: zUuid(),
+      tableId: zUuid(),
       baseCommitSha: sha,
       idempotencyKey,
       summary,

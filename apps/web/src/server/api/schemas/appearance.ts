@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { AppearancePatch } from "@weaver/core/appearance/metadata";
+import { zUuid } from "@weaver/core/security/uuid";
 import { folderPathSchema } from "./folder";
 
-const projectId = z.uuid();
-const item = { projectId, id: z.uuid() };
+const projectId = zUuid();
+const item = { projectId, id: zUuid() };
 export const appearanceTarget = z.discriminatedUnion("kind", [
   z.object({ ...item, kind: z.literal("document") }).strict(),
   z.object({ ...item, kind: z.literal("table") }).strict(),

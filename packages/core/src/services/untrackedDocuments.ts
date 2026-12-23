@@ -223,7 +223,7 @@ export async function moveUntrackedPrefix(
 
 /** Serializes every write to a project's untracked content. */
 export async function lockUntracked(tx: Tx, projectId: string): Promise<void> {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`weaver:untracked:${projectId}`}, 0))::text`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`weaver:untracked:${projectId.toLowerCase()}`}, 0))::text`;
 }
 
 /**

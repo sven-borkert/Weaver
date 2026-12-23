@@ -3,6 +3,7 @@ import {
   getDocumentAtSnapshot,
   listDocuments,
 } from "@weaver/core/services/documents";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -28,7 +29,7 @@ export const listDocumentsTool = defineSharedReadTool({
   description:
     "List documents in a project (paged, optional folder, title search, type and tag filters; includeSummary adds each page's summary) with their created/updated time, author and review due date. Returns ids for read_document, which resolves the current commit revision. If truncated is true, lower pageSize and page through the rest.",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     folderPath: z.array(z.string()).max(10).optional(),
     search: z.string().max(200).optional(),
     type: z.string().max(40).optional(),
@@ -93,8 +94,8 @@ export const readDocumentTool = defineSharedReadTool({
   description:
     "Reads a document's body at one snapshot: Markdown for a Markdown document, the source text for a Python file (kind tells which), with its metadata (created, createdBy, updated, updatedBy) and review status. Returns snapshotCommitSha (project) and baseCommitSha (this revision; alias commitSha) — cite it and use it as propose_document_edit's base. Chunked: nextCursor continues at the same snapshot; atCommitSha reads an earlier one.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     atCommitSha: atCommitShaInput,
     cursor: cursorInput,
     offset: z

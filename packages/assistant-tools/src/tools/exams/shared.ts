@@ -5,6 +5,7 @@ import {
   examQuestionInputSchema,
 } from "@weaver/core/exams/schema";
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -26,8 +27,7 @@ export const examQuestionCreateInput = examQuestionToolInput
       .optional(),
   });
 export const examQuestionUpdateInput = examQuestionToolInput.extend({
-  id: z
-    .uuid()
+  id: zUuid()
     .optional()
     .describe("Keep a question: its id from get_exam. Omit for a new one."),
 });

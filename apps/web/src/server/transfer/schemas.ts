@@ -5,6 +5,7 @@ import {
 import { wikiPagePropertiesToolSchema } from "@weaver/core/wiki/properties";
 import { z } from "zod";
 import { documentTitleSchema } from "@weaver/core/documents/title";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   TRANSFER_IMAGE_NAME_RE,
   TRANSFER_MAX_IMAGES,
@@ -49,7 +50,7 @@ const transferProperties = wikiPagePropertiesToolSchema.optional();
 export const transferDocumentInput = z.object({
   ...appearanceFields,
   properties: transferProperties,
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   title: documentTitleSchema,
   markdown: z.string(),
@@ -67,7 +68,7 @@ export const transferDocumentInput = z.object({
 
 export const transferTableInput = z.object({
   ...appearanceFields,
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   title: documentTitleSchema,
   columns: tableColumnsSchema,

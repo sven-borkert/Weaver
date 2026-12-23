@@ -3,6 +3,7 @@ import {
   MAX_EMBEDDING_DIMENSIONS,
   MAX_PROVIDER_MODEL_ID_LENGTH,
 } from "../ai/validation";
+import { zUuid } from "../security/uuid";
 import { z } from "zod";
 
 export const llmProviderTypes = [
@@ -38,10 +39,10 @@ export const activeLlmPurposes = [
   "wiki",
 ] as const;
 
-export const connectionIdInput = z.object({ connectionId: z.uuid() });
-export const modelIdInput = z.object({ modelId: z.uuid() });
+export const connectionIdInput = z.object({ connectionId: zUuid() });
+export const modelIdInput = z.object({ modelId: zUuid() });
 export const listOpenRouterUpstreamProvidersInput = z.object({
-  connectionId: z.uuid(),
+  connectionId: zUuid(),
   providerModelId: z.string().trim().min(1).max(MAX_PROVIDER_MODEL_ID_LENGTH),
 });
 
@@ -62,7 +63,7 @@ export const createLlmConnectionInput = z.object({
 });
 
 export const updateLlmConnectionInput = z.object({
-  connectionId: z.uuid(),
+  connectionId: zUuid(),
   name: z.string().trim().min(1).max(MAX_LLM_NAME_LENGTH).optional(),
   endpoint: z.string().trim().max(2048).nullish(),
   credential: z
@@ -109,10 +110,10 @@ const modelFields = {
   currency: z.string().trim().max(8).nullish(),
 };
 export const createLlmModelInput = z.object({
-  connectionId: z.uuid(),
+  connectionId: zUuid(),
   ...modelFields,
 });
-export const updateLlmModelInput = z.object({ modelId: z.uuid() }).extend(
+export const updateLlmModelInput = z.object({ modelId: zUuid() }).extend(
   Object.fromEntries(
     Object.entries(modelFields).map(([key, schema]) => [
       key,
@@ -123,7 +124,7 @@ export const updateLlmModelInput = z.object({ modelId: z.uuid() }).extend(
   },
 );
 export const importLlmModelsInput = z.object({
-  connectionId: z.uuid(),
+  connectionId: zUuid(),
   updateExisting: z.boolean(),
   models: z
     .array(
@@ -141,31 +142,31 @@ export const importLlmModelsInput = z.object({
 });
 export const setLlmRouteInput = z.object({
   purpose: z.enum(activeLlmPurposes),
-  modelId: z.uuid().nullable(),
+  modelId: zUuid().nullable(),
   reasoningMode: z.enum(llmReasoningModes).optional(),
 });
 
 export const verifyEmbeddingCompatibilityInput = z.object({
-  modelId: z.uuid(),
-  referenceModelId: z.uuid(),
+  modelId: zUuid(),
+  referenceModelId: zUuid(),
 });
 export const setEmbeddingCompatibilityInput = z.object({
-  modelId: z.uuid(),
-  referenceModelId: z.uuid().nullable(),
+  modelId: zUuid(),
+  referenceModelId: zUuid().nullable(),
 });
 export const previewKnowledgeRouteChangeInput = z.object({
   purpose: z.enum(["knowledge_extraction", "knowledge_embedding"]),
-  modelId: z.uuid(),
+  modelId: zUuid(),
 });
 export const previewKnowledgeModelChangeInput = z.object({
-  modelId: z.uuid(),
+  modelId: zUuid(),
   providerModelId: modelFields.providerModelId.optional(),
   embeddingDimensions: modelFields.embeddingDimensions,
   embeddingDimensionMode: modelFields.embeddingDimensionMode,
   upstreamProvider: modelFields.upstreamProvider,
 });
 export const detectEmbeddingDimensionsInput = z.object({
-  connectionId: z.uuid(),
+  connectionId: zUuid(),
   providerModelId: modelFields.providerModelId,
   upstreamProvider: modelFields.upstreamProvider,
 });

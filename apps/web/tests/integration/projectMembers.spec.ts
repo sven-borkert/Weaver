@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { openProjectRepo } from "@weaver/git-store";
 import { fromOrganizationRole } from "@weaver/core/roles";
+import { lockProjectMembershipWrites } from "@weaver/core/services/projectMembers";
+import { lockUntracked } from "@weaver/core/services/untrackedDocuments";
 import {
   addMembership,
   callerFor,
@@ -35,6 +37,35 @@ async function setupProjectWith(
 describe("projectMember router", () => {
   beforeEach(async () => {
     await resetDb();
+  });
+
+  it("keeps the personal workspace owner when the user ID is written in capitals", async () => {
+    const owner = await makeUser("User", "pw-capitals-owner");
+    const other = await makeUser("User", "pw-capitals-other");
+    const { projectId } = await callerFor(owner).account.landingProject();
+    await addMembership(projectId!, other.id, "Owner");
+    const input = { projectId: projectId!, userId: owner.id.toUpperCase() };
+
+    await expect(
+      callerFor(other).projectMember.remove(input),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(
+      callerFor(other).projectMember.updateRole({ ...input, role: "Viewer" }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
+  it("takes one membership lock and one untracked lock for both spellings of a project ID", async () => {
+    const project = await makeProject("P-lock-spelling");
+    const held = await getPrisma().$transaction(async (tx) => {
+      for (const id of [project.id, project.id.toUpperCase()]) {
+        await lockProjectMembershipWrites(tx, id);
+        await lockUntracked(tx, id);
+      }
+      return tx.$queryRaw<Array<{ count: number }>>`
+        SELECT count(*)::int AS count FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid()`;
+    });
+    expect(held[0]!.count).toBe(2);
   });
 
   it("keeps the personal workspace owner as Owner", async () => {

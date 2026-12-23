@@ -5,6 +5,7 @@ import {
   toolBulkReviewSchema,
 } from "@weaver/core/externalMcp/schema";
 import type { ExternalRuntimeDeps } from "@weaver/core/externalMcp/types";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   createExternalConnection,
   deleteExternalConnection,
@@ -31,7 +32,7 @@ function externalDeps(ctx: ToolContext): ExternalRuntimeDeps {
 }
 
 const revisionInput = z.object({
-  id: z.uuid(),
+  id: zUuid(),
   expectedRevision: z.number().int().positive(),
 });
 

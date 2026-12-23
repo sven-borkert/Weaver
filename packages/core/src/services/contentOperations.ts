@@ -45,6 +45,7 @@ import { slugify } from "../documents/slug";
 import { documentTitleSchema } from "../documents/title";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
 import { CoreError } from "../errors";
+import { zUuid } from "../security/uuid";
 import { validateRows } from "../tables/cellValues";
 import { applyTableChange } from "../tables/change";
 import { parseRows, parseSchemaFile } from "../tables/jsonl";
@@ -284,7 +285,7 @@ export const tableRowChangesSchema = z.object({
 
 const documentAuthorInput = z
   .union([
-    z.strictObject({ userId: z.uuid() }),
+    z.strictObject({ userId: zUuid() }),
     z.strictObject({ name: z.string().min(1).max(MAX_AUTHOR_NAME_CHARS) }),
   ])
   .describe(
@@ -317,7 +318,7 @@ const documentMarkdown = z
 export const contentOperationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("document.create"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     folderPath,
     title,
     markdown: documentMarkdown,
@@ -326,8 +327,8 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("document.edit"),
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     baseCommitSha: sha,
     title: title.optional(),
     markdown: documentMarkdown,
@@ -336,8 +337,8 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("document.patch"),
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     baseCommitSha: sha,
     title: title.optional(),
     actions: z.array(patchActionSchema).max(50),
@@ -346,7 +347,7 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("table.create"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     folderPath,
     title,
     columns: z.array(columnSchema).min(1).max(100),
@@ -354,22 +355,22 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("table.schema"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     baseCommitSha: sha,
     changes: z.array(schemaChangeSchema).min(1).max(100),
   }),
   z.object({
     kind: z.literal("table.rows"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     baseCommitSha: sha,
     ...rowChangesSchema.shape,
   }),
   z.object({
     kind: z.literal("table.change"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     baseCommitSha: sha,
     title: title.optional(),
     columns: z.array(tableColumnChangeSchema).max(100),
@@ -377,9 +378,9 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("content.restore"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     resourceType: z.enum(["document", "table"]),
-    resourceId: z.uuid(),
+    resourceId: zUuid(),
     mode: z.enum(["version", "deleted"]),
     sourceSha: sha,
     expectedHeadCommitSha: sha.optional(),
@@ -390,7 +391,7 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
   // 1,967 B (design §7.3). assertLifecycleShape carries the strictness.
   z.object({
     kind: z.literal("content.lifecycle"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     action: z.enum([
       "folder_create",
       "folder_rename",
@@ -406,7 +407,7 @@ export const contentOperationSchema = z.discriminatedUnion("kind", [
     parentPath: folderPath.optional(),
     newParentPath: folderPath.optional(),
     name: z.string().trim().min(1).max(80).optional(),
-    resourceId: z.uuid().optional(),
+    resourceId: zUuid().optional(),
     expectedHeadCommitSha: sha.optional(),
     folderPath: folderPath.optional(),
   }),

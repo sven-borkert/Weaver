@@ -4,6 +4,7 @@ import {
 } from "@weaver/core/services/artifactCursors";
 import { artifactFormatOf } from "@weaver/core/artifacts/readerOperations";
 import { isCoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { listArtifacts } from "@weaver/core/services/artifacts";
 import { invalidCursorError } from "@weaver/core/services/contentCursors";
 import type { ArtifactEnvelope } from "@weaver/core/services/artifactReads";
@@ -249,7 +250,7 @@ export const searchArtifactsTool = defineTool({
   description:
     "Lists the files uploaded to a project (name order, 25 per page, optional filename search). readable means Weaver can read inside it; continue with get_artifact_overview.",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     query: z.string().max(200).optional().describe("Filename substring."),
     page: z.number().int().min(1).default(1),
   }),

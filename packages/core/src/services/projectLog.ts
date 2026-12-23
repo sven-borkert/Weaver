@@ -144,7 +144,7 @@ async function lockSettingsForOwner(
   projectId: string,
 ): Promise<void> {
   await tx.$queryRaw`SELECT set_config('lock_timeout', ${String(SETTINGS_LOCK_MS)}, true)`;
-  await lockProjectMembershipWrites(tx, projectId.toLowerCase());
+  await lockProjectMembershipWrites(tx, projectId);
   await tx.$queryRaw`SELECT 1 FROM "ProjectLogSettings" WHERE "projectId" = ${projectId}::uuid FOR UPDATE`;
   await requireRole(tx, actor, projectId, "Owner", true);
 }

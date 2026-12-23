@@ -1,4 +1,5 @@
 import { documentTitleSchema } from "@weaver/core/documents/title";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import { COLUMN_TYPES, hasOptions } from "@weaver/core/tables/types";
 import {
@@ -8,6 +9,7 @@ import {
 } from "@weaver/core/tables/validation";
 import { folderPathSchema } from "./folder";
 
+// eslint-disable-next-line no-restricted-syntax -- IDs stored in table files are refused, not rewritten.
 const canonicalUuid = z.uuid().regex(CANONICAL_UUID_RE, {
   message: "UUID must use canonical lowercase form",
 });
@@ -86,12 +88,12 @@ export const tableRowsSchema = z
   });
 
 export const tableIdInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
 });
 
 export const createTableInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   title,
   columns: tableColumnsSchema.optional(),
@@ -99,7 +101,7 @@ export const createTableInput = z.object({
 });
 
 export const saveTableInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
   baseCommitSha: sha,
   title: title.optional(),
@@ -108,34 +110,34 @@ export const saveTableInput = z.object({
 });
 
 export const moveTableInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
   folderPath: folderPathSchema,
 });
 
 export const tableHistoryInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
   offset: z.number().int().min(0).max(1000).default(0),
   limit: z.number().int().min(1).max(100).default(50),
 });
 
 export const tableDiffInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
   fromSha: sha,
   toSha: sha,
 });
 
 export const restoreTableInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   tableId: canonicalUuid,
   sha,
   expectedHeadCommitSha: sha,
 });
 
 export const listTablesInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   page: z.number().int().min(1).max(2_147_483_647).default(1),
   pageSize: z.number().int().min(-1).max(200).default(25),
   search: z.string().trim().max(200).optional(),
@@ -145,7 +147,7 @@ export const listTablesInput = z.object({
 });
 
 export const rebuildTableIndexInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
 });
 
 export const deleteTableInput = tableIdInput.extend({
@@ -153,7 +155,7 @@ export const deleteTableInput = tableIdInput.extend({
 });
 
 export const importCsvTableInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   fileName: z.string().trim().min(1).max(255),
   // A sanity bound only — the service enforces the real 5 MB limit so an

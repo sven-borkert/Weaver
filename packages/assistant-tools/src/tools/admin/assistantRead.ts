@@ -4,6 +4,7 @@ import {
   listAssistantRuns,
 } from "@weaver/core/services/assistantInspection";
 import { encodePageCursor } from "@weaver/core/services/adminPaging";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   MAX_TOOL_OUTPUT_CHARS,
   ToolError,
@@ -32,7 +33,7 @@ export const listAssistantRunsTool = defineTool({
   inputSchema: z.object({
     since: isoDate.optional(),
     status: z.enum(runStatuses).optional(),
-    userId: z.uuid().optional(),
+    userId: zUuid().optional(),
     ...listInput,
   }),
   async execute(input, ctx) {
@@ -51,7 +52,7 @@ export const getAssistantRunTool = defineTool({
     "One run with its attempts and its events reduced to sequence, type, time, and tool name; never payload text.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ runId: z.uuid() }),
+  inputSchema: z.object({ runId: zUuid() }),
   async execute(input, ctx) {
     const detail = await getAssistantRunDetail(ctx.db, ctx.actor, input.runId);
     const { attempts, events, ...metadata } = detail;

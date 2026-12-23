@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { zUuid } from "@weaver/core/security/uuid";
 
-const projectId = z.uuid();
-const artifactId = z.uuid();
+const projectId = zUuid();
+const artifactId = zUuid();
 
 export const listArtifactsInput = z.object({
   projectId,

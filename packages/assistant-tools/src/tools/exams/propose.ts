@@ -4,6 +4,7 @@ import {
   examStatusSchema,
 } from "@weaver/core/exams/schema";
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { defineTool } from "../../contract";
 import { propose, summary } from "../proposals";
 import { examQuestionCreateInput, examQuestionUpdateInput } from "./shared";
@@ -15,7 +16,7 @@ export const proposeExamCreateTool = defineTool({
   kind: "propose",
   capability: "content:propose",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     ...fields,
     questions: z.array(examQuestionCreateInput).max(100),
     status: z.enum(["draft", "published"]).optional(),
@@ -31,7 +32,7 @@ export const proposeExamUpdateTool = defineTool({
   kind: "propose",
   capability: "content:propose",
   inputSchema: z.object({
-    examId: z.uuid(),
+    examId: zUuid(),
     expectedRevision: z.number().int().positive(),
     title: fields.title.optional(),
     instructions: z.string().max(20000).optional(),

@@ -1,7 +1,8 @@
 import path from "node:path";
 
-export const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { UUID_RE } from "../security/uuid";
+
+export { UUID_RE };
 export const DIGEST_RE = /^[0-9a-f]{64}$/;
 
 function assertUuid(label: string, value: string): void {
@@ -10,7 +11,7 @@ function assertUuid(label: string, value: string): void {
 
 export function projectFilesDir(dataDir: string, projectId: string): string {
   assertUuid("projectId", projectId);
-  return path.join(dataDir, "files", projectId);
+  return path.join(dataDir, "files", projectId.toLowerCase());
 }
 
 export function blobPath(

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CoreError } from "../errors";
+import { zUuid } from "../security/uuid";
 
 // Browser-safe half of the assistant scope contract: no database, Git, or
 // service imports. Client components must import from here, not from scope.ts.
@@ -19,24 +20,24 @@ export const scopeRequestSchema = z.discriminatedUnion("kind", [
   // A focus inside one project, like document/table: project membership stays the boundary.
   z.object({
     kind: z.literal("folder"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     resourceType: z.enum(["document", "table"]),
     folderPath: scopeFolderPathSchema,
   }),
   z.object({
     kind: z.literal("document"),
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
   }),
   z.object({
     kind: z.literal("table"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
   }),
-  z.object({ kind: z.literal("project"), projectId: z.uuid() }),
+  z.object({ kind: z.literal("project"), projectId: zUuid() }),
   z.object({
     kind: z.literal("projects"),
-    projectIds: z.array(z.uuid()).min(1).max(MAX_SCOPE_PROJECTS),
+    projectIds: z.array(zUuid()).min(1).max(MAX_SCOPE_PROJECTS),
   }),
   z.object({ kind: z.literal("all") }),
 ]);
@@ -44,9 +45,9 @@ export type ScopeRequest = z.infer<typeof scopeRequestSchema>;
 
 export const scopeSnapshotSchema = z.object({
   kind: z.enum(["document", "table", "folder", "project", "projects", "all"]),
-  projectIds: z.array(z.uuid()).max(MAX_SCOPE_PROJECTS),
-  documentId: z.uuid().nullable(),
-  tableId: z.uuid().nullable(),
+  projectIds: z.array(zUuid()).max(MAX_SCOPE_PROJECTS),
+  documentId: zUuid().nullable(),
+  tableId: zUuid().nullable(),
   // Present only on a folder focus, so every other snapshot keeps its stored shape and digest.
   folderPath: scopeFolderPathSchema.nullish(),
   folderResourceType: z.enum(["document", "table"]).nullish(),

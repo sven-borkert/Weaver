@@ -22,6 +22,7 @@ import {
 import { externalToolState } from "../../externalMcp/toolState";
 import type { ExternalRuntimeDeps } from "../../externalMcp/types";
 import { emitDiagnostic } from "../../diagnostics/writer";
+import { zUuid } from "../../security/uuid";
 import {
   decodeIdPageCursor,
   decodeTextIdPageCursor,
@@ -84,7 +85,7 @@ export function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 export const revisionInput = z.object({
-  id: z.uuid(),
+  id: zUuid(),
   expectedRevision: z.number().int().positive(),
 });
 export function assertConnectionManager(actor: SecurityContext) {
@@ -195,7 +196,7 @@ export async function getExternalConnection(
   id: string,
 ) {
   assertConnectionManager(actor);
-  parseInput(z.uuid(), id);
+  parseInput(zUuid(), id);
   const result = await db.externalMcpConnection.findFirst({
     where: { id, ownerId: actor.userId },
     select: {
@@ -550,7 +551,7 @@ export async function getExternalTool(
   toolId: string,
 ) {
   assertConnectionManager(actor);
-  parseInput(z.uuid(), toolId);
+  parseInput(zUuid(), toolId);
   const tool = await db.externalMcpTool.findFirst({
     where: { id: toolId, connection: { ownerId: actor.userId } },
     select: TOOL_SELECT,

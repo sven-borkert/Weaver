@@ -1,5 +1,6 @@
 import { getTableAtSnapshot } from "@weaver/core/services/tables";
 import { hasOptions } from "@weaver/core/tables/types";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -115,8 +116,8 @@ export const listTableColumnsTool = defineSharedReadTool({
   description:
     "Pages a table's columns (id, name, type, optionCount) at one snapshot, or looks up specific columnIds; options come from list_table_column_options. nextCursor continues. skipped means that column alone exceeded the budget: fetch it via columnIds.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     atCommitSha: atCommitShaInput,
     columnIds: z.array(z.string()).max(100).optional(),
     cursor: cursorInput,
@@ -205,8 +206,8 @@ export const listTableColumnOptionsTool = defineTool({
   description:
     "Pages the option ids and labels of one select or multiselect column at one snapshot; a select cell stores one option id, a multiselect cell an array of them. nextCursor continues. skipped means that option alone exceeded the budget: lower limit or continue paging.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     columnId: z.string(),
     atCommitSha: atCommitShaInput,
     cursor: cursorInput,
@@ -293,8 +294,8 @@ export const readTableCellTool = defineSharedReadTool({
   description:
     "Reads one cell losslessly at one snapshot. value.kind is absent (no value), scalar (number/boolean), list (a multiselect cell: values are option ids, labels their current text, same order; paged like text if it doesn't fit in one call), or text (chunked; continue with value.nextCursor). Use for oversizedCells from query_table_rows.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     rowId: z.string(),
     columnId: z.string(),
     atCommitSha: atCommitShaInput,

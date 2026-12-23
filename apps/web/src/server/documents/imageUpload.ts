@@ -3,7 +3,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import busboy from "busboy";
 import { sniffImageType } from "@weaver/core/documents/images";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { UploadProblem, asError } from "~/server/ingestion/multipartUpload";
 
 const SNIFF_BYTES = 16;
@@ -79,12 +79,13 @@ export async function parseImageUpload(
       fail(new UploadProblem(400, "projectId must appear exactly once"));
       return;
     }
-    if (!UUID_RE.test(value)) {
+    const id = parseUuid(value);
+    if (!id) {
       fail(new UploadProblem(404, "not found"));
       return;
     }
-    projectId = value;
-    authorization = options.authorize(value);
+    projectId = id;
+    authorization = options.authorize(id);
     void authorization.catch(fail);
   });
   parser.on("file", (name, stream, info) => {

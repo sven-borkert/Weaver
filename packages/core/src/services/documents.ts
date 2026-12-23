@@ -25,7 +25,6 @@ import {
 import { CoreError } from "@weaver/core/errors";
 import type { JSONContent } from "@tiptap/core";
 import { diffLines, type Change } from "diff";
-import { z } from "zod";
 import { Prisma, type Document, type PrismaClient } from "@weaver/db/client";
 import {
   composeDocumentFile,
@@ -112,6 +111,7 @@ import {
 } from "./knowledgeReconciliation";
 import { notifyProjectContentChanged } from "./projectGitRemoteJobs";
 import { captureError } from "../diagnostics/writer";
+import { zUuid } from "../security/uuid";
 import {
   assertTrackedDestination,
   createUntrackedDocument,
@@ -593,7 +593,7 @@ const MAX_DIFF_EDIT_LENGTH = 500;
 const MAX_DIFF_MS = 100;
 const PARSE_CACHE_MAX = 50;
 const parseCache = new Map<string, JSONContent>();
-const trailerUserIdSchema = z.uuid();
+const trailerUserIdSchema = zUuid();
 
 type AttributionEntry = Pick<
   GitLogEntry,

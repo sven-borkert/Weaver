@@ -21,7 +21,7 @@ import {
   MAX_MARKDOWN_CHARS,
 } from "@weaver/core/documents/limits";
 import { MAX_FOLDER_DEPTH, SEGMENT_RE } from "@weaver/core/documents/paths";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { zUuid } from "@weaver/core/security/uuid";
 import type {
   ArchiveImportImage,
   ArchiveImportTarget,
@@ -63,7 +63,7 @@ const fieldsSchema = z.object({
   folderPath: z.array(z.string().regex(SEGMENT_RE)).max(MAX_FOLDER_DEPTH),
   folderNames: z.record(z.string().max(1_000), z.string().max(200)),
   mode: z.enum(["create", "replace", "folders"]),
-  targetDocumentId: z.string().regex(UUID_RE).optional(),
+  targetDocumentId: zUuid().optional(),
   expectedHeadCommitSha: z
     .string()
     .regex(/^[a-f0-9]{40}$/)

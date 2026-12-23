@@ -1,4 +1,3 @@
-import { z } from "zod";
 import {
   Prisma,
   type DiagnosticSeverity,
@@ -23,6 +22,7 @@ import {
   DIAGNOSTIC_REFERENCE_PATTERN,
   referenceIdBounds,
 } from "../diagnostics/reference";
+import { zUuid } from "../security/uuid";
 
 export const DIAGNOSTIC_LIST_MAX = 200;
 export const DIAGNOSTIC_BODY_SLICE_CHARS = 12_000;
@@ -170,7 +170,7 @@ export async function listDiagnosticEvents(
   truncated: boolean;
 }> {
   assertSystemAdmin(actor);
-  if (filter.fileId !== undefined && !z.uuid().safeParse(filter.fileId).success)
+  if (filter.fileId !== undefined && !zUuid().safeParse(filter.fileId).success)
     throw new CoreError("BAD_REQUEST", "Invalid ingestion file ID", {
       field: "fileId",
     });

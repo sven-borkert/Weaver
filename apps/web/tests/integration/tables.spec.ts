@@ -2306,6 +2306,26 @@ describe("table router — rebuild index", () => {
     await repo.writeFileAtomic(`${dir}/data.jsonl`, data);
   }
 
+  it("keeps every table when the project ID is written in capitals", async () => {
+    const { project, caller } = await setupProjectWith(
+      "Maintainer",
+      "trb-caps",
+    );
+    const created = await createGroceries(caller, project.id);
+
+    const report = await caller.table.rebuildIndex({
+      projectId: project.id.toUpperCase(),
+    });
+
+    expect(report).toEqual({ indexed: 1, skipped: [] });
+    await expect(
+      getPrisma().dataTable.findMany({
+        where: { projectId: project.id },
+        select: { id: true },
+      }),
+    ).resolves.toEqual([{ id: created.id }]);
+  });
+
   it("rebuildIndex reproduces incremental projection state", async () => {
     const { project, caller } = await setupProjectWith("Maintainer", "trb1");
     const created = await createGroceries(caller, project.id);

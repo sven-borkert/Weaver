@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zUuid } from "../security/uuid";
 
 export const listAdminProjectsInput = z.object({
   search: z.string().trim().max(200).optional(),
@@ -6,4 +7,4 @@ export const listAdminProjectsInput = z.object({
   cursor: z.string().max(2048).optional(),
 });
 
-export const adminProjectIdInput = z.object({ projectId: z.uuid() });
+export const adminProjectIdInput = z.object({ projectId: zUuid() });

@@ -3,7 +3,8 @@ import { CoreError } from "../../errors";
 import { DOCUMENT_KIND_NAMES, type DocumentKind } from "../../documents/kinds";
 import { ACTIVITY_SOURCES, DASHBOARD_LIMITS } from "../../dashboard/schema";
 import { BACKGROUND_WORK_STATES } from "../../jobs/backgroundWorkSchema";
-const uuid = z.uuid();
+import { zUuid } from "../../security/uuid";
+const uuid = zUuid();
 export const timestamp = z.iso
   .datetime({ local: true, offset: true })
   .transform(isoUtc);

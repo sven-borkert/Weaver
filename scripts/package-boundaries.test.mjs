@@ -137,8 +137,15 @@ test("browser-reachable web code only type-imports server modules", () => {
     valueImportSpecifiers(
       readFileSync("packages/core/src/jobs/backgroundWorkSchema.ts", "utf8"),
     ),
+    ["zod", "../security/uuid"],
+    "backgroundWorkSchema stays browser-safe and imports only schemas",
+  );
+  assert.deepEqual(
+    valueImportSpecifiers(
+      readFileSync("packages/core/src/security/uuid.ts", "utf8"),
+    ),
     ["zod"],
-    "backgroundWorkSchema stays browser-safe and imports only zod",
+    "the shared ID schema stays browser-safe",
   );
 
   const scopeSchema = readFileSync(
@@ -181,8 +188,8 @@ test("browser-reachable web code only type-imports server modules", () => {
     valueImportSpecifiers(
       readFileSync("packages/core/src/dashboard/schema.ts", "utf8"),
     ),
-    ["zod"],
-    "dashboard/schema stays browser-safe and imports only zod values",
+    ["zod", "../security/uuid"],
+    "dashboard/schema stays browser-safe and imports only schemas",
   );
 });
 

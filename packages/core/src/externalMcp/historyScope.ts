@@ -2,8 +2,9 @@ import { z } from "zod";
 import type { ScopeSnapshot } from "../assistant/scopeSchema";
 import type { MessageView } from "../services/assistantConversations";
 import { CoreError } from "../errors";
+import { zUuid } from "../security/uuid";
 
-const lineageSchema = z.array(z.uuid()).max(100);
+const lineageSchema = z.array(zUuid()).max(100);
 export function parseContextProjectIds(value: unknown): string[] | null {
   const parsed = lineageSchema.safeParse(value);
   return parsed.success ? [...new Set(parsed.data)] : null;

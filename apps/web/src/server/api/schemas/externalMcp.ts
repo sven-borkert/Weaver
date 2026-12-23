@@ -5,9 +5,10 @@ import {
   toolBulkReviewSchema,
   toolFilterSchema,
 } from "@weaver/core/externalMcp/schema";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 
-export const externalConnectionIdInput = z.object({ id: z.uuid() });
+export const externalConnectionIdInput = z.object({ id: zUuid() });
 export const externalConnectionListInput = z.object({
   cursor: z.string().max(2048).optional(),
   limit: z.number().int().min(1).max(100).default(25),
@@ -15,12 +16,12 @@ export const externalConnectionListInput = z.object({
 });
 export const createExternalConnectionInput = connectionCreateSchema;
 export const updateExternalConnectionInput = z.object({
-  id: z.uuid(),
+  id: zUuid(),
   expectedRevision: z.number().int().positive(),
   patch: connectionUpdateSchema,
 });
 export const revisionExternalConnectionInput = z.object({
-  id: z.uuid(),
+  id: zUuid(),
   expectedRevision: z.number().int().positive(),
 });
 export const externalToolsInput = toolFilterSchema.extend({
@@ -31,16 +32,16 @@ export const externalToolKeysInput = toolFilterSchema;
 export const reviewExternalToolsInput = toolBulkReviewSchema;
 export const externalAvailabilityInput = z.object({
   scope: scopeRequestSchema,
-  conversationId: z.uuid().optional(),
+  conversationId: zUuid().optional(),
 });
-export const externalApprovalListInput = z.object({ runId: z.uuid() });
-export const externalApprovalInput = z.object({ id: z.uuid() });
+export const externalApprovalListInput = z.object({ runId: zUuid() });
+export const externalApprovalInput = z.object({ id: zUuid() });
 export const externalApprovalDecisionInput = z.object({
-  id: z.uuid(),
+  id: zUuid(),
   decision: z.enum(["approve", "deny"]),
 });
 
 export const externalCallListInput = z.object({
-  runId: z.uuid(),
-  after: z.uuid().optional(),
+  runId: zUuid(),
+  after: zUuid().optional(),
 });

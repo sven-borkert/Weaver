@@ -1,4 +1,5 @@
 import { searchKnowledge } from "@weaver/core/services/search";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -47,7 +48,7 @@ export const searchKnowledgeTool = defineSharedReadTool({
     "Hybrid keyword + semantic search across documents, tables (titles/columns), and graph entities within scope. Results carry commit shas for citations. If truncated is true, narrow the query or lower limitPerGroup and search again.",
   inputSchema: z.object({
     query: z.string().trim().min(1).max(500),
-    projectIds: z.array(z.uuid()).max(100).optional(),
+    projectIds: z.array(zUuid()).max(100).optional(),
     limitPerGroup: z.number().int().min(1).max(20).default(10),
   }),
   async execute(input, ctx): Promise<ToolOutcome<SearchKnowledgeOutput>> {

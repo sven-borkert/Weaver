@@ -5,6 +5,7 @@ import {
   type DocumentSection,
 } from "@weaver/core/documents/outline";
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { getDocumentAtSnapshot } from "@weaver/core/services/documents";
 import { z } from "zod";
 import {
@@ -109,8 +110,8 @@ export const navigateDocumentTool = defineSharedReadTool({
   description:
     "Navigate one document at a snapshot. mode=outline lists heading ids/depths (def/class groups for a Python file); mode=section reads one section (heading plus descendants); mode=find locates literal text. The text returned by mode=section INCLUDES the section's own heading line, but a section-scoped edit matches only the section body, so never use the heading line as a find/anchor for a sectionId-scoped patch action. Section ids are valid only for the returned revision — pass them to propose_document_patch.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     mode: z.enum(["outline", "section", "find"]),
     sectionId: z
       .string()

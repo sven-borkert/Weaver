@@ -289,8 +289,8 @@ export async function parseMultipartUpload(
         fail(new UploadProblem(400, "projectId must appear exactly once"));
         return;
       }
-      projectId = value;
-      authorization = options.authorize(value);
+      projectId = value.toLowerCase();
+      authorization = options.authorize(projectId);
       void authorization.catch(fail);
       return;
     }

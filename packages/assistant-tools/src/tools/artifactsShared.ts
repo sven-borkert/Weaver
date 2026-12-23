@@ -3,6 +3,7 @@ import {
   markdownImage,
 } from "@weaver/core/documents/imageReferences";
 import type { ArtifactFormat } from "@weaver/core/artifacts/readerOperations";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   staleBaseError,
   type ArtifactCursorBinding,
@@ -31,7 +32,7 @@ import {
 import { fitTextChunk, sliceTextChunk } from "./snapshotReads";
 
 export const artifactTarget = {
-  projectId: z.uuid(),
+  projectId: zUuid(),
   filename: z.string().min(1).max(255),
 };
 

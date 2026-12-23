@@ -119,6 +119,21 @@ export default tseslint.config(
     },
   },
   {
+    files: ["apps/*/src/**", "packages/*/src/**"],
+    ignores: ["packages/core/src/security/uuid.ts", "**/*.test.*"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.property.name='uuid']:not([callee.object.property.name='regexes'])",
+          message:
+            "Use zUuid() from @weaver/core/security/uuid: it lowercases the ID, so checks in code and lock keys agree with PostgreSQL.",
+        },
+      ],
+    },
+  },
+  {
     files: ["apps/web/tests/integration/**/*.ts"],
     rules: {
       "@typescript-eslint/no-empty-function": "off",

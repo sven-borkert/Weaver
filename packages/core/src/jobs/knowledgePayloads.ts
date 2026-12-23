@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { KnowledgeJobName } from "./types";
+import { zUuid } from "../security/uuid";
 
 const source = {
-  projectId: z.uuid(),
+  projectId: zUuid(),
   sourceCommitSha: z.string().regex(/^[a-f0-9]{40}$/),
   pathAtSha: z
     .string()
@@ -15,47 +16,47 @@ const source = {
         !path.split("/").some((part) => part === ".." || part === "." || !part),
     ),
 };
-const document = { ...source, documentId: z.uuid() };
+const document = { ...source, documentId: zUuid() };
 const generation = {
-  projectId: z.uuid(),
-  generationId: z.uuid(),
+  projectId: zUuid(),
+  generationId: zUuid(),
   configFingerprint: z.string().trim().min(1).max(256),
 };
 const schemas: Partial<Record<KnowledgeJobName, z.ZodType>> = {
   "artifact.notebook.prepare": z.strictObject({
-    projectId: z.uuid(),
-    artifactId: z.uuid(),
+    projectId: zUuid(),
+    artifactId: zUuid(),
     contentDigest: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   "document.search-sync": z.strictObject(document),
   "document.ai-enrich": z.strictObject({ ...document, ...generation }),
   "document.change-summary": z.strictObject({
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     commitSha: source.sourceCommitSha,
     baseCommitSha: source.sourceCommitSha,
     pathAtSha: source.pathAtSha,
   }),
-  "table.search-sync": z.strictObject({ ...source, tableId: z.uuid() }),
+  "table.search-sync": z.strictObject({ ...source, tableId: zUuid() }),
   "content.delete": z.strictObject({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     sourceType: z.enum(["document", "table"]),
-    sourceId: z.uuid(),
+    sourceId: zUuid(),
     sourceCommitSha: source.sourceCommitSha,
   }),
   "project.reconcile": z.strictObject({
-    projectId: z.uuid(),
-    repairDocumentIds: z.array(z.uuid()).min(1).max(100).optional(),
+    projectId: zUuid(),
+    repairDocumentIds: z.array(zUuid()).min(1).max(100).optional(),
   }),
   "project.git-rebuild": z.strictObject({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     kind: z.enum(["document", "table"]),
-    token: z.uuid(),
+    token: zUuid(),
   }),
-  "wiki.run": z.strictObject({ runId: z.uuid() }),
+  "wiki.run": z.strictObject({ runId: zUuid() }),
   "project.generation-build": z.strictObject({
     ...generation,
-    cursor: z.uuid().optional(),
+    cursor: zUuid().optional(),
   }),
 };
 

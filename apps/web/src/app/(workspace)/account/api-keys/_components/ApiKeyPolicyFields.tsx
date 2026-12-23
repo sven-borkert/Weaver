@@ -13,6 +13,7 @@ import { z } from "zod";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import type { RouterOutputs } from "~/trpc/react";
+import { zUuid } from "@weaver/core/security/uuid";
 
 /** Client-side mirror of the policy part of the server's apiKey.create/update inputs. */
 export const apiKeyPolicyFormSchema = z.object({
@@ -22,7 +23,7 @@ export const apiKeyPolicyFormSchema = z.object({
   ingest: z.boolean(),
   external: z.boolean(),
   externalManage: z.boolean(),
-  projectIds: z.array(z.uuid()).max(100),
+  projectIds: z.array(zUuid()).max(100),
   rateLimitPerMinute: z
     .string()
     .trim()

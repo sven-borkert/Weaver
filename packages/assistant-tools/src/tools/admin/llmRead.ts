@@ -10,6 +10,7 @@ import {
   type LlmRouteView,
 } from "@weaver/core/services/llmRoutes";
 import { encodePageCursor } from "@weaver/core/services/adminPaging";
+import { zUuid } from "@weaver/core/security/uuid";
 import { MAX_TOOL_OUTPUT_CHARS, defineTool, utf8Bytes } from "../../contract";
 import { listInput, pagedOutput } from "./paging";
 
@@ -53,7 +54,7 @@ export const listLlmModelsTool = defineTool({
     "Declared models across connections or for one connection, with capabilities, limits, dimensions, and prices.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ connectionId: z.uuid().optional(), ...listInput }),
+  inputSchema: z.object({ connectionId: zUuid().optional(), ...listInput }),
   async execute(input, ctx) {
     return {
       output: pagedOutput(

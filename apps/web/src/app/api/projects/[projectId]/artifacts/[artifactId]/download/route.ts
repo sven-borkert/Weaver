@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import {
   getArtifact,
@@ -80,9 +80,10 @@ async function download(
   const user = await getSessionUser(req.headers);
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
-  const { projectId, artifactId } = await ctx.params;
-  if (!UUID_RE.test(projectId) || !UUID_RE.test(artifactId))
-    return problem(404, "not found");
+  const params = await ctx.params;
+  const projectId = parseUuid(params.projectId);
+  const artifactId = parseUuid(params.artifactId);
+  if (!projectId || !artifactId) return problem(404, "not found");
   const actor = createSessionSecurityContext({
     userId: user.id,
     globalRole: user.role,

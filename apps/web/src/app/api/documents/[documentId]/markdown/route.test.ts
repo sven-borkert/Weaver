@@ -12,6 +12,8 @@ vi.mock("@weaver/core/services/documentDownload", () => ({
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const DOCUMENT_ID = "22222222-2222-4222-8222-222222222222";
+const PROJECT_ID_MIXED = "aaaaaaaa-1111-4111-8111-111111111111";
+const DOCUMENT_ID_MIXED = "bbbbbbbb-2222-4222-8222-222222222222";
 const USER = {
   id: "33333333-3333-4333-8333-333333333333",
   email: "viewer@test.local",
@@ -67,6 +69,25 @@ describe("GET /api/documents/{documentId}/markdown", () => {
     });
     expect(vi.mocked(readDocumentFile).mock.calls[0]?.[2]).toMatchObject({
       userId: USER.id,
+    });
+  });
+
+  it("passes IDs from the URL on in lower case", async () => {
+    vi.mocked(readDocumentFile).mockResolvedValue({
+      bytes: Buffer.from("# A\n"),
+      fileName: "a.md",
+      mimeType: "text/markdown",
+    });
+
+    const response = await get(
+      DOCUMENT_ID_MIXED.toUpperCase(),
+      `?projectId=${PROJECT_ID_MIXED.toUpperCase()}`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(vi.mocked(readDocumentFile).mock.calls[0]?.[1]).toEqual({
+      projectId: PROJECT_ID_MIXED,
+      documentId: DOCUMENT_ID_MIXED,
     });
   });
 

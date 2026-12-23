@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { WIKI_PAGE_TYPES, wikiPagePropertiesToolSchema } from "./properties";
+import { zUuid } from "../security/uuid";
 
 export const CLASSIFY_MAX_PAGES = 100;
 export const CLASSIFY_EXCERPT_CHARS = 600;
@@ -31,7 +32,7 @@ export type ClassifyPlanEntry = {
 export type ClassifyPlan = { version: 1; entries: ClassifyPlanEntry[] };
 
 const storedEntry = z.strictObject({
-  documentId: z.uuid(),
+  documentId: zUuid(),
   path: z.string().min(1).max(MAX_STORED_PATH),
   title: z.string().max(CLASSIFY_TITLE_CHARS),
   headCommitSha: z.string().regex(/^[0-9a-f]{40}$/),

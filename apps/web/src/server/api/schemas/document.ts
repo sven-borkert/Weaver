@@ -9,6 +9,7 @@ import {
   MAX_DOCUMENT_GENERATION_INSTRUCTION_CHARS,
   MAX_MARKDOWN_CHARS,
 } from "@weaver/core/documents/limits";
+import { zUuid } from "@weaver/core/security/uuid";
 import { wikiPagePropertiesInputSchema } from "@weaver/core/wiki/properties";
 import { z } from "zod";
 import { isSingleLineChangeSummary } from "~/lib/documents/change-summary";
@@ -44,8 +45,8 @@ const changeSummary = z
 export const RESOLVE_REFS_MAX_IDS = 25_000;
 
 export const documentIdInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
 });
 
 /** The revision is required for documents kept out of Git, which have no history to recover from. */
@@ -83,11 +84,11 @@ export const generateDocumentContentInput = documentIdInput.extend({
 });
 
 export const rebuildIndexInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
 });
 
 export const createDocumentInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   title,
   contentJson,
@@ -97,8 +98,8 @@ export const createDocumentInput = z.object({
 });
 
 export const updateDocumentInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   baseCommitSha: z.string().regex(/^[0-9a-f]{40}$/),
   title: title.optional(),
   content: z.discriminatedUnion("kind", [
@@ -113,53 +114,53 @@ export const updateDocumentInput = z.object({
 });
 
 export const setPropertiesInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   expectedHeadCommitSha: z.string().regex(/^[0-9a-f]{40}$/),
   properties: wikiPagePropertiesInputSchema,
 });
 
 export const importFileInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema,
   fileName: z.string().trim().min(1).max(255),
   text: z.string().max(MAX_MARKDOWN_CHARS),
 });
 
 export const moveDocumentInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   folderPath: folderPathSchema,
 });
 
 export const historyInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   offset: z.number().int().min(0).max(1000).default(0),
   limit: z.number().int().min(1).max(100).default(20),
 });
 
 export const diffInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   fromSha: z.string().regex(/^[0-9a-f]{40}$/),
   toSha: z.string().regex(/^[0-9a-f]{40}$/),
 });
 
 export const restoreInput = z.object({
-  projectId: z.uuid(),
-  documentId: z.uuid(),
+  projectId: zUuid(),
+  documentId: zUuid(),
   sha: z.string().regex(/^[0-9a-f]{40}$/),
   expectedHeadCommitSha: z.string().regex(/^[0-9a-f]{40}$/),
 });
 
 export const resolveRefsInput = z.object({
-  projectId: z.uuid(),
-  ids: z.array(z.uuid()).max(RESOLVE_REFS_MAX_IDS),
+  projectId: zUuid(),
+  ids: z.array(zUuid()).max(RESOLVE_REFS_MAX_IDS),
 });
 
 export const listDocumentsInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   folderPath: folderPathSchema.optional(),
   page: z.number().int().min(1).default(1),
   pageSize: z.number().int().min(0).max(200).default(50),
@@ -180,12 +181,12 @@ export const listDocumentsInput = z.object({
 });
 
 export const pageIndexInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   cursor: z.string().max(1000).optional(),
   limit: z.number().int().min(1).max(50).default(50),
 });
 
 export const documentBacklinksInput = documentIdInput.extend({
-  cursor: z.uuid().optional(),
+  cursor: zUuid().optional(),
   limit: z.number().int().min(1).max(100).default(50),
 });

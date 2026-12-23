@@ -1194,6 +1194,22 @@ describe("user administration", () => {
     ]);
   });
 
+  it("recognizes an Admin who writes their own user ID in capitals", async () => {
+    const admin = await makeUser("Admin", "selfmembership-capitals");
+    const project = await makeProject("Self Membership Capitals Project");
+
+    await expect(
+      callerFor(admin).user.setMembership({
+        userId: admin.id.toUpperCase(),
+        projectId: project.id,
+        role: "Owner",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const detail = await callerFor(admin).user.get({ userId: admin.id });
+    expect(detail.memberships).toEqual([]);
+  });
+
   it("returns NOT_FOUND for an unknown project, an unknown user, and a soft-deleted project", async () => {
     const admin = await makeUser("Admin", "membership-missing");
     const member = await makeUser("User", "membership-missing");

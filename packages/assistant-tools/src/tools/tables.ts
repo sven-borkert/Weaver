@@ -15,6 +15,7 @@ import {
   type TableColumn,
   type TableRow,
 } from "@weaver/core/tables/types";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -131,7 +132,7 @@ export const listTablesTool = defineTool({
   description:
     "List tables in a project (paged, optional folder and title search). If truncated is true, lower pageSize and page through the rest.",
   inputSchema: z.object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     folderPath: z.array(z.string()).max(10).optional(),
     search: z.string().max(200).optional(),
     page: z.number().int().min(1).default(1),
@@ -189,8 +190,8 @@ export const getTableTool = defineSharedReadTool({
   description:
     "Returns a table's title, row/column counts, a bounded column summary (id, name, type, optionCount; no option lists), and up to 5 sample rows at one snapshot. For complete data use list_table_columns, list_table_column_options, query_table_rows, or read_table_cell. commitSha equals baseCommitSha.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     atCommitSha: atCommitShaInput,
   }),
   async execute(input, ctx) {
@@ -252,8 +253,8 @@ export const queryTableRowsTool = defineSharedReadTool({
     "Query table rows with typed filters (by column id), sorting, column projection, and cursor pagination at one snapshot; not SQL. nextCursor continues the same query; hasMore false means exhausted. Strings over 2000 chars appear under oversizedCells — fetch with read_table_cell. skipped means that row alone exceeded the budget: narrow select or use read_table_cell.",
   inputSchema: z
     .object({
-      projectId: z.uuid(),
-      tableId: z.uuid(),
+      projectId: zUuid(),
+      tableId: zUuid(),
       atCommitSha: atCommitShaInput,
       cursor: cursorInput,
     })

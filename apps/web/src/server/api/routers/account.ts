@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { CoreError } from "@weaver/core/errors";
+import { zUuid } from "@weaver/core/security/uuid";
 import { changeOwnPassword } from "@weaver/core/services/users";
 import {
   recordLastOpenedProject,
@@ -55,7 +56,7 @@ export const accountRouter = createTRPCRouter({
   })),
 
   recordLastOpenedProject: authedProcedure
-    .input(z.object({ projectId: z.uuid() }))
+    .input(z.object({ projectId: zUuid() }))
     .mutation(({ ctx, input }) =>
       recordLastOpenedProject(ctx.db, actorOf(ctx), input.projectId),
     ),

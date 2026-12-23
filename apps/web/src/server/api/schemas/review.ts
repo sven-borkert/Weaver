@@ -4,8 +4,9 @@ import {
   REVIEW_MONTHS_MAX,
   REVIEW_MONTHS_MIN,
 } from "@weaver/core/documents/review";
+import { zUuid } from "@weaver/core/security/uuid";
 
-const id = z.uuid();
+const id = zUuid();
 export const reviewerTarget = z.object({ type: z.enum(["user", "group"]), id });
 export const everyMonths = z
   .number()

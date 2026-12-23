@@ -5,8 +5,9 @@ import {
   BACKGROUND_WORK_STATES,
   BACKGROUND_WORK_LIMITS,
 } from "../../jobs/backgroundWorkSchema";
+import { zUuid } from "../../security/uuid";
 
-const uuid = z.uuid();
+const uuid = zUuid();
 const timestamp = z.iso.datetime({ local: true, offset: true });
 const nonnegativeInteger = z.number().int().nonnegative();
 const destination = z.discriminatedUnion("kind", [

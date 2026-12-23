@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { zUuid } from "@weaver/core/security/uuid";
 
-export const projectIdInput = z.object({ projectId: z.uuid() });
+export const projectIdInput = z.object({ projectId: zUuid() });
 
 export const createProjectInput = z.object({
   name: z
@@ -17,7 +18,7 @@ export const createProjectInput = z.object({
 
 export const updateProjectInput = z
   .object({
-    projectId: z.uuid(),
+    projectId: zUuid(),
     name: z
       .string()
       .trim()

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zUuid } from "../security/uuid";
 
 export const EXAM_LIMITS = {
   title: 200,
@@ -37,7 +38,7 @@ export const attemptListStatusSchema = z.enum([
   "released",
   "in_progress",
 ]);
-const uuid = z.uuid();
+const uuid = zUuid();
 const weight = z.number().int().min(1).max(1000);
 const timeLimit = z.number().int().min(1).max(1440);
 const passingPercent = z.number().int().min(0).max(100).nullable();

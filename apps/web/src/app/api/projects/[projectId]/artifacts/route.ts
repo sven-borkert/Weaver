@@ -11,7 +11,7 @@ import {
 } from "@weaver/core/artifacts/filenames";
 import { isCoreError } from "@weaver/core/errors";
 import { MAX_INGESTION_UPLOAD_FILES } from "@weaver/core/ingestion/limits";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import {
@@ -43,8 +43,8 @@ export async function POST(
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
   if (!sameOrigin(req)) return problem(403, "same-origin request required");
-  const { projectId: pathProjectId } = await ctx.params;
-  if (!UUID_RE.test(pathProjectId)) return problem(404, "not found");
+  const pathProjectId = parseUuid((await ctx.params).projectId);
+  if (!pathProjectId) return problem(404, "not found");
   const rate = await checkUploadRateLimit(db, user.id, "browser", 10);
   if (!rate.allowed)
     return problem(

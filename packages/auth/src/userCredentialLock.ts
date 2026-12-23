@@ -38,7 +38,7 @@ export async function withUserCredentialLock<T>(
   try {
     await lock.connect();
     await lock.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [
-      `weaver:user-credentials:${userId}`,
+      `weaver:user-credentials:${userId.toLowerCase()}`,
     ]);
     return await run(assertHeld);
   } finally {

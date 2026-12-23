@@ -1,5 +1,6 @@
 import { isCoreError } from "@weaver/core/errors";
 import type { WikiAgentSecurityContext } from "@weaver/core/security/context";
+import { zUuid } from "@weaver/core/security/uuid";
 import type { WikiRunSession } from "@weaver/core/services/wikiRunSession";
 import { z } from "zod";
 import {
@@ -162,7 +163,7 @@ export const wikiPatchPageTool = writeTool({
   description:
     "Patch a page at baseCommitSha from your latest read. replace_section_body and remove_section only work on pages you created that nobody else edited. On other pages, find is at most 500 characters and matches once, and changes are limited per page and per run. On STALE_BASE read again and patch again; never resubmit a page.",
   inputSchema: z.strictObject({
-    documentId: z.uuid(),
+    documentId: zUuid(),
     baseCommitSha: z.string().regex(/^[0-9a-f]{40}$/),
     actions: z.array(patchAction).max(50),
     properties: z
@@ -205,7 +206,7 @@ export const readInputTool = writeTool({
   name: "read_input",
   description:
     "Start work on an input: returns its source page or table id, kind, title, size, warnings and your notes for it, never its text. Read the text with read_document (sourceDocumentId) or get_table (sourceTableId). Writes after this call are attributed to this input.",
-  inputSchema: z.strictObject({ id: z.uuid() }),
+  inputSchema: z.strictObject({ id: zUuid() }),
   run: async (input, wiki) => ({
     notice: WIKI_UNTRUSTED_NOTICE,
     ...(await wiki.readInput(input.id)),
@@ -217,7 +218,7 @@ export const completeInputTool = writeTool({
   description:
     "Finish an input. integrated needs a committed write made while this input was current (NOT_INTEGRATED otherwise); skipped says why the input could not be used.",
   inputSchema: z.strictObject({
-    id: z.uuid(),
+    id: zUuid(),
     outcome: z.enum(["integrated", "skipped"]),
     note: z.string().trim().min(1).max(1_000),
   }),

@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import { readProjectImage } from "@weaver/core/services/documentImages";
 
@@ -22,8 +22,9 @@ export async function GET(
   const user = await getSessionUser(req.headers);
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
-  const { projectId, path } = await ctx.params;
-  if (!UUID_RE.test(projectId)) return problem(404, "not found");
+  const { path, ...params } = await ctx.params;
+  const projectId = parseUuid(params.projectId);
+  if (!projectId) return problem(404, "not found");
   const atParam = new URL(req.url).searchParams.get("at");
   if (atParam !== null && !COMMIT_SHA_RE.test(atParam))
     return problem(404, "not found");

@@ -7,6 +7,7 @@ import {
   type IngestionBatchRow,
   type IngestionFileDetailRow,
 } from "@weaver/core/services/ingestionInspection";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   MAX_TOOL_OUTPUT_CHARS,
   ToolError,
@@ -76,7 +77,7 @@ export const listIngestionBatchesTool = defineTool({
     "Import batches for one project with derived status and per-status file counts.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ projectId: z.uuid(), ...listInput }),
+  inputSchema: z.object({ projectId: zUuid(), ...listInput }),
   async execute(input, ctx) {
     requireScope(ctx, input.projectId);
     const page = await listIngestionBatches(ctx.db, ctx.actor, input);
@@ -96,8 +97,8 @@ export const listIngestionFilesTool = defineTool({
   kind: "read",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    batchId: z.uuid().optional(),
+    projectId: zUuid(),
+    batchId: zUuid().optional(),
     status: z.enum(fileStatuses).optional(),
     ...listInput,
   }),
@@ -119,7 +120,7 @@ export const getIngestionFileTool = defineTool({
     "One import file with parse and failure metadata plus its review draft; draft markdown is clamped and warnings trimmed to the tool output budget, flagged with markdownTruncated and warningsTruncated.",
   kind: "read",
   capability: "system:admin",
-  inputSchema: z.object({ projectId: z.uuid(), fileId: z.uuid() }),
+  inputSchema: z.object({ projectId: zUuid(), fileId: zUuid() }),
   async execute(input, ctx): Promise<ToolOutcome<IngestionFileDetailOutput>> {
     requireScope(ctx, input.projectId);
     const file = await getIngestionFileDetail(ctx.db, ctx.actor, input);

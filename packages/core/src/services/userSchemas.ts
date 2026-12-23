@@ -15,6 +15,7 @@ export {
 // Re-exported, not redefined: ../roles is the single source of truth for
 // project role names.
 import { PROJECT_ROLE_NAMES } from "../roles";
+import { zUuid } from "../security/uuid";
 export const PROJECT_ROLES = PROJECT_ROLE_NAMES;
 
 export const listUsersInput = z.object({
@@ -23,7 +24,7 @@ export const listUsersInput = z.object({
   cursor: z.string().max(2048).optional(),
 });
 
-export const userIdInput = z.object({ userId: z.uuid() });
+export const userIdInput = z.object({ userId: zUuid() });
 
 export const createUserInput = z.object({
   email: z.email().max(320),
@@ -41,22 +42,22 @@ export const createUserInput = z.object({
 });
 
 export const setUserRoleInput = z.object({
-  userId: z.uuid(),
+  userId: zUuid(),
   role: z.enum(GLOBAL_ROLES),
 });
 
 export const deactivateUserInput = z.object({
-  userId: z.uuid(),
+  userId: zUuid(),
   reason: z.string().trim().min(1).max(500),
 });
 
 export const resetPasswordInput = z.object({
-  userId: z.uuid(),
+  userId: zUuid(),
   password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
 });
 
 export const setMembershipInput = z.object({
-  userId: z.uuid(),
-  projectId: z.uuid(),
+  userId: zUuid(),
+  projectId: zUuid(),
   role: z.enum(PROJECT_ROLE_NAMES).nullable(),
 });

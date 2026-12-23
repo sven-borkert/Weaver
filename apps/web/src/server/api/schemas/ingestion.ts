@@ -1,13 +1,14 @@
 import { documentTitleSchema } from "@weaver/core/documents/title";
 import { DRAFT_COLUMN_TYPES } from "@weaver/core/ingestion/draftTable";
 import { MAX_PROPOSED_LINKS } from "@weaver/core/ingestion/links";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   BATCH_CURSOR_MAX_CHARS,
   BATCH_PAGE_MAX,
 } from "@weaver/core/services/ingestion";
 import { z } from "zod";
 
-const uuid = z.uuid();
+const uuid = zUuid();
 
 export const listBatchesInput = z.object({
   projectId: uuid,

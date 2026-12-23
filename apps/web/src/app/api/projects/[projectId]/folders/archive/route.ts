@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import { createFolderArchive } from "@weaver/core/services/documentDownload";
 
@@ -22,8 +22,8 @@ export async function GET(
   const user = await getSessionUser(req.headers);
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
-  const { projectId } = await ctx.params;
-  if (!UUID_RE.test(projectId)) return problem(404, "not found");
+  const projectId = parseUuid((await ctx.params).projectId);
+  if (!projectId) return problem(404, "not found");
   // The empty path is the project root.
   const folderPath = (new URL(req.url).searchParams.get("path") ?? "")
     .split("/")

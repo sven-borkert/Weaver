@@ -3,6 +3,7 @@ import {
   API_KEY_MAX_EXPIRY_DAYS,
   API_KEY_MAX_RATE_LIMIT_PER_MINUTE,
 } from "@weaver/auth/constants";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 
 /** Capabilities a user may add beyond the read/MCP defaults (spec §8; system:admin for Admins only; ingest:external per Phase 5 §8). */
@@ -21,7 +22,7 @@ export const createApiKeyInput = z.object({
     .array(z.enum(API_KEY_GRANTABLE_CAPABILITIES))
     .max(API_KEY_GRANTABLE_CAPABILITIES.length)
     .default([]),
-  projectIds: z.array(z.uuid()).max(100).default([]),
+  projectIds: z.array(zUuid()).max(100).default([]),
   expiresInDays: z
     .number()
     .int()
@@ -38,9 +39,9 @@ export const createApiKeyInput = z.object({
     .default(null),
 });
 
-export const apiKeyIdInput = z.object({ keyId: z.uuid() });
+export const apiKeyIdInput = z.object({ keyId: zUuid() });
 
 /** Expiry is fixed at creation; changing it means a new key. */
 export const updateApiKeyInput = createApiKeyInput
   .omit({ expiresInDays: true })
-  .extend({ keyId: z.uuid(), expectedPolicyRevision: z.number().int().min(0) });
+  .extend({ keyId: zUuid(), expectedPolicyRevision: z.number().int().min(0) });

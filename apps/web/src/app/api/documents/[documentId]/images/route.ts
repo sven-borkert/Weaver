@@ -2,7 +2,7 @@ import { statfs } from "node:fs/promises";
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import { storeDocumentImage } from "@weaver/core/services/documentImages";
@@ -33,8 +33,8 @@ export async function POST(
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
   if (!sameOrigin(req)) return problem(403, "same-origin request required");
-  const { documentId } = await ctx.params;
-  if (!UUID_RE.test(documentId)) return problem(404, "not found");
+  const documentId = parseUuid((await ctx.params).documentId);
+  if (!documentId) return problem(404, "not found");
   const rate = await checkUploadRateLimit(db, user.id, "browser", 10);
   if (!rate.allowed)
     return problem(

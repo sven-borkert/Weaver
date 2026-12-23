@@ -1,18 +1,19 @@
 import { z } from "zod";
+import { zUuid } from "@weaver/core/security/uuid";
 
 export const knowledgeProjectInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
 });
 
 export const knowledgeDocumentInput = knowledgeProjectInput.extend({
-  documentId: z.uuid(),
+  documentId: zUuid(),
 });
 
 export const knowledgeRetryInput = knowledgeProjectInput.extend({
   cursor: z
     .object({
-      generationId: z.uuid(),
-      documentId: z.uuid(),
+      generationId: zUuid(),
+      documentId: zUuid(),
     })
     .optional(),
 });

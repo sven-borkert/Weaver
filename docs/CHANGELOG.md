@@ -7,6 +7,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 ### Security
 
 - Updated three dependencies with published advisories (Word import, scheduling and diagrams). Word files can no longer bring their own conversion rules.
+- IDs are compared regardless of upper and lower case. Before, an administrator could make themselves Owner of any project by writing their own user ID in capitals, and an index rebuild with a project ID in capitals emptied the document or table list.
 
 ### Changed
 

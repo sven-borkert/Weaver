@@ -2097,6 +2097,31 @@ describe("document router", () => {
       return `---\nid: ${id}\ntitle: ${JSON.stringify(title)}\ncreated: ${timestamp}\nupdated: ${timestamp}\n---\n\n${serializeDocumentBody(PARA(text))}`;
     };
 
+    it("keeps every document when the project ID is written in capitals", async () => {
+      const { project, caller } = await setupProjectWith(
+        "Maintainer",
+        "ri-capitals",
+      );
+      const document = await caller.document.create({
+        projectId: project.id,
+        folderPath: [],
+        title: "Kept",
+        contentJson: PARA("text"),
+      });
+
+      const report = await caller.document.rebuildIndex({
+        projectId: project.id.toUpperCase(),
+      });
+
+      expect(report.skipped).toEqual([]);
+      await expect(
+        getPrisma().document.findMany({
+          where: { projectId: project.id },
+          select: { id: true },
+        }),
+      ).resolves.toEqual([{ id: document.id }]);
+    });
+
     it("attributes a rebuilt document from the canonical final trailer", async () => {
       const { project, caller, actor } = await setupProjectWith(
         "Maintainer",

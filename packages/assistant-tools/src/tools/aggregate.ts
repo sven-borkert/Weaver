@@ -16,6 +16,7 @@ import {
   type TableFilter,
 } from "@weaver/core/tables/query";
 import { getTableAtSnapshot } from "@weaver/core/services/tables";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -103,8 +104,8 @@ export const aggregateTableTool = defineSharedReadTool({
   description:
     "Compute aggregates over every row of a table matching typed filters, at one pinned snapshot — not SQL. Functions: count, countNonEmpty, sum, avg, min, max, distinctCount. groupBy returns one result per distinct value combination, paged by cursor; group-by on a multiselect column counts a row once per selected option, so its rows can land in more than one bucket. sum and avg require number columns; empty cells are excluded and zero is a value. A group key over 2000 chars is cut to 2000 with valueTruncated true; grouping itself always uses the whole cell. skipped means one group alone exceeded the budget: it names that group's position, not its key, and paging continues past it. Without groupBy, truncated true means fewer aggregates fit than were asked for, with hasMore false and nextCursor null — request the rest in a second call.",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     atCommitSha: atCommitShaInput,
     cursor: cursorInput,
     filters: tableFiltersSchema.optional(),

@@ -125,7 +125,7 @@ async function locked<T>(
 ): Promise<T> {
   await owner(db, actor, projectId);
   return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${projectId}, 0))::text`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${projectId.toLowerCase()}, 0))::text`;
     await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "ProjectGitRemote" WHERE "projectId" = ${projectId}::uuid FOR UPDATE`;
     await owner(tx, actor, projectId);

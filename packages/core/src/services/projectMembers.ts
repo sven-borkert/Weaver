@@ -301,6 +301,6 @@ export async function lockProjectMembershipWrites(
   projectId: string,
 ): Promise<void> {
   await db.$queryRaw(Prisma.sql`
-    SELECT pg_advisory_xact_lock(hashtextextended(${projectId}, 0))::text
+    SELECT pg_advisory_xact_lock(hashtextextended(${projectId.toLowerCase()}, 0))::text
   `);
 }

@@ -10,8 +10,9 @@ import {
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
 } from "./limits";
+import { zUuid } from "../security/uuid";
 
-const uuid = z.uuid();
+const uuid = zUuid();
 const digest = z.string().regex(/^[a-f0-9]{64}$/i);
 const authMode = z.enum(["none", "bearer"]);
 const timeoutMs = z.number().int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS);
@@ -191,8 +192,8 @@ export const approvalDecisionSchema = z.strictObject({
 });
 
 export const externalToolSnapshotSchema = z.object({
-  connectionId: z.uuid(),
-  toolId: z.uuid(),
+  connectionId: zUuid(),
+  toolId: zUuid(),
   configRevision: z.number().int().positive(),
   toolDigest: z.string(),
 });

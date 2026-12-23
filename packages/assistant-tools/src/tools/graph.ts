@@ -3,6 +3,7 @@ import {
   getGraphNeighborhood,
   searchGraphEntities,
 } from "@weaver/core/services/graph";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 import {
   boundItems,
@@ -21,7 +22,7 @@ export const searchEntitiesTool = defineSharedReadTool({
     "Find knowledge-graph entities by name or alias within scope. If truncated is true, lower limit or narrow the query and search again.",
   inputSchema: z.object({
     query: z.string().trim().min(1).max(200),
-    projectIds: z.array(z.uuid()).max(100).optional(),
+    projectIds: z.array(zUuid()).max(100).optional(),
     entityTypes: z.array(z.string()).max(20).optional(),
     limit: z.number().int().min(1).max(50).default(20),
   }),
@@ -58,7 +59,7 @@ export const entityNeighborhoodTool = defineSharedReadTool({
   description:
     "Traverse relations around an entity (bounded nodes/edges) with provenance ids for entity_detail. If truncated is true, lower maxNodes/maxEdges and retry.",
   inputSchema: z.object({
-    entityId: z.uuid(),
+    entityId: zUuid(),
     relationTypes: z.array(z.string()).max(20).optional(),
     entityTypes: z.array(z.string()).max(20).optional(),
     maxNodes: z.number().int().min(1).max(50).default(25),
@@ -106,7 +107,7 @@ export const entityDetailTool = defineSharedReadTool({
   capability: "content:read",
   description:
     "Get an entity with its aliases, description, and the document mentions (with commit shas) that support it. If truncated is true, some mentions were cut for size; use entity_neighborhood for a narrower slice.",
-  inputSchema: z.object({ entityId: z.uuid() }),
+  inputSchema: z.object({ entityId: zUuid() }),
   async execute(input, ctx) {
     const detail = await getGraphEntityDetail(
       ctx.db,

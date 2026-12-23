@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { CoreError } from "../errors";
+import { zUuid } from "../security/uuid";
 import { invalidCursorError, signCursorPayload } from "./contentCursors";
 
 const DOMAIN = "weaver-artifact-cursor-v1:";
@@ -9,8 +10,8 @@ const artifactCursorSchema = z
   .object({
     v: z.literal(1),
     tool: z.string().regex(/^[a-z][a-z0-9_]*$/),
-    projectId: z.uuid(),
-    artifactId: z.uuid(),
+    projectId: zUuid(),
+    artifactId: zUuid(),
     contentDigest: z.string().regex(/^[0-9a-f]{64}$/),
     query: z.string().regex(/^[0-9a-f]{64}$/),
     position: z

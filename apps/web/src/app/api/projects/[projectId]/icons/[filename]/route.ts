@@ -3,7 +3,7 @@ import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
 import { isIconAssetPath } from "@weaver/core/appearance/icons";
 import type { ImageIcon } from "@weaver/core/appearance/metadata";
-import { UUID_RE } from "@weaver/core/ingestion/paths";
+import { parseUuid } from "@weaver/core/security/uuid";
 import { createSessionSecurityContext } from "@weaver/core/security/context";
 import { readAppearanceAsset } from "@weaver/core/services/appearanceAssets";
 import { getSessionUser } from "~/server/auth";
@@ -21,8 +21,9 @@ export async function GET(
   const user = await getSessionUser(req.headers);
   if (!user) return problem(401, "unauthorized");
   if (user.mustChangePassword) return problem(403, "password change required");
-  const { projectId, filename } = await ctx.params;
-  if (!UUID_RE.test(projectId) || !isIconAssetPath(`.weaver-icons/${filename}`))
+  const { filename, ...params } = await ctx.params;
+  const projectId = parseUuid(params.projectId);
+  if (!projectId || !isIconAssetPath(`.weaver-icons/${filename}`))
     return problem(404, "not found");
   const [digest, extension] = filename.split(".");
   const icon: ImageIcon = {

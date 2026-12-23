@@ -4,6 +4,7 @@ import {
   requestKnowledgeRebuild,
   retryFailedKnowledge,
 } from "@weaver/core/services/knowledge";
+import { zUuid } from "@weaver/core/security/uuid";
 import { defineTool, requireScope } from "../../contract";
 
 export const rebuildKnowledgeIndexTool = defineTool({
@@ -12,7 +13,7 @@ export const rebuildKnowledgeIndexTool = defineTool({
     "Start a fresh shadow generation for a project you maintain; the previous active generation stays queryable until the new one activates.",
   kind: "write",
   capability: "system:admin",
-  inputSchema: z.object({ projectId: z.uuid() }),
+  inputSchema: z.object({ projectId: zUuid() }),
   async execute(input, ctx) {
     requireScope(ctx, input.projectId);
     return {
@@ -32,10 +33,8 @@ export const retryFailedKnowledgeTool = defineTool({
   kind: "write",
   capability: "system:admin",
   inputSchema: z.object({
-    projectId: z.uuid(),
-    cursor: z
-      .object({ generationId: z.uuid(), documentId: z.uuid() })
-      .optional(),
+    projectId: zUuid(),
+    cursor: z.object({ generationId: zUuid(), documentId: zUuid() }).optional(),
   }),
   async execute(input, ctx) {
     requireScope(ctx, input.projectId);
@@ -49,7 +48,7 @@ export const enqueueReconcileTool = defineTool({
     "Enqueue project.reconcile for one project you maintain, or system.reconcile for every project when projectId is omitted.",
   kind: "write",
   capability: "system:admin",
-  inputSchema: z.object({ projectId: z.uuid().optional() }),
+  inputSchema: z.object({ projectId: zUuid().optional() }),
   async execute(input, ctx) {
     if (input.projectId) requireScope(ctx, input.projectId);
     return {

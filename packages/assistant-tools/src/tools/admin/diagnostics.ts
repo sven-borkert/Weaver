@@ -17,6 +17,7 @@ import {
   listDocumentChangeSummaries,
 } from "@weaver/core/services/documentChangeSummaryInspection";
 import { retentionSettingsPatchSchema } from "@weaver/core/diagnostics/retentionSettings";
+import { zUuid } from "@weaver/core/security/uuid";
 import {
   getRetentionSettings,
   setRetentionSettings,
@@ -158,13 +159,13 @@ export const listDiagnosticEventsTool = defineTool({
     reference: reference.optional(),
     requestId: z.string().max(64).optional(),
     jobId: z.string().max(64).optional(),
-    runId: z.uuid().optional(),
-    userId: z.uuid().optional(),
-    projectId: z.uuid().optional(),
-    generationId: z.uuid().optional(),
-    documentId: z.uuid().optional(),
-    fileId: z.uuid().optional(),
-    connectionId: z.uuid().optional(),
+    runId: zUuid().optional(),
+    userId: zUuid().optional(),
+    projectId: zUuid().optional(),
+    generationId: zUuid().optional(),
+    documentId: zUuid().optional(),
+    fileId: zUuid().optional(),
+    connectionId: zUuid().optional(),
     text: z.string().max(200).optional(),
     limit: z.number().int().min(1).max(DIAGNOSTIC_LIST_MAX).optional(),
     cursor: z.string().max(400).optional(),
@@ -188,7 +189,7 @@ export const getDiagnosticEventTool = defineTool({
   capability: "system:admin",
   inputSchema: z
     .object({
-      id: z.uuid().optional(),
+      id: zUuid().optional(),
       reference: reference.optional(),
       body: z.enum(["none", "request", "response"]).optional(),
       offset: z.number().int().min(0).optional(),
@@ -213,8 +214,8 @@ export const listDocumentChangeSummariesTool = defineTool({
   capability: "system:admin",
   inputSchema: z.object({
     status: z.enum(["pending", "ready", "failed", "skipped"]).optional(),
-    projectId: z.uuid().optional(),
-    documentId: z.uuid().optional(),
+    projectId: zUuid().optional(),
+    documentId: zUuid().optional(),
     since: isoDate.optional(),
     ...listInput,
   }),

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { zUuid } from "@weaver/core/security/uuid";
 
-export const projectGitRemoteInput = z.object({ projectId: z.uuid() });
+export const projectGitRemoteInput = z.object({ projectId: zUuid() });
 export const projectGitRemoteRevisionInput = projectGitRemoteInput.extend({
   expectedRevision: z.number().int().positive(),
 });

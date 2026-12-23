@@ -2,11 +2,12 @@ import { z } from "zod";
 import { oidcDiscoveryResultSchema, oidcUrlSchema } from "@weaver/config/oidc";
 import type { Prisma, PrismaClient } from "@weaver/db/client";
 import { CoreError } from "../../errors";
+import { zUuid } from "../../security/uuid";
 
 export const OIDC_SETTING_KEY = "auth.oidc";
 export const oidcSettingsInput = z
   .object({
-    expectedRevision: z.uuid().nullable(),
+    expectedRevision: zUuid().nullable(),
     enabled: z.boolean(),
     displayName: z.string().trim().min(1).max(120),
     discoveryUrl: z.union([z.literal(""), oidcUrlSchema]),
@@ -33,7 +34,7 @@ export const oidcSecretSchema = z
 export const storedOidcSettingsSchema = z
   .object({
     schemaVersion: z.literal(1),
-    revision: z.uuid(),
+    revision: zUuid(),
     generation: z.string().min(1).max(128),
     enabled: z.boolean(),
     displayName: z.string().trim().min(1).max(120),

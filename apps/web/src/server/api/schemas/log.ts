@@ -2,9 +2,10 @@ import {
   MAX_LOG_ENTRY_CHARS,
   normalizeLogText,
 } from "@weaver/core/documents/log";
+import { zUuid } from "@weaver/core/security/uuid";
 import { z } from "zod";
 
-export const logProjectInput = z.object({ projectId: z.uuid() });
+export const logProjectInput = z.object({ projectId: zUuid() });
 
 export const logRevisionInput = logProjectInput.extend({
   expectedRevision: z.number().int().min(0),
@@ -33,7 +34,7 @@ export const updateProjectLogSettingsInput = logRevisionInput
   );
 
 export const logAppendInput = z.object({
-  projectId: z.uuid(),
+  projectId: zUuid(),
   text: z
     .string()
     .transform(normalizeLogText)

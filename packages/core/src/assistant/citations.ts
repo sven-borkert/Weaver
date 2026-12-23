@@ -8,6 +8,7 @@ import { parseDocumentFile } from "../documents/frontmatter";
 import { documentKindFromPath, documentKindOfPath } from "../documents/kinds";
 import { MAX_DATA_FILE_BYTES, MAX_SCHEMA_FILE_BYTES } from "../services/tables";
 import { chunkDocumentSource } from "../knowledge/chunkDocument";
+import { zUuid } from "../security/uuid";
 import { tableFiltersSchema } from "../tables/query";
 import { aggregateSpecsSchema, groupBySchema } from "../tables/aggregate";
 import { CANONICAL_UUID_RE } from "../tables/validation";
@@ -23,34 +24,34 @@ const sha = z.string().regex(/^[0-9a-f]{7,40}$/);
 export const resolvableLocatorSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("document"),
-    projectId: z.uuid(),
-    documentId: z.uuid(),
+    projectId: zUuid(),
+    documentId: zUuid(),
     commitSha: sha,
     headingPath: z.array(z.string().max(200)).max(10).default([]),
     excerpt: z.string().max(500).nullable().default(null),
   }),
   z.object({
     kind: z.literal("table"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     commitSha: sha,
     rowIds: z.array(z.string()).max(50).default([]),
     columnIds: z.array(z.string()).max(50).default([]),
   }),
   z.object({
     kind: z.literal("graph"),
-    projectId: z.uuid(),
-    entityId: z.uuid().optional(),
-    relationId: z.uuid().optional(),
-    documentId: z.uuid().nullable().default(null),
+    projectId: zUuid(),
+    entityId: zUuid().optional(),
+    relationId: zUuid().optional(),
+    documentId: zUuid().nullable().default(null),
     commitSha: sha.nullable().default(null),
     excerpt: z.string().max(500).nullable().default(null),
   }),
   z.object({
     kind: z.literal("search"),
-    projectId: z.uuid(),
+    projectId: zUuid(),
     resourceType: z.enum(["document", "table"]),
-    resourceId: z.uuid(),
+    resourceId: zUuid(),
     commitSha: sha,
     excerpt: z.string().max(500).nullable().default(null),
     score: z.number(),
@@ -67,13 +68,13 @@ export const resolveCitationInputSchema = z
       .describe(
         "document: documentId, commitSha; table: tableId, commitSha; graph: entityId or relationId; search: resourceType, resourceId, commitSha, score",
       ),
-    projectId: z.uuid(),
-    documentId: z.uuid().nullable().optional(),
-    tableId: z.uuid().optional(),
-    entityId: z.uuid().optional(),
-    relationId: z.uuid().optional(),
+    projectId: zUuid(),
+    documentId: zUuid().nullable().optional(),
+    tableId: zUuid().optional(),
+    entityId: zUuid().optional(),
+    relationId: zUuid().optional(),
     resourceType: z.enum(["document", "table"]).optional(),
-    resourceId: z.uuid().optional(),
+    resourceId: zUuid().optional(),
     commitSha: sha.nullable().optional(),
     headingPath: z.array(z.string().max(200)).max(10).optional(),
     excerpt: z.string().max(500).nullable().optional(),
@@ -89,8 +90,8 @@ export const sourceLocatorSchema = z.discriminatedUnion("kind", [
   ...resolvableLocatorSchema.options,
   z.object({
     kind: z.literal("aggregate"),
-    projectId: z.uuid(),
-    tableId: z.uuid(),
+    projectId: zUuid(),
+    tableId: zUuid(),
     commitSha: sha,
     columnIds: z.array(z.string()).max(50).default([]),
     /** The normalized query, so a later validator can recompute the result. */
