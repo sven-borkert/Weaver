@@ -45,7 +45,11 @@ function shownWords(markdown: string): string[] {
   const visit = (node: JSONContent, around: string) => {
     if (node.text) add(around + JSON.stringify(node.marks ?? []), node.text);
     const within = `${around}/${node.type}${node.attrs?.level ?? ""}`;
-    for (const child of node.content ?? []) visit(child, within);
+    // A value says something else in another column.
+    const isRow = node.type === "tableRow";
+    node.content?.forEach((child, index) =>
+      visit(child, isRow ? `${within}${index}` : within),
+    );
     if (node.content) return;
     for (const [name, value] of Object.entries(node.attrs ?? {}))
       if (typeof value === "string") add(`${within} ${name}`, value);
@@ -62,6 +66,9 @@ function keptInOrder(
   before: readonly string[],
   after: readonly string[],
 ): boolean[] {
+  let found = 0;
+  for (const word of after) if (word === before[found]) found++;
+  if (found === before.length) return before.map(() => true);
   const kept = before.map(() => false);
   let start = 0;
   while (start < before.length && before[start] === after[start])
@@ -125,13 +132,21 @@ type Block = {
   end: number;
 };
 
+/** The blocks of a page; each item of a list is one. */
 function blocksOf(markdown: string): Block[] {
   const blocks: Block[] = [];
   let at = 0;
-  for (const { type, raw } of markdownBlocks(markdown)) {
-    const text = raw.trim();
-    const start = at + raw.length - raw.trimStart().length;
-    if (text) blocks.push({ type, raw, text, start, end: start + text.length });
+  for (const { type, raw, items = [raw] } of markdownBlocks(markdown)) {
+    let itemAt = 0;
+    for (const item of items) {
+      // Blank lines between numbered items belong to none of them.
+      itemAt = Math.max(itemAt, raw.indexOf(item, itemAt));
+      const text = item.trim();
+      const start = at + itemAt + item.length - item.trimStart().length;
+      const end = start + text.length;
+      if (text) blocks.push({ type, raw: item, text, start, end });
+      itemAt += item.length;
+    }
     at += raw.length;
   }
   return blocks;
@@ -213,8 +228,8 @@ const visible = (blocks: readonly Block[]) =>
 
 /**
  * Counts what changes outside the edits as replaced too: words that lose their formatting
- * or their order, and all words of a block that is joined with another one. A comment or
- * code fence that never closes does that to the rest of the page.
+ * or their order, and all words of a block or list item that is joined with another one. A
+ * comment or code fence that never closes does that to the rest of the page.
  */
 export function measurePagePatch(
   before: string,
@@ -225,8 +240,15 @@ export function measurePagePatch(
   const blocks = blocksOf(before);
   const newBlocks = blocksOf(after);
   const places = placesOf(before, blocks, kept, newBlocks);
-  const owners = newBlocks.map(() => 0);
-  for (const place of places.flat()) owners[place]!++;
+  const owners = newBlocks.map((): number[] => []);
+  places.forEach((list, index) => {
+    for (const place of list) owners[place]!.push(index);
+  });
+  /** Whether a list item goes on at `place`, with another one below its text. */
+  const startsItem = (index: number, place: number) =>
+    isList(blocks[index]!) &&
+    isList(newBlocks[place]!) &&
+    owners[place]![0] === index;
   const count = (block: Block, shown: string[]) => {
     const edited = editedWords(block, edits);
     delta.grossCharsChanged += lostLetters(
@@ -239,8 +261,7 @@ export function measurePagePatch(
     const here = places[index]!.map((place) => newBlocks[place]!);
     if (here.length === 0) return;
     const isJoined = places[index]!.some(
-      (place) =>
-        owners[place]! > 1 && !(isList(block) && isList(newBlocks[place]!)),
+      (place) => owners[place]!.length > 1 && !startsItem(index, place),
     );
     if (isJoined) count(block, []);
     else if (

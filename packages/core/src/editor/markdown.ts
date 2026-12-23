@@ -1,5 +1,6 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { MarkdownToken } from "@tiptap/core";
+import type { Tokens } from "marked";
 import { MarkdownManager } from "@tiptap/markdown";
 import { classifyImageSrc } from "../documents/images";
 import { replaceNull } from "../documents/text";
@@ -506,14 +507,20 @@ export function appendDocumentBlocks(
     : null;
 }
 
-/** The top-level blocks `parseDocumentBody` reads, with the source text of each. */
+/** The top-level blocks `parseDocumentBody` reads, with the source text of each and of its list items. */
 export function markdownBlocks(
   markdown: string,
-): { type: string; raw: string }[] {
+): { type: string; raw: string; items?: string[] }[] {
   getManager();
   return withLinkDefinitions(markdown, marked, () =>
     new marked.Lexer(marked.defaults).lex(markdown),
-  ).map(({ type, raw }) => ({ type, raw }));
+  ).map((token) => ({
+    type: token.type,
+    raw: token.raw,
+    ...("items" in token && {
+      items: (token as Tokens.List).items.map(({ raw }) => raw),
+    }),
+  }));
 }
 
 export function serializeDocumentBody(json: JSONContent): string {

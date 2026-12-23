@@ -267,6 +267,72 @@ describe("measurePagePatch", () => {
     ).toBe(letters("with and . bold a link"));
   });
 
+  const insertBefore = (before: string, anchors: string[], text: string) =>
+    anchors.map((anchor): Edit => {
+      const start = before.indexOf(anchor);
+      return { start, end: start, text };
+    });
+
+  it.each([
+    ["a bullet", "- Alpha is allowed\n- Beta is forbidden\n", "- Beta"],
+    ["a number", "1. Alpha is allowed\n2. Beta is forbidden\n", "2. Beta"],
+    [
+      "a task",
+      "- [ ] Alpha is allowed\n- [ ] Beta is forbidden\n",
+      "- [ ] Beta",
+    ],
+  ])("counts %s that joins the one above it", (_, before, anchor) => {
+    const edits = insertBefore(before, [anchor], "x");
+    expect(measurePagePatch(before, edits).grossCharsChanged).toBe(
+      letters("Beta is forbidden"),
+    );
+  });
+
+  it("refuses to join all items of a list", () => {
+    const names = Array.from({ length: 100 }, (_, index) => `- Item ${index}:`);
+    const before = names
+      .map((name) => `${name} some more words of it\n`)
+      .join("");
+    expectRefused(before, insertBefore(before, names.slice(1), "x"));
+  });
+
+  it("counts table values that move to another column", () => {
+    const before =
+      "| Name | Size | Note |\n| --- | --- | --- |\n| Disk | 10 |  |\n| Lamp | 20 |  |\n";
+    const edits = insertBefore(before, ["Disk"], "| ");
+    expect(measurePagePatch(before, edits).grossCharsChanged).toBe(6);
+  });
+
+  it("counts nothing for new columns, rows and items between others", () => {
+    const table =
+      "| Name | Size |\n| --- | --- |\n| Disk | 10 |\n| Lamp | 20 |\n";
+    const column = [
+      { find: "Size |", text: " Note |" },
+      { find: "--- | --- |", text: " --- |" },
+      { find: "10 |", text: " new |" },
+      { find: "20 |", text: "  |\n| Desk | 30 |  |" },
+    ].map(({ find, text }): Edit => {
+      const start = table.indexOf(find) + find.length;
+      return { start, end: start, text };
+    });
+    expect(measurePagePatch(table, column).grossCharsChanged).toBe(0);
+    const list = "- one\n- two\n  - nested\n";
+    const items = [
+      ...insertBefore(list, ["- two"], "  - below one\n- between\n"),
+      ...insertBefore(list, ["two"], "the text of "),
+    ];
+    expect(measurePagePatch(list, items).grossCharsChanged).toBe(0);
+  });
+
+  it("counts nothing for thousands of words between the same words", () => {
+    const before = `b ${"a, ".repeat(1_000)}end.\n`;
+    const edits = [
+      { start: 0, end: 0, text: `${"a,".repeat(4_900)} ` },
+      ...insertBefore(before, ["end"], "the "),
+    ];
+    expect(measurePagePatch(before, edits).grossCharsChanged).toBe(0);
+  });
+
   it.each<[string, PatchAction]>([
     [
       "words in a line",
