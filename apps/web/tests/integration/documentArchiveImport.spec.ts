@@ -831,6 +831,67 @@ it("enforces archive rate, reservation and stream limits, and releases reservati
   expect(await db.document.count({ where: { projectId: project.id } })).toBe(1);
 });
 
+it("refuses a second import as busy without charging it", async () => {
+  const { POST } =
+    await import("~/app/api/projects/[projectId]/documents/import/route");
+  const { getSessionUser } = await import("~/server/auth");
+  const { NextRequest } = await import("next/server");
+  const { project, actor } = await fixture("busy");
+  const db = getPrisma();
+  vi.mocked(getSessionUser).mockResolvedValue({
+    id: actor.userId,
+    role: "User",
+    name: actor.name,
+    email: actor.email,
+    sessionId: actor.credentialId,
+    mustChangePassword: false,
+  });
+  const post = (body: ReadableStream<Uint8Array> | string) =>
+    POST(
+      new NextRequest(
+        `http://localhost:3000/api/projects/${project.id}/documents/import`,
+        {
+          method: "POST",
+          body,
+          duplex: "half",
+          headers: {
+            origin: "http://localhost:3000",
+            "content-type": "multipart/form-data; boundary=x",
+            "content-length": "4096",
+          },
+        },
+      ),
+      { params: Promise.resolve({ projectId: project.id }) },
+    );
+  const charged = async () =>
+    (
+      await db.uploadRateLimit.findMany({
+        where: { userId: actor.userId, channel: "archive" },
+      })
+    ).map((row) => row.count);
+  let stalled!: ReadableStreamDefaultController<Uint8Array>;
+  const running = post(
+    new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        stalled = controller;
+      },
+    }),
+  );
+  await vi.waitFor(async () =>
+    expect(await db.uploadReservation.count()).toBe(1),
+  );
+  const before = await charged();
+
+  const second = await post("--x--");
+
+  expect(second.status).toBe(503);
+  expect(second.headers.get("retry-after")).toBe("5");
+  expect(second.headers.get("x-weaver-archive")).toBe("busy");
+  expect(await charged()).toEqual(before);
+  stalled.close();
+  expect((await running).status).toBe(400);
+});
+
 it("empty_styled_folder_roundtrips", async () => {
   const { POST } =
     await import("~/app/api/projects/[projectId]/documents/import/route");

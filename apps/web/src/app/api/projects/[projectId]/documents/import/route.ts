@@ -70,11 +70,17 @@ export async function POST(
         return space.bavail * space.bsize - env.WEAVER_INGESTION_MIN_FREE_BYTES;
       },
     );
-    const declaredBytes = await admit(bytes);
+    // Refused before the charge: the browser repeats a busy request.
     if (activeImports.has(user.id) || activeImports.size >= MAX_ACTIVE_IMPORTS)
-      return problem(503, "archive import is busy", {}, { "retry-after": "5" });
+      return problem(
+        503,
+        "archive import is busy",
+        {},
+        { "retry-after": "5", "x-weaver-archive": "busy" },
+      );
     activeImports.add(user.id);
     admitted = true;
+    const declaredBytes = await admit(bytes);
     reservation = await reserveUpload(db, {
       userId: user.id,
       projectId,

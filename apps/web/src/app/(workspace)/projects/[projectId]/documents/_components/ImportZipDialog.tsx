@@ -65,7 +65,13 @@ type Phase =
       skipped: ZipSkipped[];
       appearance: ZipAppearanceMetadata;
     }
-  | { kind: "importing"; done: number; total: number; waitSeconds?: number }
+  | {
+      kind: "importing";
+      done: number;
+      total: number;
+      waitSeconds?: number;
+      busy?: boolean;
+    }
   | { kind: "done"; summary: Summary };
 
 const DECISIONS: Array<{ value: Decision; label: string }> = [
@@ -210,9 +216,11 @@ export function ImportZipDialog({
     };
     const folderTotal = keepStructure ? emptyFolders.length : 0;
     const total = importable.length + folderTotal;
-    const onWait = (waitSeconds: number) =>
+    const onWait = (waitSeconds: number, busy: boolean) =>
       setPhase((current) =>
-        current.kind === "importing" ? { ...current, waitSeconds } : current,
+        current.kind === "importing"
+          ? { ...current, waitSeconds, busy }
+          : current,
       );
     setPhase({ kind: "importing", done: 0, total });
     if (keepStructure)
@@ -531,7 +539,7 @@ export function ImportZipDialog({
           <p role="status" className="text-text-2 text-[13px]">
             Importing {phase.done} of {phase.total}…
             {phase.waitSeconds
-              ? ` Upload limit reached. Retrying in ${plural(phase.waitSeconds, "second")}.`
+              ? ` ${phase.busy ? "Other imports are running" : "Upload limit reached"}. Retrying in ${plural(phase.waitSeconds, "second")}.`
               : null}
           </p>
         ) : null}

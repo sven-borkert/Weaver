@@ -9,8 +9,13 @@ export type ArchiveUploadTarget =
 type ArchiveRequest = {
   projectId: string;
   signal?: AbortSignal;
-  onWait?: (seconds: number) => void;
+  /** `busy` tells a wait for other imports from a wait for the upload limit. */
+  onWait?: (seconds: number, busy: boolean) => void;
 };
+
+// Other imports can run for minutes.
+const MAX_WAIT_SECONDS = 120;
+const MAX_RETRIES = 24;
 
 async function postArchive(
   { projectId, signal, onWait }: ArchiveRequest,
@@ -22,21 +27,35 @@ async function postArchive(
       body,
       signal,
     });
-  const response = await post();
-  // Only the route's explicit refusal before any write is safe to retry.
-  const seconds = Number(response.headers.get("retry-after"));
-  if (
-    response.status !== 429 ||
-    response.headers.get("x-weaver-archive") !== "rate-limited" ||
-    !Number.isInteger(seconds) ||
-    seconds < 1 ||
-    seconds > 60
-  )
-    return response;
-  await response.body?.cancel();
-  signal?.throwIfAborted();
-  onWait?.(seconds);
-  await new Promise<void>((resolve) => {
+  let response = await post();
+  let waited = 0;
+  for (let retry = 0; retry < MAX_RETRIES; retry++) {
+    // Only the route's explicit refusals before any write are safe to retry.
+    const marker = response.headers.get("x-weaver-archive");
+    const busy = response.status === 503 && marker === "busy";
+    const seconds = Number(response.headers.get("retry-after"));
+    if (
+      !(busy || (response.status === 429 && marker === "rate-limited")) ||
+      !Number.isInteger(seconds) ||
+      seconds < 1 ||
+      seconds > 60 ||
+      waited + seconds > MAX_WAIT_SECONDS
+    )
+      break;
+    waited += seconds;
+    await response.body?.cancel();
+    signal?.throwIfAborted();
+    onWait?.(seconds, busy);
+    await pause(seconds, signal);
+    signal?.throwIfAborted();
+    onWait?.(0, busy);
+    response = await post();
+  }
+  return response;
+}
+
+function pause(seconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", finish);
@@ -45,9 +64,6 @@ async function postArchive(
     const timer = setTimeout(finish, seconds * 1000);
     signal?.addEventListener("abort", finish, { once: true });
   });
-  signal?.throwIfAborted();
-  onWait?.(0);
-  return post();
 }
 
 /** Sends one previewed document with its images; rejects with the server's message. */
