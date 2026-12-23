@@ -3,7 +3,9 @@ import type { Readable } from "node:stream";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Appearance } from "@weaver/core/appearance/metadata";
+import { newFolderMetadata } from "@weaver/core/documents/folderMetadata";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
+import { importArchiveFolders } from "@weaver/core/services/documentImport";
 import {
   archiveFolderInRepo,
   createDocumentArchive,
@@ -1030,5 +1032,83 @@ describe("folders and downloads of content kept out of Git", () => {
     } finally {
       await single.$disconnect();
     }
+  });
+});
+
+describe("importing many folders into a folder kept out of Git", () => {
+  beforeEach(async () => {
+    await resetDb();
+    setJobQueueForTests(new FakeJobQueue());
+  });
+  afterEach(() => setJobQueueForTests(null));
+
+  it("creates 1,000 folders in one import", async () => {
+    const db = getPrisma();
+    const { caller, projectId, actor } = await setup("many-folders");
+    // A tracked folder, so the project has committed folders to look through.
+    await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+    await caller.folder.create({
+      projectId,
+      parentPath: [],
+      name: "Vault",
+      untracked: true,
+    });
+    const folderMetadata = Object.fromEntries(
+      Array.from({ length: 1000 }, (_, index) => [
+        `vault/f${index}`,
+        newFolderMetadata(
+          `F${index}`,
+          { id: actor.userId, name: "Owner" },
+          new Date(),
+        ),
+      ]),
+    );
+
+    await importArchiveFolders(
+      db,
+      { projectId, folderPath: ["vault"], folderNames: {}, folderMetadata },
+      actor,
+    );
+
+    expect(await db.untrackedFolder.count({ where: { projectId } })).toBe(1001);
+    expect(await committedFiles(projectId)).not.toContain(
+      "vault/f0/.folder.json",
+    );
+  }, 60_000);
+
+  it("refuses a folder where a document outside Git has its name", async () => {
+    const db = getPrisma();
+    const { caller, projectId, actor } = await setup("folder-taken");
+    await caller.folder.create({
+      projectId,
+      parentPath: [],
+      name: "Vault",
+      untracked: true,
+    });
+    await caller.document.create({
+      projectId,
+      folderPath: ["vault"],
+      title: "Plan",
+      contentJson: EMPTY,
+    });
+    const meta = (name: string) =>
+      newFolderMetadata(name, { id: actor.userId, name: "Owner" }, new Date());
+
+    await expect(
+      importArchiveFolders(
+        db,
+        {
+          projectId,
+          folderPath: ["vault"],
+          folderNames: {},
+          folderMetadata: {
+            "vault/new": meta("New"),
+            "vault/plan": meta("Plan"),
+          },
+        },
+        actor,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await db.untrackedFolder.count({ where: { projectId } })).toBe(1);
   });
 });

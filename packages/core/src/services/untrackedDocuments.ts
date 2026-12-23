@@ -237,14 +237,14 @@ export async function followTrackedFolderMove(
   fromRel: string,
   toRel: string,
 ): Promise<void> {
-  await db.$transaction(
-    async (tx) => {
-      await lockUntracked(tx, projectId);
-      await moveUntrackedPrefix(tx, projectId, fromRel, toRel);
-    },
-    { maxWait: 10_000, timeout: 30_000 },
-  );
+  await db.$transaction(async (tx) => {
+    await lockUntracked(tx, projectId);
+    await moveUntrackedPrefix(tx, projectId, fromRel, toRel);
+  }, LARGE_WRITE);
 }
+
+/** Time limits of a write that touches many rows. */
+const LARGE_WRITE = { maxWait: 10_000, timeout: 30_000 };
 
 async function withUntrackedWrite<T>(
   db: PrismaClient,
@@ -253,13 +253,14 @@ async function withUntrackedWrite<T>(
   write: (tx: Tx) => Promise<T>,
   /** Marking reviewed needs membership only; its reviewer check runs inside. */
   role: "Viewer" | "Editor" | "Maintainer" = "Editor",
+  limits?: typeof LARGE_WRITE,
 ): Promise<T> {
   await assertProjectRole(db, projectId, actor, role);
   return db.$transaction(async (tx) => {
     await lockUntracked(tx, projectId);
     await assertProjectRole(tx, projectId, actor, role);
     return write(tx);
-  });
+  }, limits);
 }
 
 /** Committed (HEAD) document folders; empty when the project has no repository yet. */
@@ -1401,6 +1402,13 @@ function requireFolderName(name: string): string {
   return normalized;
 }
 
+const folderTaken = () =>
+  new CoreError(
+    "CONFLICT",
+    "A folder with this (slugified) name already exists here",
+    { field: "name" },
+  );
+
 async function assertFreeFolderPath(
   tx: Db,
   projectId: string,
@@ -1413,12 +1421,7 @@ async function assertFreeFolderPath(
     (await tx.untrackedDocument.count({
       where: { projectId, path: { startsWith: `${rel}.` } },
     })) > 0;
-  if (taken)
-    throw new CoreError(
-      "CONFLICT",
-      "A folder with this (slugified) name already exists here",
-      { field: "name" },
-    );
+  if (taken) throw folderTaken();
 }
 
 type FolderActor = ProjectActor & { name?: string | null; email?: string };
@@ -1486,40 +1489,46 @@ export async function ensureUntrackedFolders(
   },
   actor: FolderActor,
 ): Promise<void> {
-  await withUntrackedWrite(db, input.projectId, actor, async (tx) => {
-    const tracked = await trackedFolders(input.projectId);
+  // Read once for all folders: a lookup each would not fit the transaction.
+  const tracked = await trackedFolders(input.projectId);
+  const write = async (tx: Tx) => {
+    const where = { projectId: input.projectId };
+    const select = { path: true };
+    const existing = new Set(
+      (await tx.untrackedFolder.findMany({ where, select })).map(
+        ({ path }) => path,
+      ),
+    );
+    // Every "name" that some document path "name.ext…" already claims.
+    const claimed = new Set(
+      (await tx.untrackedDocument.findMany({ where, select })).flatMap(
+        ({ path }) =>
+          [...path.matchAll(/\./g)].map((dot) => path.slice(0, dot.index)),
+      ),
+    );
+    const created: Prisma.UntrackedFolderCreateManyInput[] = [];
     for (const folder of input.folders) {
       const rel = folderRel(folder.segments);
-      if (
-        tracked.has(rel) ||
-        (await untrackedFolderExists(tx, input.projectId, folder.segments))
-      )
-        continue;
+      if (tracked.has(rel) || existing.has(rel)) continue;
       assertFolderTarget(folder.segments);
-      if (
-        !(await untrackedFolderExists(
-          tx,
-          input.projectId,
-          folder.segments.slice(0, -1),
-        ))
-      )
+      if (!existing.has(folderRel(folder.segments.slice(0, -1))))
         throw new CoreError(
           "BAD_REQUEST",
           "A folder outside Git cannot be imported into a folder in Git",
           { field: "folderPath" },
         );
-      await assertFreeFolderPath(tx, input.projectId, folder.segments);
-      await tx.untrackedFolder.create({
-        data: {
-          projectId: input.projectId,
-          path: rel,
-          metadata: composeFolderMetadata({
-            ...newFolderMetadata(folder.name, folderAuthor(actor), new Date()),
-            ...(folder.appearance ? { appearance: folder.appearance } : {}),
-          }),
-        },
+      if (claimed.has(rel)) throw folderTaken();
+      existing.add(rel);
+      created.push({
+        projectId: input.projectId,
+        path: rel,
+        metadata: composeFolderMetadata({
+          ...newFolderMetadata(folder.name, folderAuthor(actor), new Date()),
+          ...(folder.appearance ? { appearance: folder.appearance } : {}),
+        }),
       });
     }
+    await tx.untrackedFolder.createMany({ data: created });
     for (const icon of input.icons)
       await tx.untrackedFile.upsert({
         where: {
@@ -1533,7 +1542,15 @@ export async function ensureUntrackedFolders(
         },
         update: {},
       });
-  });
+  };
+  await withUntrackedWrite(
+    db,
+    input.projectId,
+    actor,
+    write,
+    "Editor",
+    LARGE_WRITE,
+  );
 }
 
 async function moveUntrackedFolderInTx(
