@@ -192,6 +192,36 @@ describe("Git-store contracts", () => {
     );
   });
 
+  it("starts no background maintenance in a new repository", async () => {
+    const { withProjectRepo } = await import("./gitStore");
+    const shimDir = await mkdtemp(path.join(testDataDir, "shim-"));
+    const trace = path.join(shimDir, "trace");
+    const git = path.join(
+      execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+      "git",
+    );
+    await writeFile(
+      path.join(shimDir, "git"),
+      `#!/bin/sh\nGIT_TRACE='${trace}' exec '${git}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const searchPath = process.env.PATH;
+    vi.stubEnv("PATH", `${shimDir}:${searchPath}`);
+    try {
+      await withProjectRepo(
+        "79797979-7979-4979-8979-797979797979",
+        async () => undefined,
+      );
+    } finally {
+      vi.stubEnv("PATH", searchPath);
+    }
+
+    // Its lock file would look like that of a live Git process to the recovery that follows.
+    const commands = await readFile(trace, "utf8");
+    expect(commands).toContain("git commit");
+    expect(commands).not.toContain("maintenance");
+  });
+
   it("walks name-status history backwards from a commit", async () => {
     const { openProjectRepo, withProjectRepo } = await import("./gitStore");
     const projectId = "88888888-8888-4888-8888-888888888888";

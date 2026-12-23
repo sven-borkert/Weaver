@@ -72,6 +72,9 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   locks, validates the real `.git` directory, and switches off every attribute that
   changes file bytes (`info/attributes` outranks each pulled `.gitattributes`).
   Do not extend traversal into loose-object directories or follow symlinks.
+  A Git command that starts detached maintenance (`git commit`) needs
+  `-c maintenance.auto=false` when recovery follows under the same lock: its
+  `objects/maintenance.lock` looks like a live Git process.
 - `readFileFromWorktree` reads committed HEAD despite its historical name.
   To test physical rollback residue, use filesystem reads inside the failing
   writer callback before another writer's recovery can clean it away.

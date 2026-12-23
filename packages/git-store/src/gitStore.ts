@@ -582,6 +582,7 @@ function gitFor(dir: string, author?: CommitAuthor): SimpleGit {
     strict: true,
     // Only the isolated environment above may provide Git variables.
     allowEnvironment: Object.keys(env),
+    allowConfig: ["maintenance.auto"],
     timeout: { block: 60_000 },
     ...(currentProjectLock() ? { abort: currentProjectLock()!.signal } : {}),
   }).env(env);
@@ -624,13 +625,12 @@ async function resolveCommit(
   }
 }
 
-async function ensureRepo(dir: string): Promise<void> {
-  if (await exists(path.join(dir, ".git"))) return;
-  await mkdir(dir, { recursive: true });
-  const git = gitFor(dir);
-  await git.raw(["init", "-b", "main"]);
-  // Empty root commit keeps HEAD resolvable for recovery and folder-only repos.
+/** Keeps HEAD resolvable for recovery and folder-only repositories. */
+async function commitEmptyRoot(git: SimpleGit): Promise<void> {
   await git.raw([
+    // Git's detached maintenance holds a lock file, which `recover` would take for a live Git process.
+    "-c",
+    "maintenance.auto=false",
     "commit",
     "--allow-empty",
     "-m",
@@ -638,6 +638,14 @@ async function ensureRepo(dir: string): Promise<void> {
     "--author",
     "Weaver <weaver@local>",
   ]);
+}
+
+async function ensureRepo(dir: string): Promise<void> {
+  if (await exists(path.join(dir, ".git"))) return;
+  await mkdir(dir, { recursive: true });
+  const git = gitFor(dir);
+  await git.raw(["init", "-b", "main"]);
+  await commitEmptyRoot(git);
 }
 
 async function recover(dir: string): Promise<void> {
@@ -707,14 +715,7 @@ async function recover(dir: string): Promise<void> {
   if (!(await git.raw(["rev-list", "--all", "--max-count=1"])).trim()) {
     await git.raw(["symbolic-ref", "HEAD"]);
     await git.raw(["read-tree", "--empty"]);
-    await git.raw([
-      "commit",
-      "--allow-empty",
-      "-m",
-      "init",
-      "--author",
-      "Weaver <weaver@local>",
-    ]);
+    await commitEmptyRoot(git);
   }
   await git.raw(["reset", "--hard", "HEAD"]);
   await git.raw(["clean", "-fdx"]);
