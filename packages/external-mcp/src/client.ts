@@ -13,13 +13,14 @@ import { createBoundedFetch, endpointUrl } from "./http";
 import {
   isObject,
   jsonBytes,
-  parseToolDefinitions,
+  listToolDefinitions,
   validateArguments,
   validateOutput,
 } from "./schemas";
 import type { ExternalMcpTransport, JsonObject, RemoteCatalog } from "./types";
 
 const SESSION_TERMINATION_TIMEOUT_MS = 2_000;
+const MAX_CATALOG_BYTES = 1024 * 1024;
 
 export function createExternalMcpTransport({
   fetchImpl,
@@ -174,7 +175,7 @@ export function createExternalMcpTransport({
       async function discover(): Promise<RemoteCatalog> {
         return run(async (signal) => {
           catalog = undefined;
-          http.reset(2 * 1024 * 1024);
+          http.reset(MAX_CATALOG_BYTES);
           const tools: unknown[] = [];
           const resources: JsonObject[] = [];
           let pages = 0;
@@ -230,7 +231,7 @@ export function createExternalMcpTransport({
             canonicalEndpoint: http.canonicalEndpoint,
             serverInfo,
             protocolVersion,
-            tools: parseToolDefinitions(tools),
+            tools: listToolDefinitions(tools),
             resources,
           };
           return structuredClone(catalog);

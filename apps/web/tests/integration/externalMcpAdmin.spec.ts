@@ -435,6 +435,37 @@ it("leaves catalog atomic on overflow and redacts failures including 401", async
     /fixture-secret|private.invalid|Authorization/,
   );
 });
+it("limits how often one user fetches tool lists", async () => {
+  const f = await makeExternalFixture();
+  const c = await create(f);
+  const opened = f.calls.opens.length;
+  let revision = c.revision;
+  for (let i = 0; i < 10; i++) {
+    const result = await discoverExternalConnection(f.deps, f.owner, {
+      id: c.id,
+      expectedRevision: revision,
+    });
+    revision = result.connection.revision;
+  }
+  await expect(
+    discoverExternalConnection(f.deps, f.owner, {
+      id: c.id,
+      expectedRevision: revision,
+    }),
+  ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  expect(f.calls.opens).toHaveLength(opened + 10);
+  const other = await createExternalConnection(f.deps, f.outsider, {
+    name: "Other",
+    endpoint: "https://example.test/mcp",
+    authMode: "none",
+  });
+  expect(
+    await discoverExternalConnection(f.deps, f.outsider, {
+      id: other.id,
+      expectedRevision: other.revision,
+    }),
+  ).toMatchObject({ status: "success" });
+});
 it("rejects unsupported schemas and hides every management entry from other users", async () => {
   const f = await makeExternalFixture();
   f.calls.catalog.tools[0]!.inputSchema = {

@@ -42,15 +42,14 @@ describe("toolErrorFromUnknown", () => {
     expect(internal.message).not.toContain("secret");
   });
 
-  it("tells the caller a busy reader can be retried instead of hiding it as INTERNAL", () => {
-    expect(
-      toolErrorFromUnknown(
-        new CoreError("TOO_MANY_REQUESTS", "reader queue full (internal)"),
-      ),
-    ).toMatchObject({
-      code: "TOO_MANY_REQUESTS",
-      message: "too many file reads are in progress; try again shortly",
-    });
+  it("tells the caller what to wait for instead of hiding it as INTERNAL", () => {
+    for (const message of [
+      "too many file reads are in progress; try again",
+      "Too many tool discoveries. Wait a minute and try again.",
+    ])
+      expect(
+        toolErrorFromUnknown(new CoreError("TOO_MANY_REQUESTS", message)),
+      ).toMatchObject({ code: "TOO_MANY_REQUESTS", message });
   });
 
   it("maps cancellation errors to the stable cancellation code", () => {

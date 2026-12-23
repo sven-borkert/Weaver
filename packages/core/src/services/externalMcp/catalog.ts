@@ -6,13 +6,16 @@ import { describeNetworkFailure } from "../../diagnostics/networkFailure";
 import { externalTransaction } from "./diagnostics";
 import {
   ExternalMcpError,
-  parseToolDefinitions,
-  type RemoteCatalog,
+  checkToolDefinitions,
+  storedToolDefinition,
   type ExternalMcpSession,
+  type RemoteCatalog,
+  type RemoteToolDefinition,
 } from "@weaver/external-mcp";
 import { CoreError } from "../../errors";
 import type { UserSecurityContext } from "../../security/context";
 import { canonicalDigest } from "../../externalMcp/digest";
+import { discoveryTurn } from "../../externalMcp/discoveryTurns";
 import { MAX_CATALOG_BYTES } from "../../externalMcp/limits";
 import {
   toolBulkReviewSchema,
@@ -39,6 +42,13 @@ export async function discoverExternalConnection(
 ) {
   assertConnectionManager(actor);
   parseInput(revisionInput, input);
+  return discoveryTurn(actor.userId, () => discover(deps, actor, input));
+}
+async function discover(
+  deps: ExternalRuntimeDeps,
+  actor: UserSecurityContext,
+  input: { id: string; expectedRevision: number },
+) {
   const snapshot = await deps.db.externalMcpConnection.findFirst({
     where: { id: input.id, ownerId: actor.userId },
     select: CONNECTION_SELECT,
@@ -52,6 +62,7 @@ export async function discoverExternalConnection(
     );
   let session: ExternalMcpSession | undefined;
   let catalog: RemoteCatalog;
+  let found: RemoteToolDefinition[];
   try {
     session = await deps.transport.open({
       endpoint: snapshot.endpoint,
@@ -74,7 +85,7 @@ export async function discoverExternalConnection(
     )
       throw new ExternalMcpError("INVALID_CATALOG");
     parseInput(connectionUpdateSchema, { endpoint: catalog.canonicalEndpoint });
-    catalog.tools = parseToolDefinitions(catalog.tools);
+    found = await checkToolDefinitions(catalog.tools);
   } catch (error) {
     const code =
       error instanceof ExternalMcpError ? error.code : "TRANSPORT_ERROR";
@@ -139,7 +150,7 @@ export async function discoverExternalConnection(
       const existing = await tx.externalMcpTool.findMany({
         where: {
           connectionId: input.id,
-          remoteName: { in: catalog.tools.map((tool) => tool.name) },
+          remoteName: { in: found.map((tool) => tool.name) },
         },
         select: {
           id: true,
@@ -149,7 +160,7 @@ export async function discoverExternalConnection(
         },
       });
       const byName = new Map(existing.map((t) => [t.remoteName, t]));
-      const names = new Set(catalog.tools.map((t) => t.name));
+      const names = new Set(found.map((t) => t.name));
       await tx.externalMcpTool.updateMany({
         where: {
           connectionId: input.id,
@@ -158,7 +169,7 @@ export async function discoverExternalConnection(
         },
         data: { enabled: false, presentInCatalog: false },
       });
-      for (const tool of catalog.tools) {
+      for (const tool of found) {
         const digest = canonicalDigest(tool);
         const old = byName.get(tool.name);
         const data = {
@@ -211,7 +222,7 @@ export async function discoverExternalConnection(
             typeof catalog.serverInfo.name === "string"
               ? catalog.serverInfo.name.slice(0, 200)
               : null,
-          discoveryToolCount: catalog.tools.length,
+          discoveryToolCount: found.length,
           discoveryResourceCount: catalog.resources?.length ?? 0,
           discoveryErrorCode: null,
           discoveryErrorSummary: null,
@@ -229,14 +240,14 @@ export async function discoverExternalConnection(
     outcome: "ok",
     details: {
       configRevision: connection.revision,
-      totalTools: catalog.tools.length,
+      totalTools: found.length,
       totalResources: catalog.resources?.length ?? 0,
     },
   });
   return {
     status: "success" as const,
     connection,
-    totalTools: catalog.tools.length,
+    totalTools: found.length,
     totalResources: catalog.resources?.length ?? 0,
     canonicalEndpoint: catalog.canonicalEndpoint,
   };
@@ -278,8 +289,8 @@ export async function reviewExternalTools(
             "PRECONDITION_FAILED",
             `External tool is no longer available: ${tool.remoteName}`,
           );
-        const definition = parseToolDefinitions([tool.discoveredDefinition])[0];
-        if (!definition?.supportStatus.available)
+        const definition = storedToolDefinition(tool.discoveredDefinition);
+        if (!definition.supportStatus.available)
           throw new CoreError(
             "PRECONDITION_FAILED",
             `External tool schema is unsupported: ${tool.remoteName}`,

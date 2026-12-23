@@ -163,7 +163,6 @@ export function createExternalToolkit(input: {
     const definition = {
       name: available.name,
       inputSchema: available.inputSchema,
-      supportStatus: { available: true as const },
     };
     tools[name] = tool({
       description: available.description,

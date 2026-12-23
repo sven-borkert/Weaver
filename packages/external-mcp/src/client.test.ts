@@ -365,13 +365,47 @@ it("keeps unsupported remote schemas visible and blocks execution", async () => 
     expect(catalog.tools[0]).toMatchObject({
       name: "custom",
       description: "Review this tool",
-      supportStatus: { available: false, reason: "UNSUPPORTED_SCHEMA" },
       annotations: { readOnlyHint: true },
     });
     await expect(
       fixture.session.call({ name: "custom", arguments: {} }),
     ).rejects.toThrow("UNSUPPORTED_SCHEMA");
     expect(fixture.server.calls).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+it("does not send a call whose result it could not check", async () => {
+  const fixture = await connect({
+    tools: [
+      {
+        name: "custom",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object", unknownAssertion: true },
+      },
+    ],
+  });
+  try {
+    await expect(
+      fixture.session.call({ name: "custom", arguments: {} }),
+    ).rejects.toThrow("UNSUPPORTED_SCHEMA");
+    expect(fixture.server.calls).toHaveLength(0);
+  } finally {
+    await fixture.close();
+  }
+});
+it("refuses a tool list of more than one megabyte", async () => {
+  const fixture = await connect({
+    tools: Array.from({ length: 20 }, (_, i) => ({
+      name: `tool_${i}`,
+      description: "x".repeat(60_000),
+      inputSchema: { type: "object" },
+    })),
+  });
+  try {
+    await expect(fixture.session.discover()).rejects.toThrow(
+      "RESPONSE_TOO_LARGE",
+    );
   } finally {
     await fixture.close();
   }

@@ -142,7 +142,7 @@ const busy = defineTool({
   description: "busy",
   inputSchema: z.object({}),
   async execute() {
-    throw new CoreError("TOO_MANY_REQUESTS", "reader queue full");
+    throw new CoreError("TOO_MANY_REQUESTS", "too many reads; try again");
   },
 });
 
@@ -313,7 +313,7 @@ describe("toAiToolSet", () => {
     expect(await tools.busy!.execute!({}, options)).toEqual({
       error: {
         code: "TOO_MANY_REQUESTS",
-        message: "too many file reads are in progress; try again shortly",
+        message: "too many reads; try again",
       },
     });
   });

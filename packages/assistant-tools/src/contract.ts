@@ -211,10 +211,7 @@ export function toolErrorFromUnknown(error: unknown): ToolError {
     if (error.code === "CONFLICT" || error.code === "PRECONDITION_FAILED")
       return new ToolError("CONFLICT", error.message.slice(0, 300));
     if (error.code === "TOO_MANY_REQUESTS")
-      return new ToolError(
-        "TOO_MANY_REQUESTS",
-        "too many file reads are in progress; try again shortly",
-      );
+      return new ToolError("TOO_MANY_REQUESTS", error.message.slice(0, 300));
   }
   return new ToolError("INTERNAL", "tool failed");
 }

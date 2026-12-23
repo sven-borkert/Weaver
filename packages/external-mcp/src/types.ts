@@ -3,12 +3,15 @@ export type JsonValue =
 export type JsonObject = Record<string, JsonValue>;
 export type RemoteToolSupportStatus =
   { available: true } | { available: false; reason: "UNSUPPORTED_SCHEMA" };
-export type RemoteToolDefinition = {
+/** A tool as the server describes it; its schemas are not checked yet. */
+export type ListedToolDefinition = {
   name: string;
   description?: string;
   inputSchema: JsonObject;
   outputSchema?: JsonObject;
   annotations?: JsonObject;
+};
+export type RemoteToolDefinition = ListedToolDefinition & {
   supportStatus: RemoteToolSupportStatus;
 };
 export type RemoteCatalog = {
@@ -16,7 +19,7 @@ export type RemoteCatalog = {
   canonicalEndpoint: string;
   serverInfo: JsonObject;
   protocolVersion: string;
-  tools: RemoteToolDefinition[];
+  tools: ListedToolDefinition[];
   resources?: JsonObject[];
 };
 export type RemoteToolResult = {

@@ -2,7 +2,7 @@ import { loadRuntimeCatalog } from "./capacity";
 import { ASSISTANT_RUN_TIMEOUT_MS } from "../../assistant/limits";
 import { z } from "zod";
 import type { Prisma, PrismaClient, ExternalMcpTool } from "@weaver/db/client";
-import { parseToolDefinitions, validateArguments } from "@weaver/external-mcp";
+import { storedToolDefinition, validateArguments } from "@weaver/external-mcp";
 import {
   actorSnapshotSchema,
   deserializeSecurityContext,
@@ -156,9 +156,9 @@ export function reviewedTool(
   )
     return null;
   try {
-    const definition = parseToolDefinitions([tool.reviewedDefinition])[0];
+    const definition = storedToolDefinition(tool.reviewedDefinition);
     if (
-      !definition?.supportStatus.available ||
+      !definition.supportStatus.available ||
       canonicalDigest(definition) !== tool.reviewedRemoteDigest ||
       canonicalDigest({
         remoteDigest: tool.reviewedRemoteDigest,

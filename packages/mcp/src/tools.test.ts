@@ -98,7 +98,7 @@ describe("tool adapter (spec §26.2 item 8, a4b5fae)", () => {
       description: "busy",
       inputSchema: z.object({}),
       async execute() {
-        throw new CoreError("TOO_MANY_REQUESTS", "reader queue full");
+        throw new CoreError("TOO_MANY_REQUESTS", "too many reads; try again");
       },
     });
     const d = deps();
@@ -112,7 +112,7 @@ describe("tool adapter (spec §26.2 item 8, a4b5fae)", () => {
     expect(result.structuredContent).toEqual({
       error: {
         code: "TOO_MANY_REQUESTS",
-        message: "too many file reads are in progress; try again shortly",
+        message: "too many reads; try again",
       },
     });
     expect(d.onAudit).toHaveBeenCalledWith(

@@ -1,8 +1,8 @@
 import { Prisma, type PrismaClient } from "@weaver/db/client";
 import { CoreError } from "../../errors";
 import {
-  MAX_CATALOG_BYTES,
   MAX_ENABLED_EXTERNAL_TOOLS,
+  MAX_ENABLED_TOOL_BYTES,
 } from "../../externalMcp/limits";
 
 export async function lockExternalOwner(
@@ -16,7 +16,7 @@ export async function lockExternalOwner(
 export function assertCatalogCapacity(definitions: unknown[]) {
   if (
     definitions.length > MAX_ENABLED_EXTERNAL_TOOLS ||
-    Buffer.byteLength(JSON.stringify(definitions)) > MAX_CATALOG_BYTES
+    Buffer.byteLength(JSON.stringify(definitions)) > MAX_ENABLED_TOOL_BYTES
   )
     throw new CoreError(
       "PRECONDITION_FAILED",

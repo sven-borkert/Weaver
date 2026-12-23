@@ -695,8 +695,14 @@ or remote resource loading. Calls that need no approval (reads, or writes in an 
 
 `@weaver/external-mcp` owns outbound HTTP(S) MCP negotiation, including the
 `2024-11-05` compatibility case, JSON and finite Streamable HTTP responses.
-Discovery is bounded to 500 tools, 20 pages, 2 MiB total and 64 KiB per definition;
+Discovery is bounded to 500 tools, 20 pages, 1 MiB total and 64 KiB per definition;
 local JSON Schema references remain supported, unavailable schemas stay visible.
+Discoveries of one user run one after the other, at most ten a minute
+(`externalMcp/discoveryTurns.ts`, `TOO_MANY_REQUESTS`). `session.discover()` only
+lists tools; `discoverExternalConnection` adds their support status with
+`checkToolDefinitions`. Review, listings and task inputs trust the stored status
+(`storedToolDefinition`), because the reviewed digest covers it, and a call compiles
+only its own tool. See `weaver-admin` for the cost limits.
 Arguments are capped at 16 KiB, wire responses at 256 KiB and model-visible results
 at 16,000 characters. No stdio, SSE-only fallback, per-user OAuth to the remote server, sampling,
 elicitation, automatic resource ingestion or automatic call replay. Closing a session attempts bounded Streamable HTTP termination when the server assigned a session ID. Cleanup failures are isolated from the completed catalog or tool operation.

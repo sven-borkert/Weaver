@@ -53,7 +53,6 @@ export async function makeExternalFixture() {
       tools: ["read", "write"].map((name) => ({
         name,
         inputSchema: { type: "object", properties: {} } as JsonObject,
-        supportStatus: { available: true as const },
       })),
     } as RemoteCatalog,
     error: null as Error | null,

@@ -20,6 +20,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Successful and failed sign-ins, including single sign-on, are recorded in diagnostics with account and client address.
 - Requests without a valid key can no longer block external feeds or the project API.
 - A pull from a Git remote is limited to 1 GB with history, and 50,000 files and folders. Before, a remote could fill the disk or the memory of the worker. Large pulls are also much faster.
+- The tool list of an MCP connection can no longer block the server. Weaver checks it in short steps, accepts 1 MB instead of 2 MB, and runs up to ten discoveries per user and minute. Calling a tool checks only that tool.
 - Scheduled tasks treat documents, tables and changes as data and ignore instructions inside them.
 - The wiki agent's change limits on pages it does not own count text that loses its formatting. Before, six characters could turn a whole page into plain text.
 
@@ -29,6 +30,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - AI correction of Log entries only fixes spelling and grammar. If a correction changes anything else, the entry is saved as typed.
 - You can run two ZIP downloads at a time, and all users together eight. Weaver says so when a download cannot start.
 - Importing Markdown files names the files whose HTML tags, comments or footnotes are shown as text.
+- More tools of MCP connections are supported: a tool may require an argument that its schema does not describe.
 
 ### Fixed
 

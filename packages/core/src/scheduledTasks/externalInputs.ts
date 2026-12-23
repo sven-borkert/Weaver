@@ -1,6 +1,6 @@
 import { externalError } from "../externalMcp/errors";
 import type { Prisma, PrismaClient } from "@weaver/db/client";
-import { parseToolDefinitions, validateArguments } from "@weaver/external-mcp";
+import { storedToolDefinition, validateArguments } from "@weaver/external-mcp";
 import type { ScopeSnapshot } from "../assistant/scopeSchema";
 import { canonicalDigest } from "../externalMcp/digest";
 import { externalInputSchema } from "../externalMcp/schema";
@@ -160,7 +160,7 @@ export async function validateTaskExternalInputs(
         { field: "externalInputs" },
       );
     try {
-      const definition = parseToolDefinitions([tool.reviewedDefinition])[0]!;
+      const definition = storedToolDefinition(tool.reviewedDefinition);
       if (
         !definition.supportStatus.available ||
         canonicalDigest(definition) !== tool.reviewedRemoteDigest ||

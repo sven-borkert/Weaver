@@ -307,16 +307,26 @@ in `packages/external-mcp/src/result.ts`; truncation preserves whole code points
   (`BAD_REQUEST`, `field: "token"`), and the dialog mirrors it with
   `needsTokenReentry` in `connectionDraft.ts`. Same-origin path and query edits
   keep the token.
-- `@weaver/external-mcp` `schemas.ts` bounds validation cost, because
-  validation runs synchronously on the web/worker event loop where no timeout
-  can interrupt it. Expanded `$ref` size is capped at
+- `@weaver/external-mcp` `schemas.ts` bounds the cost of compiling and
+  validating, because both run synchronously on the web/worker event loop.
+  `withinTime` (`timeLimit.ts`, a `node:vm` timeout) stops a schema after 3 s, a
+  pattern after 100 ms and a validation after 500 ms; no other timer can
+  interrupt synchronous code. The limits are backstops far above honest costs:
+  a timeout must never change a tool's support status, which is part of its
+  reviewed digest. `checkToolDefinitions` compiles a tool list in short steps
+  and rests as long as it worked. The Ajv settings (`inlineRefs: false`,
+  `optimize: false`, one shared draft-07 check, `logger: false`) keep the
+  costliest known 64 KB schema at 0.3 s instead of 5 s; compare support status
+  over generated schemas before changing them. `strictRequired` is off because
+  separate references hide the properties they define. Patterns may expand to
+  100,000 RE2 steps per schema. Expanded `$ref` size is capped at
   `MAX_EXPANDED_SCHEMA_NODES`; refs must be local JSON pointers into the same
   schema (`#`, `#/$defs/*`, `#/properties/...`; own-property traversal only);
   same-instance cycles and definitions with more than one
   ref back into their cycle are unsupported (binary and and/or trees are
   deliberately rejected); `uniqueItems` needs scalar `items.type`. Such tools
-  stay listed as `UNSUPPORTED_SCHEMA`. Validators are cached by schema sha256.
-  Tests assert `supportStatus` only — never validate against a hostile schema.
+  stay listed as `UNSUPPORTED_SCHEMA`. Validators of called tools are cached by
+  schema sha256, up to 256 and about 64 MB.
   `pattern`/`patternProperties` run on RE2 (`re2js` via Ajv `code.regExp`),
   so remote regexes match in linear time; RE2-incompatible patterns
   (backreferences, lookarounds) fail compilation and mark the tool

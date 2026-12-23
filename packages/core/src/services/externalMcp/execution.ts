@@ -194,7 +194,12 @@ export async function executeExternalCall(
     const definition = catalog.tools.find(
       (t) => t.name === claim.authorized.definition.name,
     );
-    if (!definition || canonicalDigest(definition) !== claim.call.remoteDigest)
+    // Only supported tools can be reviewed, and the digest covers that status.
+    if (
+      !definition ||
+      canonicalDigest({ ...definition, supportStatus: { available: true } }) !==
+        claim.call.remoteDigest
+    )
       throw new ExternalMcpError("TOOL_CHANGED");
     requestSignal.throwIfAborted();
     const remote = await session.call({

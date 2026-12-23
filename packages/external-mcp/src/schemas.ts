@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
-import Ajv from "ajv";
+import { setTimeout as rest } from "node:timers/promises";
+import Ajv, { type Options, type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
-import type { ValidateFunction } from "ajv";
 import { RE2JS } from "re2js";
 import { ExternalMcpError } from "./errors";
-import type { JsonObject, JsonValue, RemoteToolDefinition } from "./types";
+import { withinTime } from "./timeLimit";
+import type {
+  JsonObject,
+  JsonValue,
+  ListedToolDefinition,
+  RemoteToolDefinition,
+} from "./types";
 
 export function isJson(value: unknown, depth = 0): value is JsonValue {
   if (depth > 32) return false;
@@ -33,8 +39,15 @@ export function jsonBytes(value: unknown) {
 
 const MAX_EXPANDED_SCHEMA_NODES = 20_000;
 const MAX_REF_CHAIN = 64;
-// Holds every reviewed tool a user can enable, so listing them never recompiles.
-const MAX_CACHED_VALIDATORS = 2_048;
+const MAX_CACHED_VALIDATORS = 256;
+const MAX_CACHED_BYTES = 64 * 1024 * 1024;
+const MAX_PATTERN_STEPS = 100_000;
+const PATTERN_LIMIT_MS = 100;
+// Ten times what the costliest known schema needs: load must not change a tool's support status.
+const COMPILE_LIMIT_MS = 3_000;
+const VALIDATION_LIMIT_MS = 500;
+const CHECK_STEP_MS = 10;
+const CHECK_BUDGET_MS = 10_000;
 const SCALAR_TYPES = ["string", "number", "integer", "boolean"];
 const SCHEMA_MAPS = [
   "properties",
@@ -187,45 +200,44 @@ function exceedsValidationBudget(root: JsonObject): boolean {
 }
 
 // Remote schemas choose their own regexes; RE2 matches in linear time, so none can backtrack catastrophically.
-const re2 = Object.assign(
-  (pattern: string) => {
-    const compiled = RE2JS.compile(pattern);
+function patternEngine() {
+  const compiled = new Map<string, { test: (value: string) => boolean }>();
+  let steps = 0;
+  const compile = (pattern: string) => {
+    const known = compiled.get(pattern);
+    if (known) return known;
+    const program = withinTime(PATTERN_LIMIT_MS, () => RE2JS.compile(pattern));
+    steps += program.programSize();
+    if (steps > MAX_PATTERN_STEPS) throw new RangeError("Patterns too large");
     // Ajv deduplicates compiled patterns by toString().
-    return {
-      test: (value: string) => compiled.test(value),
+    const entry = {
+      test: (value: string) => program.test(value),
       toString: () => `re2:${pattern}`,
     };
-  },
-  { code: "re2js" },
-);
-
-const validators = new Map<string, ValidateFunction | null>();
-function compile(schema: JsonObject): ValidateFunction | null {
-  const digest = createHash("sha256")
-    .update(JSON.stringify(schema))
-    .digest("hex");
-  const cached = validators.get(digest);
-  if (cached !== undefined) {
-    validators.delete(digest);
-    validators.set(digest, cached);
-    return cached;
-  }
-  const validate = compileUncached(schema);
-  if (validators.size >= MAX_CACHED_VALIDATORS)
-    validators.delete(validators.keys().next().value!);
-  validators.set(digest, validate);
-  return validate;
+    compiled.set(pattern, entry);
+    return entry;
+  };
+  return {
+    regExp: Object.assign(compile, { code: "re2js" }),
+    bytes: () => compiled.size * 10_000 + steps * 80,
+  };
 }
-function compileUncached(schema: JsonObject): ValidateFunction | null {
-  const ajv = new Ajv({
-    strict: true,
-    allowUnionTypes: true,
-    allErrors: false,
-    validateFormats: true,
-    addUsedSchema: false,
-    code: { regExp: re2 },
-  });
-  addFormats(ajv, ["date", "time", "date-time", "uuid", "email", "uri"]);
+
+const AJV_OPTIONS = {
+  strict: true,
+  allowUnionTypes: true,
+  allErrors: false,
+  validateFormats: true,
+  addUsedSchema: false,
+  // Ajv would log the whole generated program of a schema it cannot compile.
+  logger: false,
+} satisfies Options;
+const DRAFT_07 =
+  /^(?:http:\/\/json-schema\.org\/(?:draft-07\/)?schema(?:#\/?)?)?$/;
+// Building the check against draft-07 costs more than compiling a usual tool, so all schemas share it.
+const draft07 = new Ajv(AJV_OPTIONS);
+
+function hasUnsupportedKeyword(schema: JsonObject): boolean {
   let unsupported = false;
   const inspected = new Set<object>();
   function inspect(value: JsonValue) {
@@ -272,27 +284,89 @@ function compileUncached(schema: JsonObject): ValidateFunction | null {
     }
   }
   inspect(schema);
-  if (!unsupported && exceedsValidationBudget(schema)) unsupported = true;
+  return unsupported;
+}
+
+type Compiled = {
+  /** Null when Weaver does not support the schema. */
+  validate: ValidateFunction | null;
+  /** About what the validator keeps in memory. */
+  bytes: number;
+};
+function compile(schema: JsonObject): Compiled {
+  const unsupported = { validate: null, bytes: 0 };
   try {
-    const structuralSchema = { ...schema };
-    delete structuralSchema.$schema;
-    if (!ajv.validateSchema(structuralSchema))
-      throw new ExternalMcpError("INVALID_CATALOG");
+    return withinTime(COMPILE_LIMIT_MS, () => {
+      const { $schema = "", ...structure } = schema;
+      if (!draft07.validateSchema(structure))
+        throw new ExternalMcpError("INVALID_CATALOG");
+      if (
+        typeof $schema !== "string" ||
+        !DRAFT_07.test($schema) ||
+        hasUnsupportedKeyword(schema) ||
+        exceedsValidationBudget(schema)
+      )
+        return unsupported;
+      const patterns = patternEngine();
+      const ajv = new Ajv({
+        ...AJV_OPTIONS,
+        meta: false,
+        validateSchema: false,
+        // Copying each target and tidying the program can take seconds.
+        inlineRefs: false,
+        // This lint rule would miss the properties that a target defines.
+        strictRequired: false,
+        code: { regExp: patterns.regExp, optimize: false },
+      });
+      addFormats(ajv, ["date", "time", "date-time", "uuid", "email", "uri"]);
+      const validate = ajv.compile(schema);
+      // A program nested too deeply only fails when it runs.
+      validate({});
+      return { validate, bytes: 30 * jsonBytes(schema) + patterns.bytes() };
+    });
   } catch (error) {
     if (error instanceof ExternalMcpError) throw error;
-    unsupported = true;
-  }
-  if (unsupported) return null;
-  try {
-    return ajv.compile(schema);
-  } catch {
-    return null;
+    return unsupported;
   }
 }
 
-export function parseToolDefinitions(
-  values: unknown[],
-): RemoteToolDefinition[] {
+const validators = new Map<string, Compiled>();
+let cachedBytes = 0;
+/** Keeps the validators of tools in use; checking a tool list bypasses it. */
+function validatorFor(schema: JsonObject): ValidateFunction | null {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(schema))
+    .digest("hex");
+  const cached = validators.get(digest);
+  if (cached) {
+    validators.delete(digest);
+    validators.set(digest, cached);
+    return cached.validate;
+  }
+  const entry = compile(schema);
+  validators.set(digest, entry);
+  cachedBytes += entry.bytes;
+  for (const [oldest, { bytes }] of validators) {
+    if (
+      validators.size <= MAX_CACHED_VALIDATORS &&
+      cachedBytes <= MAX_CACHED_BYTES
+    )
+      break;
+    validators.delete(oldest);
+    cachedBytes -= bytes;
+  }
+  return entry.validate;
+}
+function accepts(validate: ValidateFunction, value: unknown): boolean {
+  try {
+    return withinTime(VALIDATION_LIMIT_MS, () => validate(value) === true);
+  } catch {
+    return false;
+  }
+}
+
+/** Checks everything about a tool list except its schemas. */
+export function listToolDefinitions(values: unknown[]): ListedToolDefinition[] {
   if (values.length > 500) throw new ExternalMcpError("INVALID_CATALOG");
   const names = new Set<string>();
   return values.map((value) => {
@@ -313,8 +387,6 @@ export function parseToolDefinitions(
     )
       throw new ExternalMcpError("INVALID_CATALOG");
     names.add(value.name);
-    const input = compile(value.inputSchema);
-    const output = value.outputSchema ? compile(value.outputSchema) : true;
     return {
       name: value.name,
       ...(value.description !== undefined
@@ -327,27 +399,64 @@ export function parseToolDefinitions(
       inputSchema: value.inputSchema,
       ...(value.outputSchema ? { outputSchema: value.outputSchema } : {}),
       ...(value.annotations ? { annotations: value.annotations } : {}),
+    };
+  });
+}
+/** Compiles every schema of a tool list once, in short steps that leave time for other work. */
+export async function checkToolDefinitions(
+  values: unknown[],
+  { budgetMs = CHECK_BUDGET_MS }: { budgetMs?: number } = {},
+): Promise<RemoteToolDefinition[]> {
+  const checked: RemoteToolDefinition[] = [];
+  let spent = 0;
+  let sinceRest = 0;
+  for (const tool of listToolDefinitions(values)) {
+    const started = performance.now();
+    const input = compile(tool.inputSchema).validate;
+    const output = !tool.outputSchema || compile(tool.outputSchema).validate;
+    checked.push({
+      ...tool,
       supportStatus:
         input && output
           ? { available: true }
           : { available: false, reason: "UNSUPPORTED_SCHEMA" },
-    };
-  });
+    });
+    const elapsed = performance.now() - started;
+    spent += elapsed;
+    sinceRest += elapsed;
+    if (spent > budgetMs) throw new ExternalMcpError("INVALID_CATALOG");
+    if (sinceRest > CHECK_STEP_MS) {
+      await rest(sinceRest);
+      sinceRest = 0;
+    }
+  }
+  return checked;
+}
+/** Reads a definition that Weaver saved after checking it. Its digest covers the support status. */
+export function storedToolDefinition(value: unknown): RemoteToolDefinition {
+  const [tool] = listToolDefinitions([value]);
+  const status = (value as JsonObject).supportStatus;
+  return {
+    ...tool!,
+    supportStatus:
+      isObject(status) && status.available === true
+        ? { available: true }
+        : { available: false, reason: "UNSUPPORTED_SCHEMA" },
+  };
 }
 export function validateArguments(
-  tool: RemoteToolDefinition,
+  tool: ListedToolDefinition,
   args: unknown,
 ): asserts args is JsonObject {
-  if (!tool.supportStatus.available)
+  const validate = validatorFor(tool.inputSchema);
+  if (!validate || (tool.outputSchema && !validatorFor(tool.outputSchema)))
     throw new ExternalMcpError("UNSUPPORTED_SCHEMA");
-  if (!isObject(args) || jsonBytes(args) > 16384)
+  if (!isObject(args) || jsonBytes(args) > 16384 || !accepts(validate, args))
     throw new ExternalMcpError("INVALID_ARGUMENTS");
-  const validate = compile(tool.inputSchema);
-  if (!validate) throw new ExternalMcpError("UNSUPPORTED_SCHEMA");
-  if (!validate(args)) throw new ExternalMcpError("INVALID_ARGUMENTS");
 }
-export function validateOutput(tool: RemoteToolDefinition, output: unknown) {
+export function validateOutput(tool: ListedToolDefinition, output: unknown) {
   if (!tool.outputSchema) return;
-  const validate = compile(tool.outputSchema);
-  if (!validate?.(output)) throw new ExternalMcpError("INVALID_RESULT");
+  const validate = validatorFor(tool.outputSchema);
+  if (!validate || !accepts(validate, output))
+    throw new ExternalMcpError("INVALID_RESULT");
 }
