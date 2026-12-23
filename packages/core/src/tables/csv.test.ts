@@ -5,7 +5,45 @@ import {
   detectDelimiter,
   inferColumnType,
   parseCsv,
+  CsvLimitError,
 } from "./csv";
+
+describe("parseCsv limits", () => {
+  const limits = { maxColumns: 100, maxRows: 10_000 };
+
+  it("stops at a header wider than the column limit", () => {
+    const text = `${"a,".repeat(49_999)}a\n${"x\n".repeat(25_000)}`;
+    expect(() => parseCsv(text, limits)).toThrow(
+      new CsvLimitError(
+        "The file has more than 100 columns, which is the limit",
+      ),
+    );
+    expect(parseCsv(`${"a,".repeat(99)}a\n1`, limits).header).toHaveLength(100);
+  });
+
+  it("stops at the first data row beyond the row limit", () => {
+    const options = { maxColumns: 2, maxRows: 2 };
+    // The unterminated quote after the limit is never reached.
+    expect(() => parseCsv('a\n1\n2\n3\n"open', options)).toThrow(
+      new CsvLimitError("The file has more than 2 rows, which is the limit"),
+    );
+    expect(() => parseCsv("a\n1\n2\n3", options)).toThrow(CsvLimitError);
+  });
+
+  it("does not count skipped empty lines as rows", () => {
+    expect(
+      parseCsv('a\r\n\r\n1\r\n\r\n"2\n3"\r\n\r\n', { maxRows: 2 }).rows,
+    ).toEqual([["1"], ["2\n3"]]);
+  });
+
+  it("drops extra empty fields and counts extra non-empty ones", () => {
+    const wide = `a,b\n1,2${",".repeat(50_000)}\n`;
+    expect(parseCsv(wide, limits).rows).toEqual([["1", "2"]]);
+    expect(() => parseCsv("a,b\n1,2,,x,", limits)).toThrow(
+      /Row 1 has 5 fields but the header has 2/,
+    );
+  });
+});
 
 describe("parseCsv", () => {
   it("parses quoted fields, embedded newlines and CRLF", () => {

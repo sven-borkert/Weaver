@@ -1,4 +1,7 @@
-import { draftTableIssue } from "@weaver/core/ingestion/draftTable";
+import {
+  draftTableIssue,
+  draftTableSizeIssue,
+} from "@weaver/core/ingestion/draftTable";
 import { MAX_DRAFT_TABLE_COLUMN_NAME_CHARS } from "@weaver/core/ingestion/limits";
 import type { ParsedTable, ParseFailure } from "../parser";
 
@@ -57,6 +60,8 @@ export function tableFromRows(
     (widest, row) => Math.max(widest, usedWidth(row)),
     header.length,
   );
+  const sizeIssue = draftTableSizeIssue(width, data.length);
+  if (sizeIssue) return { failureKind: "validation", message: sizeIssue };
   const columns = columnNames([
     ...header,
     ...Array<string>(width - header.length).fill(""),

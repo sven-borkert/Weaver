@@ -113,7 +113,10 @@ describe("table.importCsv", () => {
         fileName: "wide.csv",
         content: wide,
       }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "The file has more than 100 columns, which is the limit",
+    });
     const tall = "a\n" + "x\n".repeat(10_001);
     await expect(
       caller.table.importCsv({
@@ -122,7 +125,10 @@ describe("table.importCsv", () => {
         fileName: "tall.csv",
         content: tall,
       }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "The file has more than 10000 rows, which is the limit",
+    });
   });
 
   it("rejects an oversize file with the 5 MB limit message instead of a raw zod error", async () => {
@@ -158,6 +164,23 @@ describe("table.importCsv", () => {
         content: "a\n1\n",
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("checks the project role before it reads the file", async () => {
+    const { project, viewerCaller } = await setup("4b");
+    const outsider = callerFor(await makeUser("User", "ti-outsider-4b"));
+    const input = {
+      projectId: project.id,
+      folderPath: [],
+      fileName: "bad.csv",
+      content: 'a\n"open',
+    };
+    await expect(outsider.table.importCsv(input)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(viewerCaller.table.importCsv(input)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("flattens control characters inside a quoted multi-line header", async () => {

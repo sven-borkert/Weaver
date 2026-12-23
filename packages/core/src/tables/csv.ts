@@ -7,12 +7,17 @@ import {
 } from "./validation";
 
 export class CsvError extends Error {}
+export class CsvLimitError extends CsvError {}
 
 export type CsvParseResult = { header: string[]; rows: string[][] };
 export type InferredColumnType =
   "text" | "number" | "date" | "datetime" | "boolean" | "url" | "longtext";
 export type CsvDelimiter = "," | ";" | "\t";
-export type ParseCsvOptions = { preferredDelimiter?: CsvDelimiter };
+export type ParseCsvOptions = {
+  preferredDelimiter?: CsvDelimiter;
+  maxColumns?: number;
+  maxRows?: number;
+};
 
 const DELIMITERS = [",", ";", "\t"] as const;
 
@@ -67,11 +72,48 @@ export function parseCsv(
     text.slice(0, firstLineEnd(text)),
     options.preferredDelimiter,
   );
-  const records: string[][] = [];
+  const { maxColumns = Infinity, maxRows = Infinity } = options;
+  let header: string[] | null = null;
+  const rows: string[][] = [];
   let field = "";
   let record: string[] = [];
+  // Fields of the current record, counting those beyond the header that are not stored.
+  let fields = 0;
+  let extraValue = false;
   let quoted = false;
   let quoteJustClosed = false;
+  const endField = () => {
+    fields += 1;
+    if (!header) {
+      if (fields > maxColumns)
+        throw new CsvLimitError(
+          `The file has more than ${maxColumns} columns, which is the limit`,
+        );
+      record.push(field);
+    } else if (fields <= header.length) record.push(field);
+    else if (field !== "") extraValue = true;
+    field = "";
+    quoteJustClosed = false;
+  };
+  const endRecord = () => {
+    endField();
+    if (!header) header = record;
+    else if (!(fields === 1 && record[0] === "")) {
+      if (rows.length >= maxRows)
+        throw new CsvLimitError(
+          `The file has more than ${maxRows} rows, which is the limit`,
+        );
+      if (extraValue)
+        throw new CsvError(
+          `Row ${rows.length + 1} has ${fields} fields but the header has ${header.length}`,
+        );
+      while (record.length < header.length) record.push("");
+      rows.push(record);
+    }
+    record = [];
+    fields = 0;
+    extraValue = false;
+  };
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i]!;
     if (quoted) {
@@ -90,43 +132,15 @@ export function parseCsv(
       throw new CsvError("Unexpected character after a closing quote");
     }
     if (ch === '"' && field.length === 0) quoted = true;
-    else if (ch === delimiter) {
-      record.push(field);
-      field = "";
-      quoteJustClosed = false;
-    } else if (ch === "\n" || ch === "\r") {
+    else if (ch === delimiter) endField();
+    else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i += 1;
-      record.push(field);
-      records.push(record);
-      field = "";
-      record = [];
-      quoteJustClosed = false;
+      endRecord();
     } else field += ch;
   }
   if (quoted) throw new CsvError("Unterminated quoted field");
-  if (field.length > 0 || record.length > 0) {
-    record.push(field);
-    records.push(record);
-  }
-  const header = records.shift() ?? [];
-  const width = header.length;
-  const rows = records
-    .filter((row) => !(row.length === 1 && row[0] === ""))
-    .map((row, index) => {
-      if (row.length === width) return row;
-      if (row.length < width) {
-        return [
-          ...row,
-          ...Array.from({ length: width - row.length }, () => ""),
-        ];
-      }
-      const extra = row.slice(width);
-      if (extra.every((value) => value === "")) return row.slice(0, width);
-      throw new CsvError(
-        `Row ${index + 1} has ${row.length} fields but the header has ${width}`,
-      );
-    });
-  return { header, rows };
+  if (field.length > 0 || fields > 0) endRecord();
+  return { header: header ?? [], rows };
 }
 
 /** Strips a trailing " (n)" dedupe suffix so a literal "X (2)" shares X's counter. */

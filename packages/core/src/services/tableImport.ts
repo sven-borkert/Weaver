@@ -6,6 +6,7 @@ import {
   coerceCsvCell,
   columnNamesFromHeader,
   CsvError,
+  CsvLimitError,
   inferColumnType,
   type InferredColumnType,
   parseCsv,
@@ -13,6 +14,7 @@ import {
 import type { CellValue, TableColumn, TableRow } from "../tables/types";
 import { MAX_TABLE_COLUMNS } from "../tables/validation";
 import type { EnrichedActor } from "./documents";
+import { assertProjectRole } from "./projectAccess";
 import {
   createTable,
   MAX_DATA_FILE_BYTES,
@@ -33,6 +35,7 @@ export async function importCsvTable(
   },
   actor: EnrichedActor,
 ): Promise<TableWriteResult> {
+  await assertProjectRole(db, input.projectId, actor, "Editor");
   if (Buffer.byteLength(input.content, "utf8") > MAX_DATA_FILE_BYTES)
     throw new CoreError(
       "PRECONDITION_FAILED",
@@ -42,8 +45,12 @@ export async function importCsvTable(
   try {
     parsed = parseCsv(input.content, {
       preferredDelimiter: /\.tsv$/i.test(input.fileName) ? "\t" : undefined,
+      maxColumns: MAX_TABLE_COLUMNS,
+      maxRows: MAX_TABLE_ROWS,
     });
   } catch (error) {
+    if (error instanceof CsvLimitError)
+      throw new CoreError("PRECONDITION_FAILED", error.message);
     if (error instanceof CsvError)
       throw new CoreError(
         "BAD_REQUEST",
@@ -56,16 +63,6 @@ export async function importCsvTable(
     throw new CoreError("BAD_REQUEST", "The file has no header row", {
       field: "content",
     });
-  if (parsed.header.length > MAX_TABLE_COLUMNS)
-    throw new CoreError(
-      "PRECONDITION_FAILED",
-      `The file has ${parsed.header.length} columns; the limit is ${MAX_TABLE_COLUMNS}`,
-    );
-  if (parsed.rows.length > MAX_TABLE_ROWS)
-    throw new CoreError(
-      "PRECONDITION_FAILED",
-      `The file has ${parsed.rows.length} rows; the limit is ${MAX_TABLE_ROWS}`,
-    );
   // Quoted multi-line headers can carry line/paragraph separators or NUL; flatten them
   // to spaces the same way the title is sanitized below.
   const sanitizedHeader = parsed.header.map((h) =>

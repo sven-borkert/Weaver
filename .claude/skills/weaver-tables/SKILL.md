@@ -106,8 +106,9 @@ Shared storage primitives use `weaver-git-store`; machine HTTP grants/publishing
   precedence order: number, datetime, date, boolean, url, longtext, else
   text) from its non-empty values; `coerceCsvCell` converts a raw cell under
   that type. `packages/core/src/services/tableImport.ts`
-  (`importCsvTable`) caps input at `MAX_DATA_FILE_BYTES` (`tables/validation.ts`,
-  5 MB), truncates/dedupes column names to the 100-character cap before
+  (`importCsvTable`) checks the Editor role before it parses, caps input at
+  `MAX_DATA_FILE_BYTES` (`tables/validation.ts`, 5 MB), passes the column and
+  row limits into `parseCsv` (which stops there, before padding any row), truncates/dedupes column names to the 100-character cap before
   `columnNamesFromHeader`, derives the title from the file name
   (`documents/importMarkdown.ts`'s `titleFromFileName`), and writes through the
   same `createTable` tail as the create dialog — one commit, one

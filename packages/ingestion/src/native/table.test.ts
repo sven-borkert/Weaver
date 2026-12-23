@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { headerOverflowWarning, tableFromRows } from "./table";
 
 describe("tableFromRows", () => {
+  it("refuses an oversize table before it pads any row", () => {
+    const rows = [
+      ["a"],
+      Array<string>(50_000).fill("x"),
+      ...Array.from({ length: 25_000 }, () => ["x"]),
+    ];
+    expect(tableFromRows(rows, null)).toEqual({
+      failureKind: "validation",
+      message: "a table draft may have at most 100 columns",
+    });
+  });
+
   it("uses the first row as header, names blanks, and de-duplicates", () => {
     expect(
       tableFromRows(

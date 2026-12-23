@@ -22,15 +22,28 @@ function megabytes(bytes: number): string {
   return (Math.ceil(bytes / 100_000) / 10).toFixed(1);
 }
 
+/** The column and row limits alone, for a caller that must check them before it builds the rows. */
+export function draftTableSizeIssue(
+  columns: number,
+  rows: number,
+): string | null {
+  if (columns > MAX_DRAFT_TABLE_COLUMNS) {
+    return `a table draft may have at most ${MAX_DRAFT_TABLE_COLUMNS} columns`;
+  }
+  if (rows > MAX_DRAFT_TABLE_ROWS) {
+    return `a table draft may have at most ${MAX_DRAFT_TABLE_ROWS} rows`;
+  }
+  return null;
+}
+
 /** Returns a user-facing reason when a parsed table cannot become a draft. */
 export function draftTableIssue(
   columns: DraftTableColumn[],
   rows: string[][],
 ): string | null {
   if (columns.length === 0) return "a table draft needs at least one column";
-  if (columns.length > MAX_DRAFT_TABLE_COLUMNS) {
-    return `a table draft may have at most ${MAX_DRAFT_TABLE_COLUMNS} columns`;
-  }
+  const sizeIssue = draftTableSizeIssue(columns.length, rows.length);
+  if (sizeIssue) return sizeIssue;
   const names = new Set<string>();
   for (const column of columns) {
     if (!DRAFT_COLUMN_TYPES.includes(column.type))
@@ -44,9 +57,6 @@ export function draftTableIssue(
     }
     if (names.has(column.name)) return `duplicate column name ${column.name}`;
     names.add(column.name);
-  }
-  if (rows.length > MAX_DRAFT_TABLE_ROWS) {
-    return `a table draft may have at most ${MAX_DRAFT_TABLE_ROWS} rows`;
   }
   let bytes = 0;
   for (const row of rows) {
