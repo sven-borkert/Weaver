@@ -120,7 +120,16 @@ function withinToolInputLimit(args: unknown): boolean {
   return true;
 }
 
-/** Derives diagnostic metadata only from values accepted by the current contract. */
+/** For what a schema returned: its keys are the names the schema knows. */
+function acceptedToolMetadata(data: unknown): ValidatedToolMetadata {
+  return {
+    valid: true,
+    projectId: projectIdOf(data),
+    argumentNames: isRecord(data) ? Object.keys(data) : [],
+  };
+}
+
+/** Derives diagnostic metadata from raw input, only if the current contract accepts it. */
 export async function validatedToolMetadata(
   contract: AnyToolContract,
   args: unknown,
@@ -132,11 +141,7 @@ export async function validatedToolMetadata(
     if (!parsed.success) {
       return { valid: false, projectId: null, argumentNames: [] };
     }
-    return {
-      valid: true,
-      projectId: projectIdOf(parsed.data),
-      argumentNames: isRecord(parsed.data) ? Object.keys(parsed.data) : [],
-    };
+    return acceptedToolMetadata(parsed.data);
   } catch {
     return { valid: false, projectId: null, argumentNames: [] };
   }
@@ -197,6 +202,7 @@ export function emitMcpToolDiagnostic(input: {
   }
 }
 
+/** `args` is what the contract's schema returned, from the SDK or from call_tool. */
 export async function executeContract(
   contract: AnyToolContract,
   args: unknown,
@@ -205,7 +211,8 @@ export async function executeContract(
   options: { via?: "call_tool" } = {},
 ): Promise<CallToolResult> {
   const started = Date.now();
-  const metadata = await validatedToolMetadata(contract, args);
+  // Parsing again would refuse converted values, such as a date made from a string.
+  const metadata = acceptedToolMetadata(args);
   const signal = AbortSignal.any([
     requestSignal,
     AbortSignal.timeout(deps.toolTimeoutMs),

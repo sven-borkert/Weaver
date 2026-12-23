@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineTool, type ToolContext } from "@weaver/assistant-tools/contract";
+import { ASSISTANT_TOOLS, MCP_TOOLS } from "@weaver/assistant-tools/registry";
 import { DEFAULT_DIAGNOSTICS_SETTINGS } from "@weaver/core/diagnostics/settings";
 import {
   flushDiagnostics,
@@ -18,6 +19,7 @@ import { citationResource } from "./resources";
 import { readOneNoteTool } from "@weaver/assistant-tools/tools/artifactsNotebook";
 import {
   citationLinks,
+  contractJsonSchema,
   executeContract,
   jsonSafeOutput,
   registerContractTools,
@@ -686,5 +688,136 @@ describe("registerContractTools annotations", () => {
       idempotentHint: true,
     });
     expect(registered(readOneNoteTool)).toMatchObject({ readOnlyHint: false });
+  });
+});
+
+type JsonSchema = {
+  type?: string;
+  const?: unknown;
+  enum?: unknown[];
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  items?: JsonSchema;
+  minItems?: number;
+  minimum?: number;
+  exclusiveMinimum?: number;
+  minLength?: number;
+  format?: string;
+  pattern?: string;
+};
+
+const SAMPLE_STRINGS = [
+  "a".repeat(40),
+  "a".repeat(64),
+  "abcdef12",
+  "key-00000001",
+  "p-001",
+];
+
+function sample(schema: JsonSchema, optional: boolean): unknown {
+  if ("const" in schema) return schema.const;
+  if (schema.enum) return schema.enum[0];
+  const union = schema.anyOf ?? schema.oneOf;
+  if (union) return sample(union[0]!, optional);
+  if (schema.type === "object")
+    return Object.fromEntries(
+      Object.entries(schema.properties ?? {})
+        .filter(
+          ([key]) =>
+            optional || key === "projectId" || schema.required?.includes(key),
+        )
+        .map(([key, value]) => [key, sample(value, optional)]),
+    );
+  if (schema.type === "array")
+    return Array.from({ length: schema.minItems ?? 0 }, () =>
+      sample(schema.items!, optional),
+    );
+  if (schema.type === "boolean") return true;
+  if (schema.type === "integer" || schema.type === "number")
+    return schema.minimum ?? (schema.exclusiveMinimum ?? 0) + 1;
+  if (schema.format === "uuid") return "11111111-1111-4111-8111-111111111111";
+  if (schema.format === "date-time") return "2026-01-01T00:00:00Z";
+  if (schema.format === "uri") return "https://example.org/mcp";
+  const { pattern } = schema;
+  if (pattern)
+    return SAMPLE_STRINGS.find((value) => new RegExp(pattern).test(value));
+  return "a".repeat(Math.max(1, schema.minLength ?? 1));
+}
+
+/** Tools whose refinements the JSON Schema does not express. */
+const SAMPLE_OVERRIDES: Record<string, unknown> = {
+  get_diagnostic_event: { reference: "abcdef12" },
+  update_external_connection: {
+    id: "11111111-1111-4111-8111-111111111111",
+    expectedRevision: 1,
+    patch: { name: "name" },
+  },
+};
+
+async function validInput(contract: (typeof MCP_TOOLS)[number]) {
+  const schema = contractJsonSchema(contract) as JsonSchema;
+  for (const input of [
+    SAMPLE_OVERRIDES[contract.name],
+    sample(schema, true),
+    sample(schema, false),
+  ]) {
+    if (input === undefined) continue;
+    const parsed = await contract.inputSchema.safeParseAsync(input);
+    if (parsed.success)
+      return { input: input as Record<string, unknown>, data: parsed.data };
+  }
+  throw new Error(`no valid sample input for ${contract.name}`);
+}
+
+describe("audit metadata of every contract", () => {
+  it("records the project and argument names of accepted input, never values", async () => {
+    const contracts = [...new Set([...MCP_TOOLS, ...ASSISTANT_TOOLS])];
+    const expected: Array<{
+      tool: string;
+      projectId: unknown;
+      argumentNames: string[];
+    }> = [];
+    const audited: unknown[] = [];
+    const rows = await captureDiagnostics(async () => {
+      for (const contract of contracts) {
+        const { input, data } = await validInput(contract);
+        // As after the SDK or call_tool: the schema has converted the values.
+        await executeContract(
+          {
+            ...contract,
+            capability: "system:admin",
+            execute: async () => ({ output: {} }),
+          },
+          data,
+          new AbortController().signal,
+          deps({
+            onAudit: async (event) => {
+              audited.push(event.projectId);
+              return true;
+            },
+          }),
+        );
+        expected.push({
+          tool: contract.name,
+          projectId: input.projectId ?? null,
+          argumentNames: Object.keys(data as object),
+        });
+        expect(expected.at(-1)!.argumentNames, contract.name).toEqual(
+          expect.arrayContaining(
+            (contractJsonSchema(contract) as JsonSchema).required ?? [],
+          ),
+        );
+      }
+    });
+    expect(audited).toEqual(expected.map((entry) => entry.projectId));
+    expect(
+      rows
+        .filter((row) => row.event === "admin.tool.called")
+        .map((row) => row.details),
+    ).toEqual(
+      expected.map(({ tool, argumentNames }) => ({ tool, argumentNames })),
+    );
   });
 });
