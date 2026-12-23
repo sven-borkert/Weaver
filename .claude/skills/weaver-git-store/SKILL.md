@@ -66,7 +66,8 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   callback's result or original error.
 - Recovery removes interrupted writer residue, including ignored files, only
   inside the locked data repository. It handles unborn HEAD, rejects fresh Git
-  locks, validates the real `.git` directory, and disables attribute filters.
+  locks, validates the real `.git` directory, and switches off every attribute that
+  changes file bytes (`info/attributes` outranks each pulled `.gitattributes`).
   Do not extend traversal into loose-object directories or follow symlinks.
 - `readFileFromWorktree` reads committed HEAD despite its historical name.
   To test physical rollback residue, use filesystem reads inside the failing

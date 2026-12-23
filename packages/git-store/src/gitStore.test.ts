@@ -1457,6 +1457,37 @@ it("stages new files despite remote ignore rules and preserves canonical LF text
   });
 });
 
+it.each([
+  "*.md working-tree-encoding=UTF-16LE\n",
+  "[attr]wide working-tree-encoding=UTF-16LE\n*.md wide\n",
+])("ignores the encoding that remote attributes set: %j", async (rules) => {
+  const { withProjectRepo } = await import("./gitStore");
+  const id = randomUUID();
+  const author = {
+    name: "User",
+    email: "user@example.test",
+    userId: randomUUID(),
+  };
+  await withProjectRepo(id, async (repo) => {
+    await repo.writeFileAtomic("old.md", "Größe\n");
+    await repo.writeFileAtomic("nested/.gitattributes", rules);
+    await repo.writeFileAtomic(".gitattributes", rules);
+    await repo.commitAll("change from a remote", author);
+  });
+  await withProjectRepo(id, async (repo) => {
+    expect(await readFile(path.join(repo.dir, "old.md"), "utf8")).toBe(
+      "Größe\n",
+    );
+    await repo.writeFileAtomic("nested/new.md", "Straße!\n");
+    const sha = await repo.commitAll("create: new.md", author);
+    expect(await repo.showFileAt(sha, "old.md")).toBe("Größe\n");
+    expect(await repo.showFileAt(sha, "nested/new.md")).toBe("Straße!\n");
+    expect(
+      (await repo.logForPath("old.md", { skip: 0, limit: 5 })).length,
+    ).toBe(1);
+  });
+});
+
 it("removes only safe fresh untracked files", async () => {
   const { withProjectRepo } = await import("./gitStore");
   await withProjectRepo(randomUUID(), async (repo) => {

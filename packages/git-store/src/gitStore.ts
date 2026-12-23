@@ -701,7 +701,7 @@ async function recover(dir: string): Promise<void> {
   await mkdir(path.join(realGitDir, "info"), { recursive: true });
   await writeFile(
     path.join(realGitDir, "info", "attributes"),
-    "* -text -eol -ident -filter -diff\n",
+    "* -text -eol -ident -filter -diff !working-tree-encoding\n",
   );
   const git = gitFor(dir);
   if (!(await git.raw(["rev-list", "--all", "--max-count=1"])).trim()) {

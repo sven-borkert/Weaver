@@ -33,6 +33,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 - One damaged document no longer keeps a project from getting semantic search and its knowledge graph. The index is finished without it, and the project's knowledge status names it.
 - Documents and tables refuse null characters, which the database cannot store. Files that already contain one can be read, searched and saved again.
+- A pulled `.gitattributes` file that sets a text encoding no longer makes documents unreadable.
 - Titles and headings that are cut to 200 characters no longer end in half an emoji.
 - Saving a document no longer deletes pictures in table cells. Diagrams and horizontal rules, which a Markdown table cell cannot hold, are refused there instead of disappearing.
 - A picture inside a link, such as a badge, keeps its link.
