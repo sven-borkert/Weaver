@@ -104,8 +104,9 @@ absence of a second write.
 
 Rate-limit upserts only advance the stored time window. Delayed requests from an older window are limited and cannot reset accounting.
 
-HTTP admission limits unknown credentials by trusted source before database work.
-Only successfully verified exact token hashes earn a one-minute credential bucket;
-every request still revalidates live authority and charges the durable key limit.
-Source addresses use `x-real-ip` only with `WEAVER_AUTH_TRUST_PROXY`; without a
-trusted proxy, requests share the `direct` bucket. Never bucket unverified key IDs.
+Every request is authenticated first and then charges the durable key limit.
+Only requests that fail before authentication count against their source address
+(`admission.ts`, 240 a minute); past that they get 429 and write no event, and a
+valid key is never refused because of them. Source addresses use `x-real-ip` only
+with `WEAVER_AUTH_TRUST_PROXY`; without a trusted proxy, requests share the
+`direct` bucket. Never bucket unverified key IDs.

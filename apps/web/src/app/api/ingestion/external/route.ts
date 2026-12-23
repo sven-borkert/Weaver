@@ -1,5 +1,10 @@
 import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
-import { createSlidingWindowLimiter } from "@weaver/core/security/rateLimit";
+import {
+  createSlidingWindowLimiter,
+  type RateLimitDecision,
+} from "@weaver/core/security/rateLimit";
+import type { BearerVerifiers } from "@weaver/auth";
+import { API_KEY_PREFIX } from "@weaver/auth/constants";
 import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
@@ -36,7 +41,22 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const attempts = createSlidingWindowLimiter({ limit: 120, windowMs: 60_000 });
+// Only failed authentication counts here, so it can never refuse a valid key.
+const failures = createSlidingWindowLimiter({ limit: 120, windowMs: 60_000 });
+
+const PERSONAL_API_KEY = new RegExp(`^${API_KEY_PREFIX}[A-Za-z]{64}$`);
+
+/** Refuses what cannot be a key before the database is asked. */
+function keyVerifiers(): BearerVerifiers {
+  const verifiers = getBearerVerifiers();
+  return {
+    ...verifiers,
+    verifyApiKey: async (key) =>
+      PERSONAL_API_KEY.test(key)
+        ? verifiers.verifyApiKey(key)
+        : { ok: false, reason: "invalid" },
+  };
+}
 
 type Submission = { projectId: string; label?: string; staged: StagedUpload[] };
 
@@ -53,28 +73,35 @@ function credentialErrorResponse(error: unknown): Response | undefined {
 
 /** Accepts a single external feed file through a personal API key. */
 export async function POST(req: NextRequest): Promise<Response> {
-  const attempt = attempts.check(
-    clientAddressKey(
-      requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
-    ),
+  const address = clientAddressKey(
+    requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
   );
-  if (!attempt.allowed)
-    return problem(
-      429,
-      "rate limit exceeded",
-      {},
-      { "retry-after": String(attempt.retryAfterSeconds) },
-    );
   const requestId = randomUUID();
   const started = Date.now();
   let actor: UserSecurityContext;
+  let failure: RateLimitDecision | undefined;
   try {
     actor = await resolveApiKeySecurityContext(
       db,
-      getBearerVerifiers(),
+      keyVerifiers(),
       req.headers.get("authorization"),
+      {
+        recordRejection: (reason) => {
+          // A key over its own limit is a valid key, not a failed attempt.
+          if (reason === "rate_limited") return true;
+          failure = failures.check(address);
+          return failure.allowed;
+        },
+      },
     );
   } catch (error) {
+    if (failure && !failure.allowed)
+      return problem(
+        429,
+        "rate limit exceeded",
+        {},
+        { "retry-after": String(failure.retryAfterSeconds) },
+      );
     const response = credentialErrorResponse(error);
     if (response) return response;
     throw error;

@@ -27,6 +27,7 @@ vi.mock("@weaver/core/diagnostics/writer", () => ({
   captureError: vi.fn(),
 }));
 
+import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
 import { resolveProjectMachineContext } from "@weaver/core/security/projectMachine";
 import { handleProjectApiRequest } from "./dispatch";
 
@@ -39,44 +40,47 @@ describe("machine API admission", () => {
     vi.clearAllMocks();
   });
 
-  it("rejects rotating unknown credentials before authentication and leaves other sources available", async () => {
-    vi.mocked(resolveProjectMachineContext).mockRejectedValue(
-      new CoreError("UNAUTHORIZED"),
+  it("limits failed attempts by source without ever refusing a valid key", async () => {
+    vi.mocked(resolveProjectMachineContext).mockImplementation(
+      async (_db, authorization) => {
+        if (authorization !== "Bearer good")
+          throw new CoreError("UNAUTHORIZED");
+        return {
+          kind: "projectMachine",
+          projectId,
+          keyId: "key",
+          name: "Key",
+          policyVersion: 1,
+        };
+      },
     );
     const route = projectApiRoute("documents");
-    const request = (i: number, address = "192.0.2.40") =>
-      new Request(`http://localhost/api/v1/projects/${projectId}/documents`, {
-        headers: { authorization: `Bearer fake-${i}`, "x-real-ip": address },
-      });
-    let limited: Response | undefined;
-    for (let i = 0; i < 500; i++) {
-      const response = await handleProjectApiRequest(
-        request(i),
+    const send = (token: string, address = "192.0.2.40") =>
+      handleProjectApiRequest(
+        new Request(`http://localhost/api/v1/projects/${projectId}/documents`, {
+          headers: {
+            authorization: `Bearer ${token}`,
+            "x-real-ip": address,
+          },
+        }),
         { projectId },
         route,
       );
-      if (response.status === 429) {
-        limited = response;
-        break;
-      }
-      expect(response.status).toBe(401);
-    }
-    expect(limited?.status).toBe(429);
-    expect(limited?.headers.get("retry-after")).toMatch(/^\d+$/);
-    const calls = vi.mocked(resolveProjectMachineContext).mock.calls.length;
-    expect(
-      (await handleProjectApiRequest(request(501), { projectId }, route))
-        .status,
-    ).toBe(429);
-    expect(resolveProjectMachineContext).toHaveBeenCalledTimes(calls);
-    expect(
-      (
-        await handleProjectApiRequest(
-          request(502, "192.0.2.41"),
-          { projectId },
-          route,
-        )
-      ).status,
-    ).toBe(401);
+    const rejections = () =>
+      vi
+        .mocked(emitDiagnostic)
+        .mock.calls.filter(
+          ([event]) => event.event === "project_api.request.rejected",
+        ).length;
+
+    for (let i = 0; i < 240; i++)
+      expect((await send(`fake-${i}`)).status).toBe(401);
+    const limited = await send("fake-240");
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
+    expect(rejections()).toBe(240);
+
+    expect((await send("good")).status).toBe(200);
+    expect((await send("fake", "192.0.2.41")).status).toBe(401);
   });
 });

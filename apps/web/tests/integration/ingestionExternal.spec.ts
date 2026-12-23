@@ -755,16 +755,42 @@ describe("external feed route", () => {
   });
 });
 
-it("bounds unverified token rotation by source before credential verification", async () => {
-  const statuses: number[] = [];
-  for (let index = 0; index < 121; index++) {
-    const response = await externalRoute(
+// Last: it uses up the failed attempts of the address all requests here share.
+it("never refuses a valid key because of requests without one", async () => {
+  await resetDb();
+  setJobQueueForTests(new FakeJobQueue());
+  const { project, key } = await editorWithKey("flood");
+  const verify = vi.spyOn(testAuth().api, "verifyApiKey");
+  const diagnostic = vi.spyOn(diagnosticWriter, "emitDiagnostic");
+  const send = (authorization?: string) =>
+    externalRoute(
       new Request(ROUTE_URL, {
         method: "POST",
-        headers: { authorization: `Bearer wvr_invalid_${index}` },
+        headers: authorization ? { authorization } : {},
       }),
     );
-    statuses.push(response.status);
-  }
-  expect(statuses).toContain(429);
+  const rejections = () =>
+    diagnostic.mock.calls.filter(
+      ([event]) => event.event === "auth.bearer.rejected",
+    ).length;
+
+  for (const header of [undefined, "Basic d3ZyXzp4", "Bearer wvr_short"])
+    expect((await send(header)).status).toBe(401);
+  expect(verify).not.toHaveBeenCalled();
+
+  for (let index = 0; index < 130; index++) await send(`Bearer junk-${index}`);
+  const limited = await send("Bearer junk");
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
+  const recorded = rejections();
+  expect(recorded).toBeLessThanOrEqual(120);
+  expect((await send(`Bearer wvr_${"a".repeat(64)}`)).status).toBe(429);
+  expect(rejections()).toBe(recorded);
+
+  const accepted = await externalRoute(
+    multipartRequest(key.secret, feedForm(project.id, markdownFile())),
+  );
+  expect(accepted.status).toBe(201);
+  setJobQueueForTests(null);
+  vi.restoreAllMocks();
 });

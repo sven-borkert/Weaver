@@ -4,6 +4,8 @@ export type GlobalRole = (typeof GLOBAL_ROLES)[number];
 // own ceiling, so a longer value could be set by an admin but never changed.
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 128;
+/** Identifiable prefix for personal API keys (spec §8). */
+export const API_KEY_PREFIX = "wvr_";
 export const API_KEY_NAME_MAX_LENGTH = 80;
 export const API_KEY_MAX_EXPIRY_DAYS = 365;
 export const API_KEY_MAX_RATE_LIMIT_PER_MINUTE = 10_000;

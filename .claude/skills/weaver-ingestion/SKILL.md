@@ -122,7 +122,9 @@ The browser normalizes Windows Excel-typed CSV to `text/csv`, shows server-autho
 
 The external feed (`POST /api/ingestion/external`) authenticates a personal API
 key only, requires `ingest:external` plus Editor membership
-(`authorizeIngestionUpload(…, "external")`), checks the per-key sliding window,
+(`authorizeIngestionUpload(…, "external")`), checks the per-key sliding window
+after the key (only failed authentication counts against the address: 120 a
+minute, then 429 without events; what cannot be a key never reaches the database),
 and then accepts exactly one file as multipart (same streaming parser,
 `maxFiles: 1`) or as JSON with base64 content bounded by the smaller of
 `MAX_EXTERNAL_JSON_FILE_BYTES` and the file cap. It never reads cookies, needs

@@ -984,7 +984,9 @@ invalid, or revoked key), `403` (capability or Editor role missing), `404`
 `413`, `415`, `429` (every response sets `Retry-After`; Better Auth's per-key
 limit falls back to 60 seconds), or `503`. The per-key, single-instance
 in-process window is `WEAVER_INGESTION_EXTERNAL_RATE_LIMIT_PER_MINUTE`
-(default 60). A `503` that carries `{ batchId, file }` means the file was
+(default 60). Requests without a valid key are counted separately by source
+address and are answered with `429` after 120 a minute; they never block a valid
+key. A `503` that carries `{ batchId, file }` means the file was
 stored but its parse job could not be published: do not resubmit, the scheduled
 reconcile republishes it.
 

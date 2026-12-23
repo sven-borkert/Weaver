@@ -19,10 +19,15 @@ import {
 } from "@weaver/core/security/context";
 import { Prisma, type PrismaClient } from "@weaver/db/client";
 
+/** Returns false to keep a rejection out of the diagnostic log. */
+type RecordRejection = (reason: BearerRejection) => boolean;
+
 function rejected(
   reason: BearerRejection,
   credentialPrefix: string | null,
+  record?: RecordRejection,
 ): void {
+  if (record && !record(reason)) return;
   emitDiagnostic({
     event: "auth.bearer.rejected",
     severity: "warn",
@@ -60,19 +65,20 @@ export async function resolveApiKeySecurityContext(
   db: PrismaClient,
   verifiers: BearerVerifiers,
   authorizationHeader: string | null | undefined,
+  { recordRejection }: { recordRejection?: RecordRejection } = {},
 ): Promise<UserSecurityContext> {
   if (!authorizationHeader) {
-    rejected("missing", null);
+    rejected("missing", null, recordRejection);
     throw new CoreError("UNAUTHORIZED", "A personal API key is required");
   }
   const token = parseBearerToken(authorizationHeader);
   if (!token) {
-    rejected("malformed", null);
+    rejected("malformed", null, recordRejection);
     throw new CoreError("UNAUTHORIZED", "A personal API key is required");
   }
   const credentialPrefix = token.slice(0, 8);
   if (!token.startsWith(API_KEY_PREFIX)) {
-    rejected("invalid", credentialPrefix);
+    rejected("invalid", credentialPrefix, recordRejection);
     throw new CoreError("UNAUTHORIZED", "A personal API key is required");
   }
   const verification = await verifiers.verifyApiKey(token);
@@ -80,6 +86,7 @@ export async function resolveApiKeySecurityContext(
     await resolveVerifiedCredentialContext(db, verification, {
       includeRejectionReason: false,
       credentialPrefix,
+      recordRejection,
     })
   ).security;
 }
@@ -97,10 +104,15 @@ async function resolveVerifiedCredentialContext(
   options: {
     includeRejectionReason: boolean;
     credentialPrefix: string | null;
+    recordRejection?: RecordRejection;
   },
 ): Promise<McpPrincipal> {
   if (!verification.ok) {
-    rejected(verification.reason, options.credentialPrefix);
+    rejected(
+      verification.reason,
+      options.credentialPrefix,
+      options.recordRejection,
+    );
     if (verification.reason === "rate_limited") {
       throw new CoreError("TOO_MANY_REQUESTS", "API key rate limit exceeded");
     }
@@ -114,7 +126,7 @@ async function resolveVerifiedCredentialContext(
   }
   const { credential } = verification;
   if (credential.kind === "oauth" && credential.expiresAtMs <= Date.now()) {
-    rejected("expired", options.credentialPrefix);
+    rejected("expired", options.credentialPrefix, options.recordRejection);
     throw new CoreError(
       "UNAUTHORIZED",
       "Invalid bearer credential",
@@ -138,7 +150,7 @@ async function resolveVerifiedCredentialContext(
     user.mustChangePassword ||
     (user.banned && (!user.banExpires || user.banExpires > new Date()))
   ) {
-    rejected("invalid", options.credentialPrefix);
+    rejected("invalid", options.credentialPrefix, options.recordRejection);
     throw new CoreError(
       "UNAUTHORIZED",
       "Invalid bearer credential",
@@ -174,7 +186,7 @@ async function resolveVerifiedCredentialContext(
       GROUP BY k."id"
     `);
     if (!policy || policy.enabled === false || policy.referenceId !== user.id) {
-      rejected("revoked", options.credentialPrefix);
+      rejected("revoked", options.credentialPrefix, options.recordRejection);
       throw new CoreError(
         "UNAUTHORIZED",
         "Invalid bearer credential",

@@ -26,7 +26,7 @@ import {
   readProjectApiJson,
 } from "./body";
 import { projectApiErrorResponse, projectApiHeaders } from "./respond";
-import { projectApiAdmission } from "./admission";
+import { projectApiFailures } from "./admission";
 import { requestClientAddress } from "~/server/clientAddress";
 import { env } from "~/env";
 
@@ -45,14 +45,7 @@ export async function handleProjectApiRequest(
   let status = 500;
   let commitSha: string | null = null;
   let resourceId = params.documentId ?? params.tableId ?? null;
-  let admission: ReturnType<typeof projectApiAdmission.check> | undefined;
   try {
-    admission = projectApiAdmission.check(
-      req.headers.get("authorization"),
-      clientAddressKey(
-        requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
-      ),
-    );
     checkProjectApiDeclaredSize(req);
     for (const value of Object.values(params))
       if (!machineUuid.safeParse(value).success)
@@ -63,7 +56,6 @@ export async function handleProjectApiRequest(
       params.projectId,
     );
     authenticated = context;
-    admission.verified();
     await admitProjectMachineRequest(db, context);
     const url = new URL(req.url);
     if (
@@ -137,8 +129,24 @@ export async function handleProjectApiRequest(
       headers,
     });
   } catch (error) {
-    if (!authenticated) admission?.rejected();
-    const response = projectApiErrorResponse(error, requestId);
+    let response = projectApiErrorResponse(error, requestId);
+    let refused = false;
+    if (!authenticated && response.status < 500) {
+      const decision = projectApiFailures.check(
+        clientAddressKey(
+          requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+        ),
+      );
+      if (!decision.allowed) {
+        refused = true;
+        response = projectApiErrorResponse(
+          new CoreError("TOO_MANY_REQUESTS", "Rate limit exceeded", {
+            retryAfterSeconds: decision.retryAfterSeconds,
+          }),
+          requestId,
+        );
+      }
+    }
     status = response.status;
     const details = error instanceof CoreError ? error.details : undefined;
     if (details?.reason === "RECEIPT_PENDING") {
@@ -167,7 +175,7 @@ export async function handleProjectApiRequest(
               : null,
         },
       });
-    if (!authenticated)
+    if (!authenticated && !refused)
       // An unverified token's key UUID is never recorded as an identity.
       emitDiagnostic({
         event: "project_api.request.rejected",
