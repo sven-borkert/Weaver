@@ -826,6 +826,11 @@ reader calls before any format-specific parser opens the bytes:
   structurally-invalid ZIP), `invalid`, `encrypted`, `zip64`, `too_large`,
   `too_many_entries`. It checks **declared** sizes from the central directory
   only (`MAX_EXPANDED_BYTES` 128 MiB, `MAX_ARCHIVE_ENTRIES` 10,000).
+- The guard must see the archive ExcelJS and mammoth see through JSZip: the
+  last end record in the file has to end at its end, and `invalid` also covers
+  a local name that differs from the listed one, duplicate or `.`/`..`/empty
+  path segment names, a Unicode path field that renames an entry and a file
+  marked as a folder.
 - `assertReadableArchive(bytes)` throws the mapped `ArtifactReadError`:
   `encrypted` → `encrypted`; `invalid`/`not_archive` → `malformed`; everything
   else → `resource_limit`.

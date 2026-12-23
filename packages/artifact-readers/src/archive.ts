@@ -52,19 +52,55 @@ function readCentralDirectoryHeader(
   };
 }
 
-/** Locates the end-of-central-directory record, scanning back from the end
- *  of the file (it may be followed by a variable-length comment). */
+const END_SIGNATURE = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+
+/** The last end record signature, as JSZip picks it; null unless that record ends exactly at the end of the file. */
 function locateEndOfCentralDirectory(buffer: Buffer): number | null {
-  let end = buffer.length - 22;
-  for (; end >= Math.max(0, buffer.length - 65557); end--) {
+  const end = buffer.lastIndexOf(END_SIGNATURE);
+  if (end === -1 || end + 22 > buffer.length) return null;
+  return end + 22 + buffer.readUInt16LE(end + 20) === buffer.length
+    ? end
+    : null;
+}
+
+/** True when JSZip would list the entry at `offset` under another name, or as a folder. */
+function isAmbiguousEntry(
+  buffer: Buffer,
+  offset: number,
+  header: CentralDirectoryHeader,
+): boolean {
+  const nameEnd = offset + 46 + header.nameLength;
+  const name = buffer.subarray(offset + 46, nameEnd);
+  const localStart = header.localOffset + 30;
+  const localLength = buffer.readUInt16LE(header.localOffset + 26);
+  if (!name.equals(buffer.subarray(localStart, localStart + localLength)))
+    return true;
+  const text = name.toString("utf8");
+  const segments = text.split("/");
+  if (text.endsWith("/")) segments.pop();
+  if (segments.some((part) => part === "" || part === "." || part === ".."))
+    return true;
+  const attributes = buffer.readUInt32LE(offset + 38);
+  const madeByUnix = buffer.readUInt8(offset + 5) === 3;
+  const folder =
+    (attributes & 0x10) !== 0 ||
+    (madeByUnix && ((attributes >>> 16) & 0x4000) !== 0);
+  if (folder && !text.endsWith("/")) return true;
+  // The Info-ZIP Unicode path field (0x7075) replaces the name in JSZip.
+  const extraEnd = Math.min(
+    nameEnd + buffer.readUInt16LE(offset + 30),
+    buffer.length,
+  );
+  for (let field = nameEnd; field + 4 < extraEnd;) {
+    const next = field + 4 + buffer.readUInt16LE(field + 2);
     if (
-      buffer.readUInt32LE(end) === 0x06054b50 &&
-      end + 22 + buffer.readUInt16LE(end + 20) === buffer.length
-    ) {
-      return end;
-    }
+      buffer.readUInt16LE(field) === 0x7075 &&
+      !name.equals(buffer.subarray(field + 9, next))
+    )
+      return true;
+    field = next;
   }
-  return null;
+  return false;
 }
 
 /** Verifies actual expansion before handing an archive to unbounded parsers. */
@@ -83,6 +119,7 @@ export function archiveProblem(
   if (count > MAX_ARCHIVE_ENTRIES) return "too_many_entries";
   if (offset + size !== end) return "invalid";
   let expanded = 0;
+  const names = new Set<string>();
   for (let index = 0; index < count; index++) {
     const header = readCentralDirectoryHeader(buffer, offset, end);
     if (!header) return "invalid";
@@ -100,6 +137,11 @@ export function archiveProblem(
       buffer.readUInt16LE(header.localOffset + 26) +
       buffer.readUInt16LE(header.localOffset + 28);
     if (dataOffset + header.compressed > end) return "invalid";
+    if (isAmbiguousEntry(buffer, offset, header)) return "invalid";
+    names.add(
+      buffer.toString("utf8", offset + 46, offset + 46 + header.nameLength),
+    );
+    if (names.size !== index + 1) return "invalid";
     if (verifyExpansion)
       try {
         const actual = extractEntry(

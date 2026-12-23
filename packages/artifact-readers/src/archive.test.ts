@@ -1,4 +1,5 @@
 import { crc32, deflateRawSync } from "node:zlib";
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import {
   archiveProblem,
@@ -571,5 +572,135 @@ describe("WORD_MEDIA_PART", () => {
     expect(WORD_MEDIA_PART.test("word/embeddings/image1.png")).toBe(false);
     expect(WORD_MEDIA_PART.test("word/media/")).toBe(false);
     expect(WORD_MEDIA_PART.test(`word/media/${"n".repeat(256)}`)).toBe(false);
+  });
+});
+
+describe("an archive another parser would read differently", () => {
+  const names = async (bytes: Buffer) =>
+    Object.keys((await JSZip.loadAsync(bytes)).files);
+
+  /** `outer` with `comment` as its archive comment. */
+  function withComment(outer: Buffer, comment: Buffer): Buffer {
+    const bytes = Buffer.concat([outer, comment]);
+    bytes.writeUInt16LE(comment.length, outer.length - 2);
+    return bytes;
+  }
+
+  /** A directory for one entry "other", placed at `at` in a larger file. */
+  function hiddenDirectory(at: number): Buffer {
+    const zip = buildZip({ other: "hidden" });
+    const end = zip.length - 22;
+    const directory = zip.readUInt32LE(end + 16);
+    zip.writeUInt32LE(at, directory + 42);
+    zip.writeUInt32LE(at + directory, end + 16);
+    return zip;
+  }
+
+  it.each([
+    ["in the comment", Buffer.alloc(1)],
+    ["in the comment, with data behind it", Buffer.alloc(100, 1)],
+  ])("refuses a second end record %s", async (_, behind) => {
+    const outer = buildZip({ "a.txt": "hello" });
+    const bytes = withComment(
+      outer,
+      Buffer.concat([hiddenDirectory(outer.length), behind]),
+    );
+    expect(await names(bytes)).toEqual(["other"]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("not_archive");
+    expect(readArchiveEntry(bytes, "a.txt", 100)).toBeNull();
+    expect(listArchiveEntryNames(bytes)).toEqual([]);
+    expect(
+      readArchiveEntries(
+        bytes,
+        () => true,
+        100,
+        { maxEntries: 10, maxNameBytes: 100 },
+        () => true,
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses data behind the end record", () => {
+    const bytes = Buffer.concat([
+      buildZip({ "a.txt": "hello" }),
+      Buffer.from("trailing"),
+    ]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("not_archive");
+  });
+
+  it("refuses data before the first entry that the offsets do not count", () => {
+    const bytes = Buffer.concat([
+      Buffer.from("prefix"),
+      buildZip({ "a.txt": "hello" }),
+    ]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("invalid");
+  });
+
+  it("accepts an archive that stores another archive", async () => {
+    const bytes = buildArchive([
+      {
+        name: "word/embeddings/sheet.xlsx",
+        content: buildZip({ "xl/workbook.xml": "<workbook/>" }),
+      },
+    ]);
+    expect(archiveProblem(bytes)).toBeNull();
+    expect(await names(bytes)).toContain("word/embeddings/sheet.xlsx");
+  });
+
+  it("refuses an entry whose local name differs from its listed name", async () => {
+    const bytes = buildZip({ "a.txt": "hello" });
+    bytes.write("b", 30);
+    expect(await names(bytes)).toEqual(["b.txt"]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("invalid");
+  });
+
+  it("refuses an extra field that renames an entry", async () => {
+    const bytes = buildZip({ "a.txt": "hello" });
+    const end = bytes.length - 22;
+    const field = Buffer.alloc(14);
+    field.writeUInt16LE(0x7075, 0);
+    field.writeUInt16LE(10, 2);
+    field.writeUInt8(1, 4);
+    field.writeUInt32LE(crc32("a.txt"), 5);
+    field.write("b.txt", 9);
+    const renamed = Buffer.concat([
+      bytes.subarray(0, end),
+      field,
+      bytes.subarray(end),
+    ]);
+    const directory = renamed.readUInt32LE(end + field.length + 16);
+    renamed.writeUInt16LE(field.length, directory + 30);
+    renamed.writeUInt32LE(
+      end - directory + field.length,
+      end + field.length + 12,
+    );
+    expect(await names(renamed)).toEqual(["b.txt"]);
+    expect(archiveProblem(renamed)).toBe<ArchiveProblem>("invalid");
+  });
+
+  it.each(["./a.txt", "x/../a.txt", "/a.txt", "x//a.txt"])(
+    "refuses the entry name %s, which a parser would rewrite",
+    (name) => {
+      expect(archiveProblem(buildZip({ [name]: "hello" }))).toBe("invalid");
+    },
+  );
+
+  it("refuses two entries with one name", () => {
+    const bytes = buildArchive([
+      { name: "a.txt", content: Buffer.from("one") },
+      { name: "a.txt", content: Buffer.from("two") },
+    ]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("invalid");
+  });
+
+  it("refuses a file entry marked as a folder", async () => {
+    const bytes = buildZip({ "a.txt": "hello" });
+    bytes.writeUInt32LE(0x10, findCentralEntry(bytes) + 38);
+    expect(await names(bytes)).toEqual(["a.txt/"]);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("invalid");
+  });
+
+  it("accepts folder entries", () => {
+    expect(archiveProblem(buildZip({ "word/": "", "word/a": "x" }))).toBeNull();
   });
 });
