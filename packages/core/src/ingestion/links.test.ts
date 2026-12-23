@@ -30,6 +30,58 @@ function link(overrides: Partial<ProposedLink>): ProposedLink {
   };
 }
 
+describe("headingsOf on single lines", () => {
+  it.each([
+    ["# Title", "Title"],
+    ["###   Spaced   out   ", "Spaced   out"],
+    ["## Closed ##", "Closed"],
+    ["## Closed ##   ", "Closed"],
+    ["## Closed##", "Closed"],
+    ["# C#", "C"],
+    ["# C# guide", "C# guide"],
+    ["# F# #", "F#"],
+    ["# a # #", "a #"],
+    ["# #hashtag", "#hashtag"],
+    ["# ###", "#"],
+    ["## # ##", "#"],
+    ["# Windows line\r", "Windows line"],
+    ["#\tTab\t#\t", "Tab"],
+    ["#### Too deep", undefined],
+    ["#NoSpace", undefined],
+    ["  # Indented", undefined],
+    ["#", undefined],
+    ["# ", undefined],
+  ])("%j", (line, heading) => {
+    expect(headingsOf(line)).toEqual(heading === undefined ? [] : [heading]);
+  });
+});
+
+describe("long runs of one character", () => {
+  const run = 200_000;
+
+  it("reads headings", () => {
+    const space = " ".repeat(run);
+    expect(headingsOf(`# a${space}b`)).toEqual([`a${space}b`]);
+    expect(headingsOf(`# a${space}#${space}`)).toEqual(["a"]);
+    expect(headingsOf(`#${space}`)).toEqual([]);
+    expect(headingsOf(`# a${"#".repeat(run)}b`)).toEqual([
+      `a${"#".repeat(run)}b`,
+    ]);
+  });
+
+  it("builds a query from a long hyphenated word", () => {
+    expect(linkQueryFor(`word${"-".repeat(run)}x words`)).toBe("words");
+    expect(linkQueryFor(`word${"-".repeat(run)}`)).toBe("word");
+  });
+
+  it("appends links after long runs of spaces", () => {
+    const markdown = `a${" ".repeat(run)}b${"\n".repeat(run)}`;
+    expect(withRelatedLinks(markdown, [link({})])).toBe(
+      `a${" ".repeat(run)}b\n\n## Related\n\n- [Setup guide](weaver://document/${DOC_A})\n`,
+    );
+  });
+});
+
 describe("linkQueryFor", () => {
   it("joins distinct significant words with or", () => {
     expect(linkQueryFor("Quarterly Revenue: the revenue plan, v2")).toBe(

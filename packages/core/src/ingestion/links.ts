@@ -30,12 +30,19 @@ export const proposedLinksSchema = z
   .max(MAX_PROPOSED_LINKS);
 export type ProposedLink = z.infer<typeof proposedLinkSchema>;
 
+// A loop: /-+$/ takes quadratic time on a long run that does not end the word.
+function withoutTrailing(text: string, char: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === char) end -= 1;
+  return text.slice(0, end);
+}
+
 /** Distinct significant words joined with `or`, so websearch_to_tsquery matches any of them. */
 export function linkQueryFor(text: string): string | null {
   const candidates = [
     ...new Set(
       (text.toLowerCase().match(WORD_RE) ?? []).map((word) =>
-        word.replace(/-+$/, ""),
+        withoutTrailing(word, "-"),
       ),
     ),
   ].filter((word) => word.length >= 4);
@@ -51,11 +58,22 @@ export function linkQueryFor(text: string): string | null {
   return words.length > 0 ? words.join(" or ") : null;
 }
 
+// Trimmed first: one pattern for the text and its closing hashes backtracks cubically.
+function headingText(line: string): string | null {
+  const opening = /^#{1,3}\s/.exec(line);
+  if (!opening) return null;
+  const body = line.slice(opening[0].length).trim();
+  if (!body) return null;
+  // A body of hashes only keeps the first one.
+  const text = (withoutTrailing(body, "#") || "#").trimEnd();
+  return /[\r\u2028\u2029]/.test(text) ? null : text;
+}
+
 export function headingsOf(markdown: string, max = 3): string[] {
   const headings: string[] = [];
   for (const line of markdown.split("\n")) {
-    const match = /^#{1,3}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (match?.[1]) headings.push(match[1]);
+    const text = headingText(line);
+    if (text) headings.push(text);
     if (headings.length === max) break;
   }
   return headings;
@@ -132,5 +150,5 @@ export function withRelatedLinks(
     (link) =>
       `- [${escapeLabel(link.title || "Untitled")}](weaver://document/${link.documentId})`,
   );
-  return `${markdown.replace(/\s+$/, "")}\n\n## Related\n\n${items.join("\n")}\n`;
+  return `${markdown.trimEnd()}\n\n## Related\n\n${items.join("\n")}\n`;
 }
