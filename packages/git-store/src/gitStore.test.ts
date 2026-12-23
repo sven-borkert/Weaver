@@ -9,6 +9,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1534,6 +1535,42 @@ it.each([
     expect(
       (await repo.logForPath("old.md", { skip: 0, limit: 5 })).length,
     ).toBe(1);
+  });
+});
+
+it("writes files again that were checked out under other attributes", async () => {
+  const { withProjectRepo } = await import("./gitStore");
+  const id = randomUUID();
+  const author = {
+    name: "User",
+    email: "user@example.test",
+    userId: randomUUID(),
+  };
+  const dir = await withProjectRepo(id, async (repo) => {
+    await repo.writeFileAtomic("old.md", "Größe\n");
+    await repo.writeFileAtomic(
+      ".gitattributes",
+      "*.md working-tree-encoding=UTF-16LE\n",
+    );
+    await repo.commitAll("change from a remote", author);
+    return repo.dir;
+  });
+  // What Weaver 0.1.256 left behind after pulling such a file.
+  await writeFile(
+    path.join(dir, ".git", "info", "attributes"),
+    "* -text -eol -ident -filter -diff\n",
+  );
+  await rm(path.join(dir, "old.md"));
+  await simpleGit(dir).raw(["reset", "--hard", "HEAD"]);
+  expect(await readFile(path.join(dir, "old.md"), "utf16le")).toBe("Größe\n");
+  // Git compares contents again only while the index is as new as the file.
+  const later = new Date(Date.now() + 10_000);
+  await utimes(path.join(dir, ".git", "index"), later, later);
+
+  await withProjectRepo(id, async (repo) => {
+    await repo.mv("old.md", "new.md");
+    const sha = await repo.commitAll("move: old.md", author);
+    expect(await repo.showFileAt(sha, "new.md")).toBe("Größe\n");
   });
 });
 

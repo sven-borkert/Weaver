@@ -648,6 +648,9 @@ async function ensureRepo(dir: string): Promise<void> {
   await commitEmptyRoot(git);
 }
 
+const PLAIN_BYTE_ATTRIBUTES =
+  "* -text -eol -ident -filter -diff !working-tree-encoding\n";
+
 async function recover(dir: string): Promise<void> {
   const acquiredAt = currentProjectLock()?.acquiredAt ?? Date.now();
   await currentProjectLock()?.assertHeld();
@@ -707,10 +710,13 @@ async function recover(dir: string): Promise<void> {
     }
   }
   await mkdir(path.join(realGitDir, "info"), { recursive: true });
-  await writeFile(
-    path.join(realGitDir, "info", "attributes"),
-    "* -text -eol -ident -filter -diff !working-tree-encoding\n",
-  );
+  const attributes = path.join(realGitDir, "info", "attributes");
+  const current = await readFile(attributes, "utf8").catch(() => null);
+  if (current !== PLAIN_BYTE_ATTRIBUTES) {
+    // Without the index, the reset writes files again that hold other bytes.
+    await rmFile(path.join(realGitDir, "index"), { force: true });
+    await writeFile(attributes, PLAIN_BYTE_ATTRIBUTES);
+  }
   const git = gitFor(dir);
   if (!(await git.raw(["rev-list", "--all", "--max-count=1"])).trim()) {
     await git.raw(["symbolic-ref", "HEAD"]);

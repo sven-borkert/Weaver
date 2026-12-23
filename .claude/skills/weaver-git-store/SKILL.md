@@ -74,6 +74,8 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   inside the locked data repository. It handles unborn HEAD, rejects fresh Git
   locks, validates the real `.git` directory, and switches off every attribute that
   changes file bytes (`info/attributes` outranks each pulled `.gitattributes`).
+  When those rules differ from the stored ones, it deletes the index first, so
+  that the reset writes every file again.
   Do not extend traversal into loose-object directories or follow symlinks.
   A Git command that starts detached maintenance (`git commit`) needs
   `-c maintenance.auto=false` when recovery follows under the same lock: its
