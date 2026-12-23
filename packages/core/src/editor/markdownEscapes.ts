@@ -16,6 +16,10 @@ export function codeFence(source: string): string {
 
 const asReference = (sign: string) => `&#${sign.charCodeAt(0)};`;
 
+/** `text` for a title or description, which may go over several lines but not over a blank one. */
+const withoutBlankLines = (text: string): string =>
+  text.replace(/\r|\n(?=[ \t]*[\r\n])/g, asReference);
+
 /** `written` whose backticks open no code with one behind it: unless they come in pairs, they
  *  become character references. */
 function withClosedTicks(written: string): string {
@@ -35,11 +39,9 @@ export function linkDestination(url: string): string {
     else if (char === "(") depth++;
     else if (char === ")" && --depth < 0) bare = false;
   }
-  return withClosedTicks(
-    bare && depth === 0
-      ? target
-      : `<${escapeEntities(url.replace(/[\\<>]/g, "\\$&"))}>`,
-  );
+  if (bare && depth === 0) return withClosedTicks(target);
+  const inBrackets = escapeEntities(url.replace(/[\\<>]/g, "\\$&"));
+  return withClosedTicks(`<${inBrackets.replace(/[\r\n]/g, asReference)}>`);
 }
 
 /** What stands inside the brackets of a link, where neither a bracket nor a backtick may stay open. */
@@ -51,12 +53,13 @@ export function insideLink(written: string): string {
 
 export function quotedTitle(title: string): string {
   const written = escapeEntities(title.replace(/[\\"]/g, "\\$&"));
-  return ` "${withClosedTicks(written)}"`;
+  return ` "${withClosedTicks(withoutBlankLines(written))}"`;
 }
 
 /** `text` for the square brackets of a link or picture. */
 export function labelText(text: string): string {
-  return withClosedTicks(escapeEntities(text.replace(/[\\[\]]/g, "\\$&")));
+  const written = escapeEntities(text.replace(/[\\[\]]/g, "\\$&"));
+  return withClosedTicks(withoutBlankLines(written));
 }
 
 type CodeAttrs = { fence: number; pad: boolean; segment?: number };

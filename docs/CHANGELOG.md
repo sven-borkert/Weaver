@@ -42,6 +42,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Titles and headings that are cut to 200 characters no longer end in half an emoji.
 - Saving a document no longer deletes pictures in table cells. Diagrams and horizontal rules, which a Markdown table cell cannot hold, are refused there instead of disappearing.
 - A picture inside a link, such as a badge, keeps its link.
+- Links whose address was pasted with a line break in it are still links after saving.
 - Saving a document no longer deletes lines such as `[Warning]: Restart!` or a list of sources such as `[1]: https://…`. They have the form of a Markdown link definition and are hidden only when the text links to them. Footnotes stay as they were written.
 - Character references such as `&copy;` show the character they stand for. Before, saving turned them into visible code.
 - HTML tags and comments stay visible as text, with their addresses and indentation. They could disappear when switching from the Markdown source to the formatted view.

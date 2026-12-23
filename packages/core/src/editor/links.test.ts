@@ -48,6 +48,29 @@ describe("links", () => {
     },
   );
 
+  it.each(["\n", "\r", "\r\n", "\n\n", "\n \n"])(
+    "keep the line break %j in their target and title, also as a picture",
+    (lineBreak) => {
+      const inside = `a${lineBreak}b`;
+      const document: JSONContent = {
+        type: "doc",
+        content: [
+          ...doc(link("text", inside, inside)).content!,
+          {
+            type: "image",
+            attrs: { src: "a.png", alt: inside, title: inside, href: inside },
+          },
+        ],
+      };
+      expect(reopened(document)).toMatchObject(document);
+    },
+  );
+
+  it("leave a description on two lines as it is written", () => {
+    const written = '![one\ntwo](a.png "three\nfour")\n';
+    expect(serializeDocumentBody(parseDocumentBody(written))).toBe(written);
+  });
+
   it.each([
     ["a link", link("here", "a.md")],
     [
