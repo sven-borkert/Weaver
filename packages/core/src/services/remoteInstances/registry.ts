@@ -68,7 +68,8 @@ export async function syncRemoteOauthClient(
     grantTypes: ["authorization_code", "refresh_token"],
     responseTypes: ["code"],
     tokenEndpointAuthMethod: "none",
-    applicationType: "web",
+    // Only native clients may use the plain HTTP of a local peer.
+    applicationType: remote.baseUrl.startsWith("http:") ? "native" : "web",
     requirePKCE: true,
     disabled: !remote.enabled,
     skipConsent: false,

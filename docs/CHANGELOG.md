@@ -72,6 +72,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Importing several hundred folders into a folder kept out of Git works.
 - A document in Git and one kept out of Git that are created or renamed at the same moment no longer get the same link and image folder, and nothing can be added to a folder while it is being deleted.
 - Creating a project no longer fails now and then on a busy server with "repository has a live Git lock".
+- Two local Weaver instances can connect over `http://localhost` again, which 0.1.256 broke. Save the peer once more under Administration if it already existed. Production instances need HTTPS and were not affected.
 
 ## [0.1.256] - 2026-12-16
 
