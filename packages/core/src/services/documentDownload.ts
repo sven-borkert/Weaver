@@ -24,6 +24,7 @@ import {
   type ArchivePlan,
 } from "@weaver/core/documents/archive";
 import { createArchiveStream } from "@weaver/core/documents/archiveZip";
+import { portableArchivePlan, portableName } from "../documents/archiveNames";
 import {
   assertSafeSegments,
   folderNotFound,
@@ -66,6 +67,26 @@ function archiveReader(
     if (total > maxBytes) throw tooLarge();
     return bytes;
   };
+}
+
+/** Streams the plan under names every ZIP reader accepts. */
+function streamArchive(input: {
+  repo: ProjectRepoReader | null;
+  plan: ArchivePlan;
+  date: Date;
+  rootName?: string;
+  maxBytes?: number;
+}): Readable {
+  const { repo, rootName, maxBytes = MAX_ARCHIVE_BYTES } = input;
+  const plan = portableArchivePlan(input.plan, (file) =>
+    readArchiveBlob(repo, file),
+  );
+  return createArchiveStream({
+    ...(rootName && { rootName: portableName(rootName) }),
+    plan,
+    date: input.date,
+    readBlob: archiveReader(repo, plan, maxBytes),
+  });
 }
 
 function tooLarge(): CoreError {
@@ -170,11 +191,7 @@ export async function createDocumentArchive(
     const repo = await openProjectRepo(input.projectId);
     await addAppearanceToArchive(db, input.projectId, repo, null, plan, []);
     assertWithinLimits(plan);
-    const stream = createArchiveStream({
-      plan,
-      date: new Date(),
-      readBlob: archiveReader(null, plan, MAX_ARCHIVE_BYTES),
-    });
+    const stream = streamArchive({ repo: null, plan, date: new Date() });
     return { stream, fileName: `${untracked.slug}.zip` };
   }
   const document = await getDocumentWithSnapshot(db, input, actor);
@@ -194,12 +211,12 @@ export async function createDocumentArchive(
     blobs,
   );
   assertWithinLimits(plan);
-  const stream = createArchiveStream({
+  const stream = streamArchive({
+    repo,
     plan,
     date: await repo.commitDate(snapshotSha),
-    readBlob: archiveReader(repo, plan, MAX_ARCHIVE_BYTES),
   });
-  return { stream, fileName: `${document.slug}.zip` };
+  return { stream, fileName: `${portableName(document.slug)}.zip` };
 }
 
 /** Carries no access check; callers assert Viewer first. */
@@ -243,15 +260,12 @@ export async function archiveFolderInRepo(
     input.limits,
   );
   assertWithinLimits(plan, input.limits);
-  return createArchiveStream({
-    rootName: input.rootName,
+  return streamArchive({
+    repo,
     plan,
     date: await repo.commitDate(snapshotSha),
-    readBlob: archiveReader(
-      repo,
-      plan,
-      input.limits?.maxBytes ?? MAX_ARCHIVE_BYTES,
-    ),
+    rootName: input.rootName,
+    maxBytes: input.limits?.maxBytes,
   });
 }
 
@@ -275,7 +289,7 @@ export async function createFolderArchive(
     rootName,
     untracked: { db, projectId: input.projectId },
   });
-  return { stream, fileName: `${rootName}.zip` };
+  return { stream, fileName: `${portableName(rootName)}.zip` };
 }
 
 async function addAppearanceToArchive(

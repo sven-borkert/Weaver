@@ -29,6 +29,12 @@ import {
 } from "@weaver/core/services/documents";
 import { storeDocumentImage } from "@weaver/core/services/documentImages";
 import { createFolder } from "@weaver/core/services/folders";
+import { importDocumentArchiveEntry } from "@weaver/core/services/documentImport";
+import {
+  analyzeZipEntries,
+  describeZipDocument,
+  planImportTarget,
+} from "~/lib/documents/zip-import";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
 import {
   createUntrackedDocument,
@@ -601,5 +607,89 @@ describe("archives of files kept out of Git", () => {
     await setContent("private/beta.md", "x".repeat(6_000));
 
     await expect(unzip(stream)).rejects.toThrow("too large");
+  });
+});
+
+describe("archives of files a pull brought in", () => {
+  it("downloads names the ZIP refuses under portable ones that import again", async () => {
+    const db = getPrisma();
+    const { project, actor, viewerActor } = await fixture("pulled-names");
+    await createFolder(
+      db,
+      { projectId: project.id, parentPath: [], name: "Inbox" },
+      actor,
+    );
+    const source = "# Monday\n\n![pixel](notes:%20monday.assets/pix:el.png)\n";
+    const files: Array<[string, string | Buffer]> = [
+      ["inbox/notes: monday.md", source],
+      ["inbox/notes: monday.assets/pix:el.png", PNG_1X1],
+      ["inbox/notes- monday.md", "# Taken\n"],
+      ["inbox/team: a/back\\slash\ttab.md", "# Deep\n"],
+    ];
+    await withProjectRepo(project.id, async (repo) => {
+      for (const [file, content] of files)
+        await repo.writeBinaryFileAtomic(file, Buffer.from(content));
+      await repo.commitAll("pulled", { ...AUTHOR, userId: actor.userId });
+    });
+
+    const zip = await unzip(
+      (
+        await createFolderArchive(
+          db,
+          { projectId: project.id, folderPath: [] },
+          viewerActor,
+        )
+      ).stream,
+    );
+
+    const entries = Object.values(zip.files).map((file) => ({
+      path: file.name,
+      size: 1,
+      dir: file.dir,
+    }));
+    expect(
+      entries
+        .filter((entry) => !entry.dir)
+        .map((entry) => entry.path.replace(/^[^/]+\//, ""))
+        .sort(),
+    ).toEqual([
+      "inbox/.folder.json",
+      "inbox/notes- monday-2.assets/pix-el.png",
+      "inbox/notes- monday-2.md",
+      "inbox/notes- monday.md",
+      "inbox/team- a/back-slash-tab.md",
+    ]);
+
+    const analysis = analyzeZipEntries(entries);
+    if (!analysis.ok) throw new Error(analysis.error);
+    const found = analysis.documents.find((doc) =>
+      doc.fileName.endsWith("-2.md"),
+    )!;
+    const text = await zip.file(found.entryPath)!.async("string");
+    expect(describeZipDocument(found, text).missingImages).toEqual([]);
+    const target = planImportTarget(found.directories, [], true);
+    if (!target.ok) throw new Error(target.reason);
+    const imported = await importDocumentArchiveEntry(
+      db,
+      {
+        projectId: project.id,
+        folderPath: target.folderPath,
+        folderNames: target.folderNames,
+        kind: found.kind,
+        fileName: found.fileName,
+        text,
+        images: await Promise.all(
+          found.images.map(async (image) => ({
+            name: image.name,
+            bytes: await zip.file(image.entryPath)!.async("nodebuffer"),
+          })),
+        ),
+        target: { mode: "create" },
+      },
+      actor,
+    );
+    expect(
+      (await committedBytes(project.id, imported.path)).toString(),
+    ).toContain("monday.assets/pix-el.png");
   });
 });

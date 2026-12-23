@@ -27,7 +27,7 @@ Shared repository readers, advisory locks, recovery and transport primitives use
 | `apps/web/src/app/(workspace)/projects/[projectId]/documents/_components/DocumentActionsMenu.tsx`                                          | Header "⋯" menu: graph, review, PDF (disabled with a reason when `useRuntimeStatus().pdf` is missing), ZIP, send       |
 | `apps/web/src/app/api/documents/[documentId]/images/route.ts`                                                                              | Editor-only multipart image upload route                                                                               |
 | `packages/core/src/services/documentDownload.ts`                                                                                           | `readDocumentFile` (stored `.md`), `createDocumentArchive`/`createFolderArchive` (ZIP of a document or folder)         |
-| `packages/core/src/documents/{archive.ts,archiveZip.ts}`                                                                                   | Pure file selection for a folder archive and the streaming ZIP writer                                                  |
+| `packages/core/src/documents/{archive.ts,archiveNames.ts,archiveZip.ts}`                                                                   | Pure file selection for a folder archive, portable entry names and the streaming ZIP writer                            |
 | `apps/web/src/app/api/documents/[documentId]/markdown/route.ts`                                                                            | Viewer-gated download of the stored Markdown file                                                                      |
 | `apps/web/src/app/api/projects/[projectId]/folders/archive/route.ts`                                                                       | Viewer-gated ZIP download of a documents folder (`?path=`; none is the project root)                                   |
 | `apps/web/src/lib/documents/download.ts`                                                                                                   | Download links the explorer, its menus, and the drag payload share                                                     |
@@ -513,6 +513,10 @@ src>` can become an image without width and unknown attributes are dropped.
   document identity and path and holds
   `<slug>.md` plus everything under `<slug>.assets/` at the archive root, with
   no wrapper directory, under the folder archive's limits.
+- A pull can bring names with `:`, `\` or control characters.
+  `portableArchivePlan` (`documents/archiveNames.ts`) renames them to `-`,
+  numbers collisions (also case-only ones) and rewrites the image links that
+  moved; `createArchiveStream` still refuses unsafe names.
 - Archives read files kept out of Git through `ArchiveBlob.load`, one at a time
   as `createArchiveStream` reaches them; a file gone by then is left out, and
   growth past the byte limit breaks the stream. The writer in `archiveZip.ts`
