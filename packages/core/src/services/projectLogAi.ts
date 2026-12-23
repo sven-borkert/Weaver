@@ -60,14 +60,28 @@ const NEGATIONS = words(
     "mai niente nulla nessuno nessuna nessun neanche nemmeno neppure senza",
   ].join(" "),
 );
+/** Misspelt negations that are hardly ever another word: "nto", "nich", "garnicht". */
+const NEGATION_TYPOS = words(
+  [
+    "nich nict ncht nix garnicht garnichts garkein garkeine garkeinen",
+    "nichtmehr nochnicht noone dosnt doesent havnt hasent",
+  ].join(" "),
+);
+for (const word of NEGATIONS)
+  for (let at = 1; at < word.length - 1; at++) {
+    const swapped = `${word.slice(0, at)}${word[at + 1]}${word[at]}${word.slice(at + 2)}`;
+    if (swapped !== "mia" && swapped !== "rein") NEGATION_TYPOS.add(swapped);
+  }
 /** A prefix and a word that means something else behind it: "typical" is not "atypical". */
 const TURNING_PREFIX_RE =
-  /^(?:(?:un|in|im|ir|il|dis|non|miss?|de|re) |a (?=.{5})|an (?=a))/;
+  /^(?:(?:un|im|ir|il|dis|non|miss?|de|re) |in (?!to$)|a (?=sync|.{5})|an (?=a))/;
+/** Those among them that are no words, so what follows belongs to them. */
+const LOOSE_PREFIX_RE = /^(?:un|dis|mis)$/;
 /** Grammar fixes may add, drop or exchange these, within the usual share. */
 const FUNCTION_WORDS = words(
   [
-    "a an the am is are was were be been being have has had do does did to of",
-    "der die das den dem des ein eine einen einem einer eines",
+    "a an the it am is are was were be been being have has had do does did to of",
+    "der die das den dem des es ein eine einen einem einer eines",
     "bin bist ist sind seid war waren sein gewesen",
     "habe hast hat haben hatte hatten zu von",
   ].join(" "),
@@ -84,6 +98,7 @@ const AGREEMENT = [
   "ist sind",
   "war waren",
   "hat haben",
+  "nichts nix",
 ].map(words);
 const TURNING_WORDS = words(
   "on off up down in out before after without an aus ein auf ab vor nach mit ohne",
@@ -91,10 +106,11 @@ const TURNING_WORDS = words(
 // A single hiragana is a particle or a dropped kana; these can also negate.
 const KANA_FILLER_RE = /^(?![なぬずん])\p{sc=Hiragana}$/u;
 
-/** Letter case and accents are always fine. */
+/** Letter case, accents and the choice between "ß" and "ss" are always fine. */
 function fold(value: string): string {
   return value
     .toLowerCase()
+    .replaceAll("ß", "ss")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .normalize("NFC");
@@ -115,7 +131,9 @@ function withPairsJoined(list: string[], known: Set<string>): string[] {
     const [first, second] = [list[index]!, list[index + 1]];
     const pair = first + (second ?? "");
     const isPair =
-      second !== undefined && known.has(pair) && !isTurned(second, pair);
+      second !== undefined &&
+      known.has(pair) &&
+      (LOOSE_PREFIX_RE.test(first) || !isTurned(second, pair));
     joined.push(isPair ? pair : first);
     if (isPair) index++;
   }
@@ -123,10 +141,14 @@ function withPairsJoined(list: string[], known: Set<string>): string[] {
 }
 
 function negations(line: string): number {
-  return (fold(line).match(/[\p{L}\p{M}'’]+/gu) ?? []).filter(
-    (word) =>
-      /n['’]t$|^n['’]/.test(word) || NEGATIONS.has(word.replace(/['’]/g, "")),
-  ).length;
+  return (fold(line).match(/[\p{L}\p{M}'’]+/gu) ?? []).filter((word) => {
+    const plain = word.replace(/['’]/g, "");
+    return (
+      /n['’]t$|^n['’]/.test(word) ||
+      NEGATIONS.has(plain) ||
+      NEGATION_TYPOS.has(plain)
+    );
+  }).length;
 }
 
 /** Edits between two words; two swapped neighbours ("teh") count as one. */

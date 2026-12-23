@@ -205,6 +205,8 @@ describe("normalizeLogCorrection meaning", () => {
     ["Das Ergebnis ist klar", "Das Ergebnis ist unklar"],
     ["Er hat es verstanden", "Er hat es missverstanden"],
     ["The replication is synchronous", "The replication is asynchronous"],
+    ["The call is sync", "The call is async"],
+    ["Die Abfrage ist async", "Die Abfrage ist sync"],
     ["The culture is aerobic", "The culture is anaerobic"],
     ["The project was managed", "The project was mismanaged"],
     ["The rows are duplicated", "The rows are deduplicated"],
@@ -214,11 +216,38 @@ describe("normalizeLogCorrection meaning", () => {
   it.each([
     ["The list is in complete order", "The list is incomplete order"],
     ["That was a typical error", "That was atypical error"],
+    ["The hash is a sync call", "The hash is async call"],
+    ["We are now here", "We are nowhere"],
     ["We re-sign the contract", "We resign the contract"],
     ["There is no table today", "There is notable today"],
     ["Moved 10 000 rows today", "Moved 10000 rows today"],
     ["The backup is ok now", "The backupis now"],
   ])("keeps the words of %j apart", refuses);
+
+  it.each([
+    ["The host is now up", "The host is not up"],
+    ["It is worth noting", "It is worth nothing"],
+    ["Mein Dienst lief heute", "Kein Dienst lief heute"],
+    ["Es gibt kleine Fehler", "Es gibt keine Fehler"],
+    ["La mia macchina funziona", "La mai macchina funziona"],
+    ["Das war rein technisch", "Das war rien technisch"],
+  ])("takes no word of %j for a misspelt negation", refuses);
+
+  it.each([
+    ["Ich habs nich geschaft", "Ich hab's nicht geschafft"],
+    ["Das geht nciht", "Das geht nicht"],
+    ["Es gibt kien Problem", "Es gibt kein Problem"],
+    ["Das läuft garnicht mehr", "Das läuft gar nicht mehr"],
+    ["Geht nix mehr", "Geht nichts mehr"],
+    ["It does nto work", "It does not work"],
+    ["It dosnt work", "It doesn't work"],
+    ["We havnt tested it", "We haven't tested it"],
+    ["I cna't log in", "I can't log in"],
+    ["Nohting changed", "Nothing changed"],
+    ["Noone was there", "No one was there"],
+  ])("corrects the misspelt negation in %j", (text, reply) => {
+    expect(normalizeLogCorrection(reply, text)).toBe(reply);
+  });
 
   it.each([
     ["We turned the alarm on", "We turned the alarm off"],
@@ -252,6 +281,13 @@ describe("normalizeLogCorrection meaning", () => {
     ["Er wurde nochmal neugestartet", "Er wurde noch mal neu gestartet"],
     ["Alles auf geräumt", "Alles aufgeräumt"],
     ["Er ist an gemeldet", "Er ist angemeldet"],
+    ["Der Eintrag ist un gültig", "Der Eintrag ist ungültig"],
+    ["Er sagt daß es läuft", "Er sagt, dass es läuft"],
+    ["Die Datei ist groesser geworden", "Die Datei ist größer geworden"],
+    ["Checked in to the hotel", "Checked into the hotel"],
+    ["is running again", "It is running again"],
+    ["Läuft, war nur das Netz", "Läuft, es war nur das Netz"],
+    ["The host is dis connected", "The host is disconnected"],
     ["The meeting is at 3pm", "The meeting is at 3 pm"],
     ["Die e-mail kam an", "Die Email kam an"],
     ["The log in can not work", "The login cannot work"],
