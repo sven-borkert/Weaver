@@ -268,6 +268,50 @@ describe("MCP direct writes (spec §16, §26.2 item 11)", () => {
     ).toBe(1);
   });
 
+  it("restores the missing table row when a committed create is retried", async () => {
+    const { db, actor, project } = await fixture();
+    const input = {
+      idempotencyKey: "table-create-recovery-0001",
+      toolName: "create_table",
+      summary: "Create",
+      operation: {
+        kind: "table.create" as const,
+        projectId: project.id,
+        title: "Recoverable table",
+        folderPath: [],
+        columns: [{ name: "Name", type: "text" as const }],
+        rows: [],
+      },
+    };
+    const first = await applyMcpOperation(db, actor, input);
+    await db.mcpOperation.deleteMany({ where: { userId: actor.userId } });
+    await db.dataTable.delete({ where: { id: first.resourceId! } });
+
+    const transaction = vi
+      .spyOn(db, "$transaction")
+      .mockRejectedValueOnce(new Error("projection failed"));
+    await expect(
+      withProjectRepo(project.id, (repo) =>
+        recoverPriorOperation(
+          db,
+          repo,
+          input.operation,
+          mcpOperationId(actor.userId, input.idempotencyKey),
+        ),
+      ),
+    ).rejects.toThrow("projection failed");
+    transaction.mockRestore();
+
+    const replay = await applyMcpOperation(db, actor, input);
+    expect(replay).toMatchObject({
+      resourceId: first.resourceId,
+      commitSha: first.commitSha,
+    });
+    expect(
+      await db.dataTable.findUnique({ where: { id: first.resourceId! } }),
+    ).toMatchObject({ path: first.path, headCommitSha: first.commitSha });
+  });
+
   it("recovers the document identity when its asset sorts first in the create commit", async () => {
     const { db, actor, project } = await fixture();
     const operationId = "asset-create-recovery";

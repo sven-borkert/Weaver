@@ -95,6 +95,7 @@ import {
   getTableInRepo,
   MAX_DATA_FILE_BYTES,
   moveTableInRepo,
+  repairTableProjectionInRepo,
   restoreTableInRepo,
   writeTableInRepo,
 } from "./tables";
@@ -974,20 +975,34 @@ export async function recoverPriorOperation(
       path,
     );
   } else {
-    try {
-      await getTableInRepo(db, repo, operation.projectId, id);
-    } catch (error) {
-      if (!(error instanceof CoreError && error.code === "NOT_FOUND"))
-        throw error;
-    }
+    await repairedTablePath(db, repo, operation.projectId, id);
   }
   return { commitSha: entry.sha, resourceId: id, path };
+}
+
+/** The table's path at HEAD, or null; repairs a missing projection on the way. */
+async function repairedTablePath(
+  db: PrismaClient,
+  repo: ProjectRepoWriter,
+  projectId: string,
+  tableId: string,
+): Promise<{ path: string } | null> {
+  try {
+    const table = await getTableInRepo(db, repo, projectId, tableId);
+    await repairTableProjectionInRepo(db, repo, projectId, tableId, {
+      throwOnError: true,
+    });
+    return { path: table.path };
+  } catch (error) {
+    if (error instanceof CoreError && error.code === "NOT_FOUND") return null;
+    throw error;
+  }
 }
 
 /**
  * Where a restore's identity lives at HEAD, read from committed content: a
  * prior recovery whose projection write failed leaves no database row, so Git
- * is the second witness. Repairs a document's missing projection on the way.
+ * is the second witness. Repairs a missing projection on the way.
  */
 async function liveRestoreTarget(
   db: PrismaClient,
@@ -1003,17 +1018,7 @@ async function liveRestoreTarget(
     );
     return repaired ? { path: repaired.path } : null;
   }
-  try {
-    return await getTableInRepo(
-      db,
-      repo,
-      operation.projectId,
-      operation.resourceId,
-    );
-  } catch (error) {
-    if (error instanceof CoreError && error.code === "NOT_FOUND") return null;
-    throw error;
-  }
+  return repairedTablePath(db, repo, operation.projectId, operation.resourceId);
 }
 
 /** A deleted recovery writes a new file carrying an id the operation already

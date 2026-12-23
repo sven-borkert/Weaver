@@ -1347,6 +1347,68 @@ describe("content.restore", () => {
     ).not.toContain(doc.id);
   });
 
+  it("restores the missing table row when a recovered table is retried or recovered again", async () => {
+    const { db, project, actor } = await ownerProject("recover-table-no-row");
+    const table = await createTable(
+      db,
+      {
+        projectId: project.id,
+        title: "Gone",
+        folderPath: [],
+      },
+      actor,
+    );
+    await deleteTable(
+      db,
+      {
+        projectId: project.id,
+        tableId: table.id,
+        expectedHeadCommitSha: (
+          await getTable(
+            db,
+            { projectId: project.id, tableId: table.id },
+            actor,
+          )
+        ).baseCommitSha,
+      },
+      actor,
+    );
+    const [item] = (
+      await listDeletedContent(db, { projectId: project.id, limit: 5 }, actor)
+    ).items;
+    const request = {
+      idempotencyKey: "recover-table-no-row-1",
+      toolName: "restore_content",
+      summary: "Recover",
+      operation: {
+        kind: "content.restore",
+        projectId: project.id,
+        resourceType: "table",
+        resourceId: table.id,
+        mode: "deleted",
+        sourceSha: item!.sourceSha,
+        deletedAtSha: item!.deletedAtSha,
+      },
+    } as const;
+    const first = await applyMcpOperation(db, actor, request);
+    const row = () => db.dataTable.findUnique({ where: { id: table.id } });
+
+    await db.mcpOperation.deleteMany({ where: { userId: actor.userId } });
+    await db.dataTable.delete({ where: { id: table.id } });
+    const replay = await applyMcpOperation(db, actor, request);
+    expect(replay.commitSha).toBe(first.commitSha);
+    expect(await row()).toMatchObject({ path: first.path });
+
+    await db.dataTable.delete({ where: { id: table.id } });
+    await expect(
+      applyMcpOperation(db, actor, {
+        ...request,
+        idempotencyKey: "recover-table-no-row-2",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await row()).toMatchObject({ path: first.path });
+  });
+
   it("refuses to recover a document whose image blob cannot be read", async () => {
     const { db, project, actor } = await ownerProject("recover-dead-image");
     const doc = await createDocument(
