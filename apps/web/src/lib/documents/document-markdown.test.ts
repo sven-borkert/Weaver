@@ -45,6 +45,16 @@ describe("editable document Markdown", () => {
     expect(document.toJSON()).toEqual(before);
   });
 
+  it("keeps lines that only look like link definitions", () => {
+    const lines = ["[Warning]: Restart!", "[1]: https://example.com/source"];
+    const document = parseDocumentMarkdown(schema, `${lines.join("\n\n")}\n`);
+    const shown = (content: typeof document) =>
+      content.children.map((block) => block.textContent).filter(Boolean);
+    expect(shown(document)).toEqual(lines);
+    const saved = serializeDocumentMarkdown(document);
+    expect(shown(parseDocumentMarkdown(schema, saved))).toEqual(lines);
+  });
+
   it("bounds raw UTF-8 bytes before attempting to parse", () => {
     expect(() => parseDocumentMarkdown(schema, "é".repeat(1_000_001))).toThrow(
       "Markdown exceeds the document size limit.",
