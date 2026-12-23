@@ -19,7 +19,8 @@ export function proxy(request: NextRequest) {
   headers.set("Content-Security-Policy", policy);
   // request.url carries the listen address, which browsers cannot reach.
   const configured = process.env.AUTH_URL ?? "";
-  const publicUrl = URL.canParse(configured) ? configured : request.url;
+  const isUsable = /^https?:/i.test(configured) && URL.canParse(configured);
+  const publicUrl = isUsable ? configured : request.url;
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", policy);
   response.headers.set(

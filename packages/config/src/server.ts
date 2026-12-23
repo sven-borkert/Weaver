@@ -38,7 +38,13 @@ export const serverEnvShape = {
       (value) => value !== "run-openssl-rand-base64-32-and-paste-here",
       "Replace the example AUTH_SECRET with a generated secret",
     ),
-  AUTH_URL: z.url().optional(),
+  // "localhost:3000" alone would read as a URL with the protocol "localhost:".
+  AUTH_URL: z
+    .url({
+      protocol: /^https?$/,
+      error: "AUTH_URL must start with http:// or https://",
+    })
+    .optional(),
   WEAVER_OIDC_DISCOVERY_URL: z
     .url()
     .refine((value) => {

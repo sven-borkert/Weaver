@@ -33,6 +33,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - You can run two ZIP downloads at a time, and all users together eight. Weaver says so when a download cannot start.
 - Importing Markdown files names the files whose HTML tags, comments or footnotes are shown as text.
 - More tools of MCP connections are supported: a tool may require an argument that its schema does not describe.
+- Weaver refuses to start with an `AUTH_URL` that does not begin with `http://` or `https://`, such as `localhost:3000`, and says so.
 
 ### Fixed
 

@@ -51,8 +51,10 @@ it("names the public address of the app as the report endpoint", () => {
   expect(proxy(request()).headers.get("reporting-endpoints")).toBe(
     'csp="https://weaver.example/api/csp-report"',
   );
-  vi.stubEnv("AUTH_URL", "");
-  expect(proxy(request()).headers.get("reporting-endpoints")).toBe(
-    'csp="http://0.0.0.0:3000/api/csp-report"',
-  );
+  for (const unusable of ["", "localhost:3000"]) {
+    vi.stubEnv("AUTH_URL", unusable);
+    expect(proxy(request()).headers.get("reporting-endpoints")).toBe(
+      'csp="http://0.0.0.0:3000/api/csp-report"',
+    );
+  }
 });

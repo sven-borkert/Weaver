@@ -245,6 +245,13 @@ describe("parseServerEnv", () => {
       parseServerEnv({ ...base, SKIP_ENV_VALIDATION: "1" }).DATABASE_POOL_MAX,
     ).toBe(10);
   });
+  it("names the missing protocol of an AUTH_URL", () => {
+    for (const AUTH_URL of ["localhost:3000", "weaver.example"])
+      expect(() => parseServerEnv({ ...base, AUTH_URL })).toThrow(
+        "AUTH_URL must start with http:// or https://",
+      );
+  });
+
   it("requires an HTTPS public AUTH_URL in production", () => {
     for (const AUTH_URL of [
       undefined,
