@@ -63,6 +63,10 @@ function locateEndOfCentralDirectory(buffer: Buffer): number | null {
     : null;
 }
 
+/** The entry name at `start`; some Windows tools list it with backslashes. */
+const entryName = (buffer: Buffer, start: number, length: number): string =>
+  buffer.toString("utf8", start, start + length).replaceAll("\\", "/");
+
 /** True when JSZip would list the entry at `offset` under another name, or as a folder. */
 function isAmbiguousEntry(
   buffer: Buffer,
@@ -70,22 +74,25 @@ function isAmbiguousEntry(
   header: CentralDirectoryHeader,
 ): boolean {
   const nameEnd = offset + 46 + header.nameLength;
-  const name = buffer.subarray(offset + 46, nameEnd);
-  const localStart = header.localOffset + 30;
+  const name = entryName(buffer, offset + 46, header.nameLength);
   const localLength = buffer.readUInt16LE(header.localOffset + 26);
-  if (!name.equals(buffer.subarray(localStart, localStart + localLength)))
+  if (name !== entryName(buffer, header.localOffset + 30, localLength))
     return true;
-  const text = name.toString("utf8");
-  const segments = text.split("/");
-  if (text.endsWith("/")) segments.pop();
-  if (segments.some((part) => part === "" || part === "." || part === ".."))
-    return true;
+  const segments = name.split("/");
+  // JSZip resolves the path, but keeps a slash at its start or end.
+  const isRewritten = segments.some(
+    (part, index) =>
+      part === "." ||
+      part === ".." ||
+      (part === "" && index > 0 && index < segments.length - 1),
+  );
+  if (isRewritten) return true;
   const attributes = buffer.readUInt32LE(offset + 38);
   const madeByUnix = buffer.readUInt8(offset + 5) === 3;
   const folder =
     (attributes & 0x10) !== 0 ||
     (madeByUnix && ((attributes >>> 16) & 0x4000) !== 0);
-  if (folder && !text.endsWith("/")) return true;
+  if (folder && !name.endsWith("/")) return true;
   // The Info-ZIP Unicode path field (0x7075) replaces the name in JSZip.
   const extraEnd = Math.min(
     nameEnd + buffer.readUInt16LE(offset + 30),
@@ -95,7 +102,7 @@ function isAmbiguousEntry(
     const next = field + 4 + buffer.readUInt16LE(field + 2);
     if (
       buffer.readUInt16LE(field) === 0x7075 &&
-      !name.equals(buffer.subarray(field + 9, next))
+      name !== entryName(buffer, field + 9, next - field - 9)
     )
       return true;
     field = next;
@@ -138,9 +145,7 @@ export function archiveProblem(
       buffer.readUInt16LE(header.localOffset + 28);
     if (dataOffset + header.compressed > end) return "invalid";
     if (isAmbiguousEntry(buffer, offset, header)) return "invalid";
-    names.add(
-      buffer.toString("utf8", offset + 46, offset + 46 + header.nameLength),
-    );
+    names.add(entryName(buffer, offset + 46, header.nameLength));
     if (names.size !== index + 1) return "invalid";
     if (verifyExpansion)
       try {
@@ -241,12 +246,7 @@ export function readArchiveEntry(
   for (let index = 0; index < count; index++) {
     const header = readCentralDirectoryHeader(buffer, offset, end);
     if (!header) return null;
-    const entryName = buffer.toString(
-      "utf8",
-      offset + 46,
-      offset + 46 + header.nameLength,
-    );
-    if (entryName === name) {
+    if (entryName(buffer, offset + 46, header.nameLength) === name) {
       return extractEntry(buffer, header, maxBytes);
     }
     offset = header.nextOffset;
@@ -308,11 +308,7 @@ export function readArchiveEntries(
     const nameStart = offset + 46;
     offset = header.nextOffset;
     if (header.nameLength > limits.maxNameBytes) continue;
-    const name = buffer.toString(
-      "utf8",
-      nameStart,
-      nameStart + header.nameLength,
-    );
+    const name = entryName(buffer, nameStart, header.nameLength);
     if (!accept(name)) continue;
     if (read >= limits.maxEntries) return false;
     read += 1;
@@ -337,9 +333,7 @@ export function listArchiveEntryNames(bytes: Uint8Array): string[] {
   for (let index = 0; index < count; index++) {
     const header = readCentralDirectoryHeader(buffer, offset, end);
     if (!header) break;
-    names.push(
-      buffer.toString("utf8", offset + 46, offset + 46 + header.nameLength),
-    );
+    names.push(entryName(buffer, offset + 46, header.nameLength));
     offset = header.nextOffset;
   }
   return names;

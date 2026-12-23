@@ -678,12 +678,38 @@ describe("an archive another parser would read differently", () => {
     expect(archiveProblem(renamed)).toBe<ArchiveProblem>("invalid");
   });
 
-  it.each(["./a.txt", "x/../a.txt", "/a.txt", "x//a.txt"])(
+  it.each(["./a.txt", "x/../a.txt", "/../a.txt", "x//a.txt"])(
     "refuses the entry name %s, which a parser would rewrite",
-    (name) => {
-      expect(archiveProblem(buildZip({ [name]: "hello" }))).toBe("invalid");
+    async (name) => {
+      const bytes = buildZip({ [name]: "hello" });
+      expect(await names(bytes)).not.toEqual([name]);
+      expect(archiveProblem(bytes)).toBe("invalid");
     },
   );
+
+  it("accepts an entry name that starts with a slash, as some generators write it", async () => {
+    const bytes = buildZip({ "/xl/workbook.xml": "<workbook/>" });
+    expect(await names(bytes)).toEqual(["/xl/workbook.xml"]);
+    expect(archiveProblem(bytes)).toBeNull();
+  });
+
+  it("accepts a directory that lists a name with backslashes, as some Windows tools do", async () => {
+    const bytes = buildZip({ "xl/workbook.xml": "<workbook/>" });
+    bytes.write("\\", findCentralEntry(bytes) + 46 + 2);
+    expect(await names(bytes)).toEqual(["xl/workbook.xml"]);
+    expect(archiveProblem(bytes)).toBeNull();
+    expect(listArchiveEntryNames(bytes)).toEqual(["xl/workbook.xml"]);
+    expect(readArchiveEntry(bytes, "xl/workbook.xml", 100)).not.toBeNull();
+  });
+
+  it("refuses two entries whose names only differ in the kind of slash", () => {
+    const bytes = buildArchive([
+      { name: "x/a.txt", content: Buffer.from("one") },
+      { name: "x/a.txt", content: Buffer.from("two") },
+    ]);
+    bytes.write("\\", findCentralEntry(bytes) + 46 + 1);
+    expect(archiveProblem(bytes)).toBe<ArchiveProblem>("invalid");
+  });
 
   it("refuses two entries with one name", () => {
     const bytes = buildArchive([
