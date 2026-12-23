@@ -34,6 +34,8 @@ RUN DATABASE_URL=$BUILD_ONLY_DATABASE_URL pnpm db:generate
 
 # Published image: workspace packages only, never the stage that copies the whole repository.
 FROM workspace AS tools
+# The image holds only part of the workspace: pnpm must not try to reinstall before run or exec.
+ENV pnpm_config_verify_deps_before_run=false
 USER node
 CMD ["pnpm", "--filter", "@weaver/db", "migrate:deploy"]
 

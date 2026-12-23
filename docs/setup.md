@@ -357,12 +357,38 @@ or pulls remote content into the project.
 
 ### Rotate encryption keys
 
-Append a higher version and a newly generated 32-byte key to
-`WEAVER_ENCRYPTION_KEYS`, then restart web, worker, and MCP with the complete
-ring before running `pnpm secrets:rotate`. Confirm rotation succeeds before
-removing the old version. Restart all three runtimes with the retained ring.
-Each runtime captures its ring at startup, so leaving any process on the old
-ring can prevent decryption or create new records with the retired key.
+Weaver encrypts stored credentials with the highest version in
+`WEAVER_ENCRYPTION_KEYS`. To replace a key:
+
+1. Append a higher version with a new key to the ring, for example
+   `1:<old key>,2:<new key>` (`openssl rand -base64 32`). Keep the old version.
+2. Restart web, the workers and MCP with the complete ring. Each process reads
+   the ring at startup, so one left on the old ring can fail to decrypt, or
+   write new records with the retired key.
+3. Run the rotation (below). It ends with
+   `Rotated N credential(s) to key version 2; M skipped`.
+4. Confirm: run it again. It must succeed and report `Rotated 0`.
+5. Remove the old version from the ring and restart all processes again. Keep
+   the old key with your backups: a database backup made before the rotation
+   needs it.
+
+In a development checkout, the rotation reads `.env` and the database named there:
+
+```sh
+pnpm secrets:rotate
+```
+
+On a Docker deployment it runs in the `tools` image, through the `migrations`
+service, which receives the ring and `DATABASE_URL` from `web.env`:
+
+```sh
+cd /srv/weaver
+docker compose --env-file web.env run --rm migrations pnpm --filter @weaver/core exec tsx scripts/rotate-secrets.ts
+```
+
+There, restart with `systemctl reload-or-restart weaver-docker.service`. With
+the single-host example, run the command in its directory and restart with
+`docker compose --env-file web.env up -d`.
 
 The web runtime starts only the durable publisher through
 `apps/web/src/instrumentation.ts`; it never registers pg-boss consumers. The

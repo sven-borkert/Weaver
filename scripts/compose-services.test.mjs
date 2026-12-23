@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 function mappingBlock(source, key, indent) {
@@ -388,5 +388,46 @@ test("compose sets only proxy variables that the service reads", () => {
           `${file}: ${service} does not read ${name}; it reads ${[...read]}`,
         );
     }
+  }
+});
+
+test("the documented key rotation runs in the tools image", () => {
+  const command =
+    "run --rm migrations pnpm --filter @weaver/core exec tsx scripts/rotate-secrets.ts";
+  assert.ok(
+    readFileSync("docs/setup.md", "utf8").includes(command),
+    "docs/setup.md must give the Docker command",
+  );
+  assert.match(
+    JSON.parse(readFileSync("package.json", "utf8")).scripts["secrets:rotate"],
+    /--filter @weaver\/core exec tsx scripts\/rotate-secrets\.ts$/,
+    "checkout and image must run the same script",
+  );
+  assert.ok(existsSync("packages/core/scripts/rotate-secrets.ts"));
+  assert.ok(
+    JSON.parse(readFileSync("packages/core/package.json", "utf8")).dependencies
+      .tsx,
+  );
+
+  const dockerfile = readFileSync("docker/web.Dockerfile", "utf8");
+  assert.match(dockerfile, /^COPY packages packages$/m);
+  const tools = /^FROM workspace AS tools$([\s\S]*?)^FROM /m.exec(
+    dockerfile,
+  )[1];
+  // pnpm would otherwise try to reinstall as the unprivileged user before exec.
+  assert.match(tools, /^ENV pnpm_config_verify_deps_before_run=false$/m);
+
+  for (const file of [
+    "docker-compose.yml",
+    "deploy/examples/docker-compose.yml",
+  ]) {
+    const services = mappingBlock(readFileSync(file, "utf8"), "services", 0);
+    const migrations = mappingBlock(services, "migrations", 2);
+    assert.match(migrations, /image: .*\/tools:/);
+    assert.match(
+      migrations,
+      /env_file:[\s\S]*web\.env/,
+      `${file}: keys and URL`,
+    );
   }
 });
