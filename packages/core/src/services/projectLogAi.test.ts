@@ -148,3 +148,110 @@ it("keeps the original when the AI route lookup fails", async () => {
   });
   expect(findUnique).toHaveBeenCalledOnce();
 });
+
+describe("normalizeLogCorrection meaning", () => {
+  const refuses = (original: string, reply: string) =>
+    expect(normalizeLogCorrection(reply, original), reply).toBeNull();
+
+  it.each([
+    ["an added not", "The backup is complete.", "The backup is not complete."],
+    ["a removed not", "Do not restart the server.", "Do restart the server."],
+    ["another verdict", "The backup failed.", "The backup succeeded."],
+    [
+      "another host",
+      "See [docs](https://wiki.example.org/run).",
+      "See [docs](https://wiki.example.net/run).",
+    ],
+  ])("rejects %s", (_name, original, reply) => refuses(original, reply));
+
+  it.each([
+    ["```sh\nrm -rf /tmp/a\n```", "```sh\nrm -rf /tmp/b\n```"],
+    ["Ran `make depoy` today", "Ran `make deploy` today"],
+    ["Text\n\n    make depoy", "Text\n\n    make deploy"],
+    ["One\nTwo", "One\n\nTwo"],
+    ["One\n\nTwo", "One\nTwo"],
+    ["- a\n  - nested", "- a\n- nested"],
+    ["Done\n---\nNext", "Done\n***\nNext"],
+    ["- [ ] deploy the app", "- [x] deploy the app"],
+    ["The old plan", "The ~~old~~ plan"],
+    ["Load was a < b today", "Load was a > b today"],
+  ])("keeps code and structure of %j", refuses);
+
+  it.each([
+    ["[a](./one.md) and [b](./two.md)", "[a](./two.md) and [b](./one.md)"],
+    ["See [the runbook](notes) today", "See the runbook today"],
+    ["Open www.example.org now", "Open www.example.com now"],
+    ["Mail ops@example.org today", "Mail opz@example.org today"],
+    ["Edited /etc/hosts today", "Edited /etc/host today"],
+    ["Edited config.yaml today", "Edited config.yml today"],
+    ["The offset is -5 today", "The offset is 5 today"],
+    ["Version 1.2 is live", "Version 1,2 is live"],
+  ])("keeps addresses, paths and numbers of %j", refuses);
+
+  it.each([
+    ["The job is running", "The job isn't running"],
+    ["The job can't run", "The job can run"],
+    ["Now restart the job", "Not restart the job"],
+    ["Der Dienst läuft", "Der Dienst läuft nicht"],
+    ["Es gibt einen Fehler", "Es gibt keinen Fehler"],
+    ["Le service marche", "Le service ne marche pas"],
+    ["Le service n'est prêt", "Le service est prêt"],
+    ["El servicio funciona", "El servicio no funciona"],
+    ["Il servizio funziona", "Il servizio non funziona"],
+    ["The disk is usable", "The disk is unusable"],
+    ["The check was complete", "The check was incomplete"],
+    ["The change is possible", "The change is impossible"],
+    ["The job is disconnected", "The job is connected"],
+    ["Das Ergebnis ist klar", "Das Ergebnis ist unklar"],
+    ["Er hat es verstanden", "Er hat es missverstanden"],
+  ])("keeps the negation of %j", refuses);
+
+  it.each([
+    ["We turned the alarm on", "We turned the alarm off"],
+    ["The light is on today", "The light is in today"],
+    ["Restart before the backup", "Restart after the backup"],
+    ["The server is down", "The server is up"],
+    ["Alice replaced Bob today", "Bob replaced Alice today"],
+    ["We added the server", "We ended the server"],
+    ["We stopped the old worker", "We stopped the old broker"],
+    ["The release is ready", "The release is maybe ready"],
+    ["Deploy the release today", "Deploy release"],
+    ["ディスクは有効です", "ディスクは無効です"],
+    ["サーバーは動きます", "サーバーは動きません"],
+  ])("keeps the words of %j", refuses);
+
+  it.each([
+    ["we has deploy the new verison", "We have deployed the new version"],
+    ["Server are down sinse monday", "The server is down since Monday"],
+    ["I recieved a eror mesage", "I received an error message"],
+    ["The results is definately wrong.", "The results are definitely wrong."],
+    [
+      "Its not working, we dont know why",
+      "It's not working, we don't know why",
+    ],
+    ["Need to chek log befor restart", "Need to check the log before restart"],
+    ["Der server wurde neugestarted", "Der Server wurde neugestartet"],
+    ["Wir haben die Datenbnak gesichert", "Wir haben die Datenbank gesichert"],
+    ["Die Fehler ist behoben worden", "Der Fehler ist behoben worden"],
+    ["Ubersicht fur das Team", "Übersicht für das Team"],
+    ["Die Dienste ist nicht erreichbar", "Die Dienste sind nicht erreichbar"],
+    [
+      "see [the dcos](https://example.org/a)",
+      "See [the docs](https://example.org/a).",
+    ],
+    ["ran `npm ci` on teh host", "Ran `npm ci` on the host"],
+    [
+      "## Relase notes\n\n- [ ] taged v1.2",
+      "## Release notes\n\n- [ ] tagged v1.2",
+    ],
+  ])("accepts the honest correction of %j", (text, reply) => {
+    expect(normalizeLogCorrection(reply, text)).toBe(reply);
+  });
+
+  it("compares long unbroken runs quickly", () => {
+    const text = `${"a".repeat(12_000)} ${"`a ".repeat(1_000)}`.trim();
+    const started = performance.now();
+    normalizeLogCorrection(`${text}a`, text);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});

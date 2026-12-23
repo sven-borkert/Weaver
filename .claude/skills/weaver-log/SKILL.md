@@ -99,8 +99,11 @@ settings (history may suffix the old slug); a filename collision is recorded and
 pattern. The system prompt fixes spelling/grammar/punctuation and preserves wording, language,
 formatting and meaning; the entry is data inside `<entry>` tags. Preserve the author's
 code fences. Remove a model-added wrapper only if the original fences are restored. Accept a reply
-only when every line is a light edit of the same original line (`isCorrectionOf`); refusals,
-commentary, changed numbers and lost text keep the original. `logCorrectionBudget` skips the call when
+only when every line is a spelling or grammar edit of the same original line (`isCorrectionOf`):
+code, blank lines, line prefixes, links, addresses, paths, numbers, symbols and negation counts are
+unchanged, words stay in order within a small spelling distance, and only listed function words are
+added or removed. A false refusal is harmless (the entry is stored as typed), so never loosen a rule
+that guards meaning. `logCorrectionBudget` skips the call when
 the reply cannot fit the output limit or context window. Record `AiUsage` with `operation: "log.correct_entry"` and the usual outcome;
 never fail the submission.
 
