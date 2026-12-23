@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyDocumentPatch,
   compileDocumentPatch,
+  type Edit,
   type PatchAction,
 } from "../documents/patch";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
@@ -77,11 +77,7 @@ describe("measurePagePatch", () => {
   const compile = (actions: PatchAction[]) =>
     compileDocumentPatch(page, actions, "markdown");
   const measure = (...actions: PatchAction[]) =>
-    measurePagePatch(
-      page,
-      applyDocumentPatch(page, actions, "markdown"),
-      compile(actions),
-    ).grossCharsChanged;
+    measurePagePatch(page, compile(actions)).grossCharsChanged;
   const letters = (text: string) => text.replaceAll(" ", "").length;
 
   const PLAIN = "Plain text with and .";
@@ -99,17 +95,41 @@ describe("measurePagePatch", () => {
     );
   });
 
-  it("refuses to join the paragraphs of a page", () => {
+  describe("refuses to join the paragraphs of a page", () => {
     const prose = "Some words of a paragraph. ".repeat(12).trim();
-    const before = `${`## Part\n\n${prose}\n\n`.repeat(10)}`;
-    const text = "<!--\n\n";
-    const delta = measurePagePatch(before, text + before, [
-      { start: 0, end: 0, text },
-    ]);
-    const none = { grossCharsChanged: 0, charsAdded: 0 };
-    expect(
-      checkBudget({ owned: false, page: none, run: none, delta }),
-    ).toMatchObject({ allowed: false, code: "PAGE_GROSS_BUDGET" });
+    const before = `${prose}\n\n`.repeat(10);
+    const starts = [...before.matchAll(/\n\n(?=S)/g)].map(
+      ({ index }) => index + 2,
+    );
+    it.each<[string, Edit[]]>([
+      ["with a comment", [{ start: 0, end: 0, text: "<!--\n\n" }]],
+      [
+        "with a sign in each of them",
+        [0, ...starts].map((start) => ({
+          start,
+          end: start,
+          text: start === 0 ? "<!--\n\n" : "+",
+        })),
+      ],
+      [
+        "below a copy of them",
+        [{ start: 0, end: 0, text: `${before}<!--\n\n` }],
+      ],
+      [
+        "below lines with other line ends",
+        [{ start: 0, end: 0, text: `${"a\r\n".repeat(400)}\r\n<!--\r\n` }],
+      ],
+      [
+        "without the blank lines",
+        starts.map((start) => ({ start: start - 2, end: start, text: " " })),
+      ],
+    ])("%s", (_, edits) => {
+      const delta = measurePagePatch(before, edits);
+      const none = { grossCharsChanged: 0, charsAdded: 0 };
+      expect(
+        checkBudget({ owned: false, page: none, run: none, delta }),
+      ).toMatchObject({ allowed: false, code: "PAGE_GROSS_BUDGET" });
+    });
   });
 
   it("counts them on top of what the edits replace", () => {
@@ -120,7 +140,9 @@ describe("measurePagePatch", () => {
         { action: "replace_text", find: "const a", replace: "let c" },
       ),
     ).toBe(
-      letters(`${REST}= 1; const b = 2;${ONE_WORD}`) + "Plain text".length + 7,
+      letters(`${REST}with and .= 1; const b = 2;${ONE_WORD}`) +
+        "Plain text".length +
+        7,
     );
   });
 
@@ -131,18 +153,44 @@ describe("measurePagePatch", () => {
       text: " ",
     }));
     expect(
-      measurePagePatch(
-        page,
-        `<!--\n\n${page.replace(/(?<=\S) (?=\S)/g, "  ")}`,
-        [{ start: 0, end: 0, text: "<!--\n\n" }, ...spaces],
-      ).grossCharsChanged,
-    ).toBe(letters(REST + CODE + ONE_WORD));
+      measurePagePatch(page, [
+        { start: 0, end: 0, text: "<!--\n\n" },
+        ...spaces,
+      ]).grossCharsChanged,
+    ).toBe(letters(REST + CODE + PLAIN + ONE_WORD));
   });
 
-  it("counts a line whose block changes", () => {
+  it.each([
+    ["a heading of another level", "## Heading", "#", "Heading"],
+    ["an indented paragraph", "Plain", "    ", `${PLAIN}bold a link`],
+    ["a quoted paragraph", "Plain", "> ", `${PLAIN}bold a link`],
+  ])("counts the words of %s", (_, anchor, text, words) => {
+    expect(measure({ action: "insert_before", anchor, text })).toBe(
+      letters(words),
+    );
+  });
+
+  it("counts a line that turns into the hidden target of a link", () => {
     expect(
-      measure({ action: "insert_before", anchor: "## Heading", text: "#" }),
-    ).toBe("Heading".length);
+      measure(
+        { action: "insert_before", anchor: "End.", text: "[x]: " },
+        { action: "append", text: "\n\n[a link][x]\n" },
+      ),
+    ).toBe("End.".length);
+  });
+
+  it("counts only the text between two lists that grow together", () => {
+    const before = "- one\n- two\n\nText\n\n- three\n";
+    const start = before.indexOf("Text");
+    const edit = { start, end: start + "Text\n\n".length, text: "" };
+    expect(measurePagePatch(before, [edit]).grossCharsChanged).toBe(6);
+  });
+
+  it("counts the end of a paragraph that a table above it swallows", () => {
+    const text = "\n\n| a |\n| --- |\n";
+    expect(
+      measure({ action: "insert_after", anchor: "Plain text", text }),
+    ).toBe(letters("with and . bold a link"));
   });
 
   it.each<[string, PatchAction]>([
@@ -182,6 +230,18 @@ describe("measurePagePatch", () => {
     [
       "a list right above another",
       { action: "insert_after", anchor: "example.com).", text: "\n\n- zero" },
+    ],
+    [
+      "lines with other line ends",
+      { action: "prepend", text: "- a\r\n- b\r\n\r\nText\r\n\r\n" },
+    ],
+    [
+      "an item at the end of a list above another",
+      {
+        action: "replace_text",
+        find: "- nested\n\n1. first",
+        replace: "- nested\n- three\n\n1. first",
+      },
     ],
     [
       "a table between two blocks",

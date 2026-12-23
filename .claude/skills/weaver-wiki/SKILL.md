@@ -235,8 +235,8 @@ project's queue from the mutation variables.
   under the fence, then `applyWikiOperation` runs with a ledger. In an ingest run a write needs `read_input` first, so every page gets that input's source reference (folder creates included). The reserve step also enforces the write cap (reserved plus committed ops, under the run-row lock; folder creates count). Once `applyWikiOperation` returns, an op is never `failed`: a lost `committed` update stays `reserved` for reconciliation. A patch that changes no body text and no property is `NO_CHANGE`. `summary`, outcome notes and `wiki_note` have control, bidi and format characters stripped, not refused. `finish_run` with unfinished items ends the run `stopped` / `unfinished_items`.
 - `applyWikiOperation` enforces ownership and budgets itself under the project lock on the worktree body (`admitPatch`, `compileDocumentPatch`, `wiki/budget.ts`),
   so no caller can skip them. Gross is what edits replace or remove, plus the words whose block or formatting changes outside the edits (`measurePagePatch`: an unclosed
-  comment or code fence flattens the rest of the page; only words an edit replaces or cuts are left out) and every word of a block no edit touches that stops being a block of
-  its own (paragraphs joined into one); added is everything edits insert. Owned pages are unlimited; `WikiPageBudget` holds non-owned writes only.
+  comment or code fence flattens the rest of the page; only words an edit replaces or cuts are left out) and every word of a top-level block that is joined with another one. Each
+  block is compared with what stands in its own place afterwards, so neither an edit inside it nor a copy elsewhere hides a loss; added is everything edits insert. Owned pages are unlimited; `WikiPageBudget` holds non-owned writes only.
   Counters are written in `beforeCommit`, so a crash over-counts and never forgets. Three refusals stop the run.
 - The agent's `properties` are `type`, `summary`, `tags`; `reviewExempt` and `sources` come only from the internal path. `complete_input integrated` needs a committed
   operation with `sourceReferenced` for that input (`NOT_INTEGRATED`).

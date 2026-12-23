@@ -391,7 +391,7 @@ async function admitPatch(
   const edits = compileDocumentPatch(canonical, operation.actions, kind);
   const delta = owned
     ? measurePatch(edits)
-    : measurePagePatch(canonical, patched, edits);
+    : measurePagePatch(canonical, edits);
   const counters = await ledger.counters(operation.documentId);
   const budget = checkBudget({ owned, ...counters, delta });
   if (!budget.allowed) await refuseWith(budget);

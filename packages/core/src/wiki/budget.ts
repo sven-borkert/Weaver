@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Edit, PatchAction } from "../documents/patch";
+import { withLineFeeds } from "../documents/text";
 import { markdownBlocks, parseDocumentBody } from "../editor/markdown";
 
 export type BudgetDelta = { grossCharsChanged: number; charsAdded: number };
@@ -58,68 +59,153 @@ function shownWords(markdown: string): Map<string, Words> {
   return groups;
 }
 
-/** The words that edits replace or cut. */
-function editedWords(markdown: string, edits: readonly Edit[]): Words {
+/** How many characters of the words shown before are not shown the same way any more, without edited words. */
+function lostLetters(
+  before: Map<string, Words>,
+  after: Map<string, Words>,
+  edited: Words,
+): number {
+  let letters = 0;
+  for (const [look, words] of before)
+    for (const [word, count] of words) {
+      const gone = Math.max(0, count - (after.get(look)?.get(word) ?? 0));
+      const known = Math.min(gone, edited.get(word) ?? 0);
+      if (known > 0) edited.set(word, edited.get(word)! - known);
+      letters += (gone - known) * word.length;
+    }
+  return letters;
+}
+
+type Block = {
+  type: string;
+  raw: string;
+  /** The source without the white space around it, and where that stands. */
+  text: string;
+  start: number;
+  end: number;
+};
+
+function blocksOf(markdown: string): Block[] {
+  const blocks: Block[] = [];
+  let at = 0;
+  for (const { type, raw } of markdownBlocks(markdown)) {
+    const text = raw.trim();
+    const start = at + raw.length - raw.trimStart().length;
+    if (text) blocks.push({ type, raw, text, start, end: start + text.length });
+    at += raw.length;
+  }
+  return blocks;
+}
+
+/** The words of `block` that edits replace or cut. */
+function editedWords(
+  { text, start, end }: Block,
+  edits: readonly Edit[],
+): Words {
   const words: Words = new Map();
-  for (const { index, segment } of WORDS.segment(markdown))
-    if (edits.some((it) => index < it.end && index + segment.length > it.start))
+  const inside = edits.filter((edit) => edit.end > start && edit.start < end);
+  if (inside.length === 0) return words;
+  for (const { index, segment } of WORDS.segment(text)) {
+    const at = start + index;
+    if (inside.some((it) => at < it.end && at + segment.length > it.start))
       countWord(words, segment);
+  }
   return words;
 }
 
-/** The source of the blocks that no edit touches and that are still no blocks of their own any more. */
-function lostBlocks(
+/** A part of the text that no edit touches, and how far the edits move it. */
+type KeptPart = { start: number; end: number; shift: number };
+
+function applyEdits(
   before: string,
-  after: string,
   edits: readonly Edit[],
-): string {
-  const left = new Map<string, number>();
-  const lists: string[] = [];
-  for (const { type, raw } of markdownBlocks(after)) {
-    const block = `${type} ${raw.trim()}`;
-    left.set(block, (left.get(block) ?? 0) + 1);
-    if (/list$/i.test(type)) lists.push(raw);
+): { after: string; kept: KeptPart[] } {
+  const kept: KeptPart[] = [];
+  let after = "";
+  let at = 0;
+  for (const { start, end, text } of edits) {
+    kept.push({ start: at, end: start, shift: after.length - at });
+    // The reader takes other line ends for one character, which would move all that follows.
+    const added =
+      before[end] === "\n" && text.endsWith("\r") ? text.slice(0, -1) : text;
+    after += before.slice(at, start) + withLineFeeds(added);
+    at = end;
   }
-  const lost: string[] = [];
-  let end = 0;
-  for (const { type, raw } of markdownBlocks(before)) {
-    const start = end;
-    end += raw.length;
-    const text = raw.trim();
-    const count = left.get(`${type} ${text}`) ?? 0;
-    left.set(`${type} ${text}`, count - 1);
-    if (!text || count > 0) continue;
-    if (edits.some((edit) => edit.start <= end && edit.end >= start)) continue;
-    // A new item above a list continues it.
-    if (/list$/i.test(type) && lists.some((list) => list.includes(text)))
-      continue;
-    lost.push(text);
-  }
-  return lost.join("\n\n");
+  kept.push({ start: at, end: before.length, shift: after.length - at });
+  return { after: after + before.slice(at), kept };
 }
 
+/** The blocks of `after`, by index, that hold what is left of each of `blocks`. */
+function placesOf(
+  before: string,
+  blocks: readonly Block[],
+  kept: readonly KeptPart[],
+  after: readonly Block[],
+): number[][] {
+  let part = 0;
+  let place = 0;
+  return blocks.map((block) => {
+    const places = new Set<number>();
+    while (kept[part]!.end <= block.start && part < kept.length - 1) part++;
+    for (let index = part; index < kept.length; index++) {
+      const { shift, ...range } = kept[index]!;
+      if (range.start >= block.end) break;
+      const start = Math.max(range.start, block.start);
+      const end = Math.min(range.end, block.end);
+      if (!before.slice(start, end).trim()) continue;
+      while (after[place] && after[place]!.end <= start + shift) place++;
+      for (let at = place; after[at] && after[at]!.start < end + shift; at++)
+        places.add(at);
+    }
+    return [...places];
+  });
+}
+
+const isList = ({ type }: Block) => /list$/i.test(type);
+
+/** The source of `blocks` without link definitions, which the page does not show. */
+const visible = (blocks: readonly Block[]) =>
+  blocks.map(({ type, raw }) => (type === "def" ? "" : raw)).join("\n\n");
+
 /**
- * Counts what loses its formatting or its block outside the edits as replaced
- * too: a comment or code fence that never closes flattens the rest of the page.
+ * Counts what changes outside the edits as replaced too: words that lose their formatting,
+ * and all words of a block that is joined with another one. A comment or code fence that
+ * never closes does that to the rest of the page.
  */
 export function measurePagePatch(
   before: string,
-  after: string,
   edits: readonly Edit[],
 ): BudgetDelta {
   const delta = measurePatch(edits);
-  const edited = editedWords(before, edits);
-  const shown = shownWords(after);
-  const lost = shownWords(lostBlocks(before, after, edits));
-  for (const [look, words] of shownWords(before))
-    for (const [word, count] of words) {
-      const joined = lost.get(look)?.get(word) ?? 0;
-      const kept = shown.get(look)?.get(word) ?? 0;
-      const gone = Math.max(0, count - joined - kept);
-      const known = Math.min(gone, edited.get(word) ?? 0);
-      if (known > 0) edited.set(word, edited.get(word)! - known);
-      delta.grossCharsChanged += (joined + gone - known) * word.length;
-    }
+  const { after, kept } = applyEdits(before, edits);
+  const blocks = blocksOf(before);
+  const newBlocks = blocksOf(after);
+  const places = placesOf(before, blocks, kept, newBlocks);
+  const owners = newBlocks.map(() => 0);
+  for (const place of places.flat()) owners[place]!++;
+  const count = (block: Block, shown: Map<string, Words>) => {
+    const edited = editedWords(block, edits);
+    delta.grossCharsChanged += lostLetters(
+      shownWords(block.raw),
+      shown,
+      edited,
+    );
+  };
+  blocks.forEach((block, index) => {
+    const here = places[index]!.map((place) => newBlocks[place]!);
+    if (here.length === 0) return;
+    const isJoined = places[index]!.some(
+      (place) =>
+        owners[place]! > 1 && !(isList(block) && isList(newBlocks[place]!)),
+    );
+    if (isJoined) count(block, new Map());
+    else if (
+      here.length > 1 ||
+      here[0]!.type !== block.type ||
+      here[0]!.text !== block.text
+    )
+      count(block, shownWords(visible(here)));
+  });
   return delta;
 }
 
