@@ -11,6 +11,9 @@ const MATH_BLOCK_RE = new RegExp(
 /** Typing the closing dollar of `$x$` makes a formula; a digit before the opener is a price. */
 const INLINE_MATH_INPUT_RE = /(?<![\\$\d])\$[^\s$](?:[^$\n]*[^\s$\\])?\$$/;
 
+/** In a table cell a line break is a tag; a formula in a text ends above both forms. */
+const LINE_BREAK_RE = /\n|<br[ \t]*\/?>/i;
+
 type MathMatch = { raw: string; source: string };
 
 /** The formula `src` starts with: `$` hugs its content, and a closer before a digit is a price. */
@@ -19,7 +22,7 @@ function matchInlineMath(src: string): MathMatch | null {
   if (src[1] === "$") {
     const end = src.slice(0, MAX_MATH_CHARS).indexOf("$$", 2);
     const source = end < 0 ? "" : src.slice(2, end);
-    return source.trim() && !source.includes("\n")
+    return source.trim() && !LINE_BREAK_RE.test(source)
       ? { raw: src.slice(0, end + 2), source }
       : null;
   }
@@ -31,9 +34,12 @@ function matchInlineMath(src: string): MathMatch | null {
     if (char === "\\") index++;
     else if (char === "$") {
       // A formula holds no bare dollar, so the first one closes it or it is no formula.
-      return /\s/.test(src[index - 1]!) || /[0-9]/.test(src[index + 1] ?? "")
+      const source = src.slice(1, index);
+      return /\s$/.test(source) ||
+        /[0-9]/.test(src[index + 1] ?? "") ||
+        LINE_BREAK_RE.test(source)
         ? null
-        : { raw: src.slice(0, index + 1), source: src.slice(1, index) };
+        : { raw: src.slice(0, index + 1), source };
     }
   }
   return null;
@@ -46,7 +52,7 @@ export function matchMathBlock(src: string): MathMatch | null {
 }
 
 /** A dollar sign that could open a formula which ends in what follows the text. */
-const OPEN_MATH_RE = /^\${1,2}(?!\s)[^$\n]*$/;
+const OPEN_MATH_RE = /^(?:\$\$(?:(?!\$\$)[^\n])*|\$(?!\s)[^$\n]*)$/;
 
 /** `encoded` with its dollar signs escaped if any would open a formula; `goesOn` when another one follows the text. */
 export function escapeMathInText(encoded: string, goesOn = false): string {

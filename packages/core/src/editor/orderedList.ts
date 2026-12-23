@@ -1,5 +1,11 @@
+import type { MarkdownToken } from "@tiptap/core";
 import { OrderedList } from "@tiptap/extension-list";
-import { itemParagraph, readListItems } from "./listItems";
+import {
+  itemParagraph,
+  MAX_LINES_TO_SECOND_ITEM,
+  readItemBlocks,
+  readListItems,
+} from "./listItems";
 import {
   asLetter,
   isLateStart,
@@ -8,8 +14,8 @@ import {
 } from "./listMarkers";
 import { SourceLines } from "./sourceLines";
 
-/** How far to look for the second item that tells a list from text such as `B. Franklin`. */
-const MAX_LINES_TO_SECOND_ITEM = 30;
+/** The last item of the last list among the blocks read so far, which a list below other text continues. */
+const lastItems = new WeakMap<MarkdownToken[], OrderedItemHead>();
 
 // marked's own reader refuses letters and the two columns blocks in an item are saved with.
 export const MarkdownOrderedList = OrderedList.extend({
@@ -17,11 +23,16 @@ export const MarkdownOrderedList = OrderedList.extend({
     name: "orderedList",
     level: "block",
     start: () => -1,
-    tokenize: (src, _tokens, lexer) => {
+    tokenize: (src, tokens, lexer) => {
       const lines = new SourceLines(src);
       const read = (first: OrderedItemHead, maxLines?: number) =>
         readListItems(lines, first, orderedItemHead, maxLines);
-      let first = orderedItemHead(lines.at(0) ?? "");
+      const line = lines.at(0) ?? "";
+      const last = lastItems.get(tokens);
+      const next = last?.type ? orderedItemHead(line, last) : undefined;
+      let first = next?.content
+        ? { ...next, couldBeText: false }
+        : orderedItemHead(line);
       if (!first) return undefined;
       const maxLines = first.couldBeText ? MAX_LINES_TO_SECOND_ITEM : undefined;
       /** The first item from `first` on, and its length if a second one follows. */
@@ -30,13 +41,14 @@ export const MarkdownOrderedList = OrderedList.extend({
         return { item: item!, length: second ? item!.raw.length : Infinity };
       };
       // The item that comes next tells letters from numerals.
-      const letter = asLetter(first);
+      const letter = next?.content ? undefined : asLetter(first);
       if (letter && peek(letter).length < peek(first).length) first = letter;
       if (first.couldBeText) {
         const { item, length } = peek(first);
         if (length === Infinity && !item.blocks) return undefined;
       }
       const { items, raw } = read(first);
+      lastItems.set(tokens, items.at(-1)!.head);
       return {
         type: "list",
         ordered: true,
@@ -47,7 +59,7 @@ export const MarkdownOrderedList = OrderedList.extend({
           raw,
           tokens: [
             itemParagraph(text, lexer.inlineTokens(text)),
-            ...(blocks ? lexer.blockTokens(blocks) : []),
+            ...readItemBlocks(blocks, lexer),
           ],
         })),
         raw,

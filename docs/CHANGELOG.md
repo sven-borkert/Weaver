@@ -51,10 +51,11 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Code is saved as it was typed, including dollar signs, footnote marks, `&lt;` and tabs. Code in numbered lists no longer loses its indentation on every save.
 - A paragraph that starts like `Dr. Smith` is no longer turned into a list without its first word. Lists that start with a later letter or numeral, for example from Word, keep their markers.
 - Web and mail addresses without a link, such as `https://a.b/foo_bar`, keep their text and target. Before, saving put backslashes into both.
-- Lists, tables, quotes, callouts, pictures and code inside list items stay where they are, and list items with less indentation than the first one no longer disappear. Neither does the line directly below a table with a `|` in code.
+- Lists, tables, quotes, callouts, pictures and code inside list items stay where they are, and list items with less indentation than the first one no longer disappear. Neither does the line directly below a table with a `|` in code. A second line in a bullet that starts with a word such as `#general` stays in the bullet.
+- Code and formulas in table cells keep a `|` behind a backslash, as in `grep 'a\|b'` or `$\|x\|$`. Before, saving cut off the rest of the cell.
 - Bold, italic, struck and underlined text keeps its formatting beside letters, punctuation and other formatted text. `C++ and C++` keeps its plus signs and is no longer underlined.
-- Dollar signs around formatted text no longer turn it into a formula, and a formula directly before a digit stays a formula.
-- Line breaks in a row, line breaks in headings and lines such as `--` or `=` no longer split a paragraph or turn it into a heading or table.
+- Dollar signs around formatted text, or on two lines of a table cell, no longer turn the text into a formula. A formula directly before a digit stays a formula.
+- Line breaks in a row, line breaks in headings and lines such as `--` or `=` no longer split a paragraph or turn it into a heading or table, and a bullet `--` no longer becomes a horizontal line.
 - A table with one long cell among many short rows is no longer refused as too long. Its columns are lined up only as long as the document has room for that. No-break spaces in table cells are kept.
 - Two tables directly below each other no longer get empty lines between them.
 - Documents with a link inside a link, an empty first list item, or a list item or quote that starts in an unusual way can be opened again.

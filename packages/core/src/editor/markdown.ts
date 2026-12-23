@@ -250,10 +250,16 @@ function escapeAtNeighbours(
   if (content[at - 1]?.type === "inlineMath")
     result = result.replace(/^\d/, (digit) => `&#${digit.charCodeAt(0)};`);
   if (result.includes("+")) {
-    const isUnderlined = !!node.marks?.some(({ type }) => type === "underline");
+    const isUnderlined = (text?: JSONContent) =>
+      !!text?.marks?.some(({ type }) => type === "underline");
     const goesOn =
       result.includes("++") && isBehind(content, at, /\+\+|"underline"/);
-    result = escapePlusSigns(result, isUnderlined, goesOn);
+    result = escapePlusSigns(
+      result,
+      isUnderlined(node),
+      goesOn,
+      isUnderlined(next),
+    );
   }
   return result.includes("$")
     ? escapeMathInText(result, isBehind(content, at, /\$|"inlineMath"/))
@@ -423,6 +429,10 @@ function liftInlineImages(node: JSONContent): JSONContent {
   const lifted = prepared.flatMap((child) =>
     child.type === "paragraph" ? splitAroundImages(child) : [child],
   );
+  const start = node.type?.endsWith("Item") ? prepared[0]?.content?.[0] : null;
+  // In front of a picture, `&nbsp;` is the empty paragraph an item then starts with.
+  if (start?.type === "text" && lifted[0]?.type === "image")
+    lifted.unshift({ type: "paragraph", content: [] });
   if (
     lifted.length === children.length &&
     lifted.every((child, index) => child === children[index])

@@ -121,6 +121,47 @@ describe.each(CELLS)("pictures in a %s", (type) => {
   });
 });
 
+describe.each(CELLS)("a pipe behind a backslash in a %s", (type) => {
+  const code = { type: "code" };
+  const link = { type: "link", attrs: { href: "https://example.com" } };
+  const formula = { type: "inlineMath", attrs: { source: "\\|x\\|" } };
+
+  it.each<[string, JSONContent[]]>([
+    ["code", [text("grep 'a\\|b' x", code)]],
+    ["code with a backtick", [text("`\\|", code)]],
+    ["linked code", [text("a\\|b", code, link)]],
+    ["a formula", [formula]],
+    ["formulas between text", [formula, text(" and "), formula, text(" 5$")]],
+  ])("stays in %s", (_name, content) => {
+    expect(roundTrip([para(...content)], type)).toMatchObject([
+      para(...content),
+    ]);
+  });
+});
+
+it("reads a pipe behind any backslash in code or a formula as GitHub does", () => {
+  const rowOf = (row: string) =>
+    parseDocumentBody(
+      `| H | I |\n| - | - |\n${row}`,
+    ).content![0]!.content![1]!.content!.map(
+      ({ content }) => content![0]!.content,
+    );
+  const code = (value: string) => [text(value, { type: "code" })];
+  const formula = (source: string) => [
+    { type: "inlineMath", attrs: { source } },
+  ];
+  expect(rowOf("| `a\\\\|b` | `a\\|b` |")).toEqual([
+    code("a\\|b"),
+    code("a|b"),
+  ]);
+  expect(rowOf("| $\\\\|x$ | $$\\|x$$ |")).toEqual([
+    formula("\\|x"),
+    formula("|x"),
+  ]);
+  expect(rowOf("| a\\\\|5$ | 6$ |")).toEqual([[text("a\\")], [text("5$")]]);
+  expect(rowOf("| 5$|6$ |")).toEqual([[text("5$")], [text("6$")]]);
+});
+
 it("keeps the lines of a text in a cell apart from formulas and code", () => {
   const lines = (first: JSONContent, second: JSONContent) =>
     roundTrip([para(first, { type: "hardBreak" }, second)], "tableCell");
@@ -130,6 +171,41 @@ it("keeps the lines of a text in a cell apart from formulas and code", () => {
     const read = roundTrip([para(text(value, ...marks))], "tableCell");
     expect(read).toEqual(lines(text(first, ...marks), text(second, ...marks)));
     expect(read![0]!.content).toHaveLength(3);
+  }
+});
+
+it("keeps the signs at a line break in a cell apart", () => {
+  const hardBreak = { type: "hardBreak" };
+  const underlined = text("x", { type: "underline" });
+  for (const [first, second] of [
+    [text("5$"), text("7$")],
+    [text("C++"), underlined],
+    [text("++"), text("++")],
+  ] as const) {
+    const spaced = { ...first, text: `${first.text} ` };
+    for (const start of [
+      [first],
+      [spaced],
+      [spaced, text(" ", { type: "bold" })],
+    ])
+      expect(
+        roundTrip([para(...start, hardBreak, second)], "tableCell"),
+      ).toEqual([para(first, hardBreak, second)]);
+  }
+  const [cell] = parseDocumentBody(
+    "| H | I |\n| - | - |\n| 5$<br>7$ | $$a<BR/>b$$ |",
+  ).content![0]!.content![1]!.content!;
+  expect(cell!.content![0]!.content).toEqual([
+    text("5$"),
+    hardBreak,
+    text("7$"),
+  ]);
+});
+
+it("keeps a line of pipes and dashes in its cell", () => {
+  for (const line of ["|-", "|---|", "| :-: |", "-|-", ":-", "---", "==="]) {
+    const doc = table([para(text("a"), { type: "hardBreak" }, text(line))]);
+    expect(parseDocumentBody(serializeDocumentBody(doc))).toEqual(doc);
   }
 });
 

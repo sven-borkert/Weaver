@@ -45,9 +45,6 @@ function nextMarker(marker: string, previous: Marker): Marker | undefined {
     : undefined;
 }
 
-const isNext = (marker: Marker, previous: Marker): boolean =>
-  !!marker.type || marker.number === previous.number + 1;
-
 /** The item `line` starts, as the first one of a list or below `previous`. */
 export function orderedItemHead(
   line: string,
@@ -59,7 +56,8 @@ export function orderedItemHead(
   const marker = previous ? nextMarker(text, previous) : firstMarker(text);
   if (!marker) return undefined;
   // Without a space behind it, only the next number of a list is no text: `in\n2024.`
-  if (!gap && !(previous && isNext(marker, previous))) return undefined;
+  const isNextNumber = !marker.type && marker.number - 1 === previous?.number;
+  if (!gap && !isNextNumber) return undefined;
   const indent = indentOf(space);
   const gapWidth = content && gap.length <= 4 ? gap.length : 1;
   const contentIndent = indent + text.length + 1 + gapWidth;

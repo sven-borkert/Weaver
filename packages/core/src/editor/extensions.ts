@@ -35,6 +35,7 @@ import {
 } from "./imageTag";
 import {
   codeFence,
+  codeSpan,
   escapeBlockStarts,
   escapeCellPipes,
   headingLine,
@@ -63,9 +64,9 @@ const MarkdownCode = Code.extend({
   excludes: "",
   renderMarkdown: (node, helpers) => {
     if (!node.content) return "";
-    const fence = "`".repeat(Number(node.attrs?.fence) || 1);
-    const pad = node.attrs?.pad ? " " : "";
-    return `${fence}${pad}${helpers.renderChildren(node.content)}${pad}${fence}`;
+    const { fence, pad } = node.attrs ?? {};
+    const text = helpers.renderChildren(node.content);
+    return codeSpan(text, Number(fence) || 1, !!pad);
   },
 });
 
@@ -188,11 +189,19 @@ const MarkdownParagraph = StockParagraph.extend({
     const lines = escapeBlockStarts(
       stockParagraphMarkdown(node, helpers, context),
     );
+    const { parentType = "", previousNode } = context;
     // Leading spaces would move it into the list above, or what follows out of its item.
-    return (context.previousNode?.type ?? "").endsWith("List") ||
-      (context.parentType ?? "").endsWith("Item")
-      ? lines.trimStart()
-      : lines;
+    const text =
+      previousNode?.type?.endsWith("List") || parentType?.endsWith("Item")
+        ? lines.trimStart()
+        : lines;
+    // Behind the dash of a bullet, two more make a rule, and a pipe the line below a table's head.
+    return parentType === "listItem"
+      ? text.replace(
+          /^(?:--(?=[ \t]*(?:\n|$))|\|(?=[-|: \t]*(?:\n|$)))/,
+          "\\$&",
+        )
+      : text;
   },
 });
 

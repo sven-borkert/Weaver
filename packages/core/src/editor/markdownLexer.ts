@@ -20,9 +20,11 @@ import { decodeEntities, decodeText, unescapeText } from "./entities";
 import {
   continuesParagraph,
   EMPTY_PARAGRAPH_RE,
+  isItemBlocks,
   itemParagraph,
   PICTURE_START_RE,
   readBullets,
+  startsNestedList,
 } from "./listItems";
 import { MarkRuns } from "./markRuns";
 import { MARK_TAGS, matchUnderline } from "./markSigns";
@@ -117,8 +119,9 @@ const COVERED_RE = new RegExp(
   [
     "\\\\[\\p{P}\\p{S}]",
     "(?<ticks>`+)",
+    // What stands in the brackets is what the rule for links accepts there.
     "\\[(?:\\\\[^]|[^[\\]`\\\\]|\\[(?:\\\\[^]|[^[\\]\\\\])*\\]|" +
-      "(?<label>`+)[^`]+\\k<label>(?!`))*\\]" +
+      "``+(?=\\])|`+(?!`)[^`]*`+(?!`))*\\]" +
       LINK_END,
     // Not every `<` opens a tag: `**<5** and >3`.
     "<(?=[a-z/!?])[^<>]*>",
@@ -187,20 +190,45 @@ const BLANK_END_RE = /\n[ \t]*\n[ \t]*$/;
 const TWO_LINES_RE = /^[^\n]*\n?[^\n]*/;
 /** Line breaks before a line that may start a formula block or a table. */
 const BLOCK_LINE_RE = /\n(?= {0,3}\$\$|[^\n]*\n {0,3}[|:-])/g;
-/** An escaped character, or a run of backticks with the code span it opens. */
-const CODE_SPAN_RE = /\\[^\n]|(`+)(?:[^\n]*?[^`\n]\1(?!`))?/g;
+/** The same in an item, where a list may start there as well. */
+const ITEM_LINE_RE =
+  /\n(?= {0,3}\$\$|[^\n]*\n {0,3}[|:-]|[ \t]*[a-z\d]{1,9}[.)]\s)/gi;
+/** An escaped character, a run of backticks with the code span it opens, or a formula. */
+const CELL_SPAN_RE =
+  /\\[^\n]|(`+)(?:[^\n]*?[^`\n]\1(?!`))?|(\${1,2})(?!\s)(?:[^$\n\\|]|\\[^\n]|(?<=\\)\|)+\2/g;
+/** Stands for a pipe in code or a formula while a row is split into its cells. */
+const CELL_PIPE = "\0";
 
-/** A pipe in a code span belongs to the cell, although GFM would split there. */
-function escapeCodePipes(rows: string): string {
-  return rows.replace(CODE_SPAN_RE, (match, ticks?: string) =>
-    ticks ? match.replace(/\\?\|/g, "\\|") : match,
-  );
+const columnsOf = (delimiters = ""): number =>
+  delimiters.match(/-+/g)?.length ?? 0;
+
+function countCells(row: string): number {
+  const cells = row.replace(/\\[^]/g, "").split("|");
+  const isEmpty = (cell: string | undefined) => !cell?.trim();
+  return cells.length - +isEmpty(cells[0]) - +isEmpty(cells.at(-1));
+}
+
+/** A pipe in a code span belongs to the cell, although GFM would split there; but not where
+ *  the row only gets its cells when the backticks belong to different ones. In a formula, as in
+ *  code, any backslash before it is enough; the stock rule counts them in pairs. */
+function hidePipes(table: string): string {
+  const rows = table.split("\n");
+  const columns = columnsOf(rows[1]);
+  const distance = (row: string) => Math.abs(countCells(row) - columns);
+  return rows
+    .map((row) => {
+      const hidden = row.replace(CELL_SPAN_RE, (span) =>
+        span.startsWith("\\") ? span : span.replace(/\\?\|/g, CELL_PIPE),
+      );
+      return hidden !== row && distance(row) < distance(hidden) ? row : hidden;
+    })
+    .join("\n");
 }
 
 /** How many cells the rows of the table `raw` have less than its head. */
 function missingCells(raw: string): number {
-  const [, delimiters = "", ...rows] = raw.split("\n");
-  const columns = delimiters.match(/-+/g)?.length ?? 0;
+  const [, delimiters, ...rows] = raw.split("\n");
+  const columns = columnsOf(delimiters);
   return rows.reduce(
     (sum, row) => sum + Math.max(0, columns - row.split("|").length),
     0,
@@ -234,7 +262,7 @@ function withPlainText(
   );
 }
 
-const SPACES_RE = /[ \t\n]*/y;
+const LINE_END_RE = /[ \t]*\n/y;
 
 /** Whether nothing in the link can carry its target, as in `[](target)`: such a link stays text. */
 const isEmptyLink = (token: Tokens.Link | Tokens.Image) =>
@@ -278,7 +306,8 @@ class DocumentTokenizer extends Tokenizer {
   }
 
   private bulletList(src: string): Tokens.List | undefined {
-    const bullets = readBullets(new SourceLines(src));
+    const { isInItem } = this.document;
+    const bullets = readBullets(new SourceLines(src), isInItem);
     if (bullets.length === 0) return undefined;
     const last = bullets.at(-1)!;
     last.raw = last.raw.trimEnd();
@@ -322,7 +351,7 @@ class DocumentTokenizer extends Tokenizer {
   private startsTable(src: string): boolean {
     const { inlineQueue } = this.lexer;
     const queued = inlineQueue.length;
-    const table = super.table(escapeCodePipes(TWO_LINES_RE.exec(src)![0]));
+    const table = super.table(hidePipes(TWO_LINES_RE.exec(src)![0]));
     inlineQueue.length = queued;
     return !!table;
   }
@@ -335,7 +364,11 @@ class DocumentTokenizer extends Tokenizer {
     if (run.addedCells + added > MAX_ADDED_CELLS)
       return this.document.textBlock(raw) as unknown as Tokens.Table;
     run.addedCells += added;
-    const table = super.table(escapeCodePipes(raw));
+    const { inlineQueue } = this.lexer;
+    const queued = inlineQueue.length;
+    const table = super.table(hidePipes(raw));
+    for (const cell of inlineQueue.slice(queued))
+      cell.src = cell.src.replaceAll(CELL_PIPE, "|");
     return table && { ...table, raw };
   }
 
@@ -358,8 +391,10 @@ class DocumentTokenizer extends Tokenizer {
       text
         .replace(other.blockquoteSetextReplace, "\n    $1")
         .replace(other.blockquoteSetextReplace2, "");
+    const { isInItem } = this.document;
     const continues = (at: number) =>
       !!lines.at(at) &&
+      !(isInItem && startsNestedList(lines, at)) &&
       continuesParagraph(
         lines.at(at)!,
         lines.at(at + 1) === undefined ? "" : "\n",
@@ -409,8 +444,12 @@ class DocumentTokenizer extends Tokenizer {
   }
 
   /** Whether `src` starts with a block that marked's rule for paragraphs does not know. */
-  startsBlock(src: string): boolean {
-    return !!matchMathBlock(src) || this.startsTable(src);
+  startsBlock(src: string, isInItem: boolean): boolean {
+    return (
+      (isInItem && startsNestedList(new SourceLines(src))) ||
+      !!matchMathBlock(src) ||
+      this.startsTable(src)
+    );
   }
 
   override text(src: string): Tokens.Text | undefined {
@@ -487,13 +526,19 @@ type Reading = {
   block: number;
   tokens: Token[];
   isCut: boolean;
+  isInItem: boolean;
 };
-const newReading = (source: string, tokens: Token[]): Reading => ({
+const newReading = (
+  source: string,
+  tokens: Token[],
+  isInItem = false,
+): Reading => ({
   source,
   underline: -1,
   block: -1,
   tokens,
   isCut: false,
+  isInItem,
 });
 
 /** marked's lexer with a bound on its work and Weaver's rules for link definitions. */
@@ -504,8 +549,8 @@ class DocumentLexer extends Lexer {
   private readonly blocksOnly: boolean;
   private blockDepth: number;
   private inlineDepth = 0;
-  /** The blocks being read: their source, the next line of `=` or `-` in it, the next formula block or
-   *  table below a line, the tokens so far and whether a text among them was cut. */
+  /** The blocks being read: their source, the next line of `=` or `-` in it, the next block of
+   *  `startsBlock` below a line, the tokens so far and whether a text among them was cut. */
   private reading: Reading = newReading("", []);
 
   constructor(
@@ -534,6 +579,11 @@ class DocumentLexer extends Lexer {
     this.run = currentRun ?? newRun();
     this.blockDepth = mode.nested ? 1 : 0;
     this.blocksOnly = mode.blocksOnly ?? false;
+  }
+
+  /** Whether the blocks being read stand in a numbered item or a task. */
+  get isInItem(): boolean {
+    return this.reading.isInItem;
   }
 
   private get tools(): DocumentTokenizer {
@@ -566,18 +616,18 @@ class DocumentLexer extends Lexer {
     return { type: "paragraph", raw, text, tokens: this.inline(text) };
   }
 
-  /** Where the next formula block or table below the first line of `rest` starts in it. */
+  /** Where the next block of `startsBlock` below the first line of `rest` starts in it. */
   nextBlock(rest: string): number {
     const { reading } = this;
-    const { source } = reading;
+    const { source, isInItem } = reading;
     const at = source.length - rest.length;
     if (reading.block <= at) {
-      const lines = new RegExp(BLOCK_LINE_RE);
+      const lines = new RegExp(isInItem ? ITEM_LINE_RE : BLOCK_LINE_RE);
       lines.lastIndex = at;
       reading.block = source.length;
       for (let line; (line = lines.exec(source));) {
         const start = line.index + 1;
-        if (!this.tools.startsBlock(source.slice(start))) continue;
+        if (!this.tools.startsBlock(source.slice(start), isInItem)) continue;
         reading.block = start;
         break;
       }
@@ -640,7 +690,7 @@ class DocumentLexer extends Lexer {
     }
     const { reading } = this;
     const queued = this.inlineQueue.length;
-    this.reading = newReading(src, tokens);
+    this.reading = newReading(src, tokens, !given && isItemBlocks(src));
     this.blockDepth++;
     try {
       super.blockTokens(src, tokens, lastParagraphClipped);
@@ -746,9 +796,10 @@ class DocumentLexer extends Lexer {
       if (/^(?:link|image)$/.test(token?.type ?? "") && !rest.startsWith("<"))
         run.scanned += Math.max(0, nextSpace(at) - at - token!.raw.length);
       if (token?.type === "br") {
-        // White space around a line break does not count.
-        SPACES_RE.lastIndex = at + token.raw.length;
-        token.raw += SPACES_RE.exec(source)![0];
+        // Where a tag ends its line, both are one line break.
+        LINE_END_RE.lastIndex = at + token.raw.length;
+        if (!token.raw.endsWith("\n"))
+          token.raw += LINE_END_RE.exec(source)?.[0] ?? "";
         dropSpacesAtEnd(tokens);
       }
       if (token) {

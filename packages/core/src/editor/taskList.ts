@@ -1,5 +1,5 @@
 import TaskList from "@tiptap/extension-task-list";
-import { readListItems } from "./listItems";
+import { readItemBlocks, readListItems } from "./listItems";
 import { taskItemHead } from "./listMarkers";
 import { SourceLines } from "./sourceLines";
 
@@ -24,7 +24,7 @@ export const MarkdownTaskList = TaskList.extend({
           checked: head.checked,
           text,
           tokens: lexer.inlineTokens(text),
-          nestedTokens: blocks ? lexer.blockTokens(blocks) : undefined,
+          nestedTokens: readItemBlocks(blocks, lexer),
         })),
         raw,
       };

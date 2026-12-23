@@ -1,6 +1,6 @@
-import type { MarkdownToken } from "@tiptap/core";
+import type { MarkdownLexerConfiguration, MarkdownToken } from "@tiptap/core";
 import { BLOCK_RULES } from "./boundedRules";
-import { orderedItemHead, taskItemHead } from "./listMarkers";
+import { asLetter, orderedItemHead, taskItemHead } from "./listMarkers";
 import {
   dedent,
   indentOf,
@@ -24,23 +24,47 @@ type Item<Head> = {
 };
 
 const BLOCK_START_RE =
-  /^\s*(?:#{1,6}(?:\s|$)|>|[-+*]\s|`{3,}[^`]*$|~~~|\$\$|(?:(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/;
-const LIST_END_RE = /^\s*(?:(?:-[ \t]*){3,}$|\d+[.)]\s)/;
+  /^\s*(?:#{1,6}(?:\s|$)|>|[-+*]\s|`{3,}[^`]*$|~~~|\$\$|(?:(?:_[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,})$)/;
+const NUMBER_RE = /^\s*\d+[.)]\s/;
 /** A picture; below an empty first line, Weaver writes one only below an empty paragraph. */
 export const PICTURE_START_RE = /^\s*\[?!\[/;
 
-/** Whether the indented `line` starts a block below `text`, the text of its item so far. */
-function startsBlock(line: string, text: string[]): boolean {
-  const item = orderedItemHead(line);
+const endsList = (line: string): boolean =>
+  BLOCK_START_RE.test(line) || NUMBER_RE.test(line);
+
+/** How far to look for the second item that tells a list from text such as `B. Franklin`. */
+export const MAX_LINES_TO_SECOND_ITEM = 30;
+
+/** Whether a list with numbers or letters starts at line `at` of an item, right below its text. */
+export function startsNestedList(lines: SourceLines, at = 0): boolean {
+  const first = orderedItemHead(lines.at(at)!);
+  if (!first?.couldBeText) return !!first;
+  const letter = asLetter(first);
+  let end = at + 1;
+  for (let below = end; below <= at + MAX_LINES_TO_SECOND_ITEM; below++) {
+    const line = lines.at(below);
+    if (line === undefined) break;
+    if (!line.trim()) continue;
+    if (indentOf(line) <= first.indent) {
+      if (orderedItemHead(line, first)) return true;
+      if (letter && orderedItemHead(line, letter)) return true;
+      const isBelowBlank = end < below;
+      if (isBelowBlank || endsList(line)) break;
+    }
+    end = below + 1;
+  }
+  return false;
+}
+
+/** Whether the indented line `at` starts a block below `text`, the text of its item so far. */
+function startsBlock(lines: SourceLines, at: number, text: string[]): boolean {
+  const line = lines.at(at)!;
   return (
     BLOCK_START_RE.test(line) ||
-    (!!item && !item.couldBeText) ||
+    startsNestedList(lines, at) ||
     (PICTURE_START_RE.test(line) && text.length === 1 && !text[0])
   );
 }
-
-const endsList = (line: string): boolean =>
-  BLOCK_START_RE.test(line) || LIST_END_RE.test(line);
 
 /** The items of the list that starts with `first`, the head of the first of `lines`, and their source. */
 export function readListItems<Head extends ItemHead>(
@@ -65,7 +89,7 @@ export function readListItems<Head extends ItemHead>(
       if (line === undefined) break;
       if (items.length === 0 && at > maxLinesToSecond) break;
       if (line.trim() === "") {
-        blocks.push("");
+        blocks.push(line);
         continue;
       }
       const indent = indentOf(line);
@@ -74,23 +98,45 @@ export function readListItems<Head extends ItemHead>(
         next = readHead(line, head);
         const isBelowBlank = end < at;
         if (next || isBelowBlank || endsList(line)) break;
+        const isTask = "checked" in head;
+        // Numbered items take in letters that do not continue their list and pictures below them.
+        if (
+          isTask &&
+          (startsNestedList(lines, at) || PICTURE_START_RE.test(line))
+        )
+          break;
       }
-      if (blocks.length > 0 || (isIndented && startsBlock(line, text))) {
+      if (blocks.length > 0 || (isIndented && startsBlock(lines, at, text))) {
         // Weaver indents them by two columns, others by the width of the marker.
         blockIndent ??= Math.min(indent, head.contentIndent);
-        blocks.push(dedent(line, blockIndent));
+        blocks.push(line);
       } else text.push(dedent(line, head.contentIndent));
       end = at + 1;
     }
     const paragraph = text.join("\n").trim();
+    const below = blocks.map((line) => dedent(line, blockIndent ?? 0));
     items.push({
       head,
       raw: lines.between(start, end),
       text: EMPTY_PARAGRAPH_RE.test(paragraph) ? "" : paragraph,
-      blocks: withoutBlankEnd(blocks.join("\n")).replace(/^\n+/, ""),
+      blocks: withoutBlankEnd(below.join("\n")).replace(/^(?:[ \t]*\n)+/, ""),
     });
   }
   return { items, raw: lines.between(0, end) };
+}
+
+/** The blocks of an item while the lexer reads them; its helper passes nothing on but their text. */
+let itemBlocks: string | undefined;
+export const isItemBlocks = (source: string): boolean => source === itemBlocks;
+
+/** The tokens of the `blocks` below the first paragraph of an item. */
+export function readItemBlocks(
+  blocks: string,
+  lexer: MarkdownLexerConfiguration,
+): MarkdownToken[] {
+  if (!blocks) return [];
+  itemBlocks = blocks;
+  return lexer.blockTokens(blocks);
 }
 
 /** The paragraph a list item starts with, even if its first line has no text. */
@@ -106,7 +152,7 @@ export const continuesParagraph = (line: string, end = "\n"): boolean =>
 
 const BULLET_RE = /^ {0,3}([-+*])(?=[ \t]|$)/;
 const FENCE_HEADING_OR_RULE =
-  "`{3,}[^`]*$|~~~|#|(?:(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})$";
+  "`{3,}[^`]*$|~~~|#{1,6}(?:[ \\t]|$)|(?:(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})$";
 const NO_TEXT_RE = new RegExp(`^ {0,3}(?:${FENCE_HEADING_OR_RULE})`);
 const RULE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/;
 const NEW_BLOCK_RE = new RegExp(
@@ -120,10 +166,11 @@ const startsNewBlock = (line: string): boolean =>
 
 const CODE_INDENT = 4;
 
-/** The bullets `lines` start with, as marked reads them; but tabs stay in their text,
- *  and a task starts a list of its own. */
+/** The bullets `lines` start with, as marked reads them; but tabs stay in their text, a task
+ *  starts a list of its own and, among the blocks of an item, so do letters. */
 export function readBullets(
   lines: SourceLines,
+  isInItem = false,
 ): { raw: string; text: string }[] {
   const items: { raw: string; text: string }[] = [];
   const sign = BULLET_RE.exec(lines.at(0) ?? "")?.[1];
@@ -148,7 +195,8 @@ export function readBullets(
       if (next === undefined) break;
       const isInside = indentOf(next) >= indent;
       const isNextBlank = next.trim() === "";
-      if (!isInside && startsNewBlock(next)) break;
+      const isLettered = isInItem && !isInside && startsNestedList(lines, at);
+      if (isLettered || (!isInside && startsNewBlock(next))) break;
       if (isInside || isNextBlank) {
         last = dedent(next, indent);
         text.push(last);

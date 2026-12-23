@@ -209,6 +209,11 @@ const UNCHANGED: Record<string, JSONContent[]> = {
     ),
   ],
   "a line break at the start": [paragraph(br, text("a"))],
+  "lines with spaces in front of them": [
+    paragraph(text("a"), br, text("  b"), br, br, text(" c"), br, text("\td")),
+    quote(paragraph(text("a"), br, text("    b"))),
+    heading(text("a"), br, text("  b")),
+  ],
   "overlapping bold and italic text": [
     paragraph(
       text("a", "bold"),
@@ -443,6 +448,41 @@ const UNCHANGED: Record<string, JSONContent[]> = {
       letteredFrom(2, "i", item(paragraph(text("b")))),
     ]),
   ],
+  "bullets of two dashes": [
+    bullets(
+      item(paragraph(text("--"))),
+      item(
+        paragraph(text("a")),
+        bullets(item(paragraph(text("--"), br, text("b")))),
+      ),
+    ),
+  ],
+  "a bullet of pipes and dashes below text": [
+    bullets(
+      item(
+        paragraph(text("a")),
+        bullets(item(paragraph(text("|"))), item(paragraph(text("|- |")))),
+      ),
+    ),
+  ],
+  "a line of only the next letter in an item": [
+    letteredFrom(2, "a", item(paragraph(text("x"), br, text("c.")))),
+  ],
+  "a paragraph of only the next letter below a list": [
+    letteredFrom(2, "A", item(paragraph(text("x")))),
+    paragraph(text("C.")),
+  ],
+  "a second line below a word with a number sign": [
+    bullets(
+      item(paragraph(text("#a"), br, text("b"))),
+      item(paragraph(text("c"))),
+    ),
+  ],
+  "two dollar signs before a space and more in formatted text": [
+    paragraph(text("US$$ "), text("6$$", "bold")),
+    paragraph(text("$$ 5 and "), text("6$$", "bold")),
+    paragraph(text("a$$ $ "), text("$$", "bold")),
+  ],
   "comparison signs around formatted text": [
     paragraph(text("a "), text("<5", "bold"), text(" and >3")),
   ],
@@ -516,7 +556,7 @@ describe("saving and opening a document again keeps", () => {
     const boldBreak = { ...br, marks: [{ type: "bold" }] };
     expect(
       reopened(paragraph(text("a ", "bold"), boldBreak, text(" b", "bold"))),
-    ).toEqual([paragraph(text("a", "bold"), br, text("b", "bold"))]);
+    ).toEqual([paragraph(text("a", "bold"), br, text(" "), text("b", "bold"))]);
   });
 
   it("spaces between formatted text and a formula", () => {
@@ -538,6 +578,13 @@ describe("saving and opening a document again keeps", () => {
     ]);
   });
 
+  it("plus signs above an empty line apart from underlined text", () => {
+    const underlined = text("x", "underline");
+    expect(reopened(paragraph(text("C++ "), br, br, underlined))).toEqual([
+      paragraph(text("C++"), br, br, underlined),
+    ]);
+  });
+
   it("the words of a heading in one line", () => {
     const [title, ...rest] = parseDocumentBody("Title\nmore\n===\n").content!;
     expect(rest).toEqual([]);
@@ -547,12 +594,20 @@ describe("saving and opening a document again keeps", () => {
   });
 });
 
-describe("a line break written as a tag", () => {
-  it.each(["a<br>b", "a<br>\nb", "a\n<br>\nb", "a  <br/>  \n  b", "a\\\n  b"])(
-    "leaves no space or empty line behind: %j",
-    (markdown) => {
+describe("a line break", () => {
+  it.each([
+    ["a<br>b", "b"],
+    ["a<br>\nb", "b"],
+    ["a\n<br>\nb", "b"],
+    ["a  <br/>  \n  b", "  b"],
+    ["a <br> b", " b"],
+    ["a\\\n  b", "  b"],
+    ["a  \n  b", "  b"],
+  ])(
+    "leaves no empty line behind and keeps the next one: %j",
+    (markdown, next) => {
       const { content } = parseDocumentBody(markdown);
-      expect(content).toEqual([paragraph(text("a"), br, text("b"))]);
+      expect(content).toEqual([paragraph(text("a"), br, text(next))]);
       expect(reopened(...content!)).toEqual(content);
     },
   );

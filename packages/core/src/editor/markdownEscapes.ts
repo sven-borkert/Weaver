@@ -1,4 +1,6 @@
 import type { JSONContent, RenderContext } from "@tiptap/core";
+import { withoutEnd } from "../documents/textEnds";
+import { INLINE_RULES } from "./boundedRules";
 import { escapeEntities, REFERENCE } from "./entities";
 import { readableStart, startsLetteredList } from "./listMarkers";
 
@@ -180,6 +182,18 @@ export function withPlainEdges(node: JSONContent): JSONContent {
 const linkOf = (node: JSONContent | undefined): string | undefined =>
   JSON.stringify(node?.marks?.find(({ type }) => type === "link"));
 
+/** `text` as code between runs of `fence` backticks; `pad` keeps them apart from its own. */
+export function codeSpan(text: string, fence: number, pad: boolean): string {
+  const ticks = "`".repeat(fence);
+  return pad ? `${ticks} ${text} ${ticks}` : `${ticks}${text}${ticks}`;
+}
+
+/** Whether the reader finds the end of a link that holds `code` with `next` behind it. */
+function isReadableInLink(code: string, next: string): boolean {
+  const link = `[${code}${next}](a)`;
+  return INLINE_RULES.link.exec(link)?.[0] === link;
+}
+
 // Mark renderers never see their text, so the fence travels on transient attrs.
 export function withInlineCodeFences(node: JSONContent): JSONContent {
   if (!node.content) return node;
@@ -210,14 +224,13 @@ export function withInlineCodeFences(node: JSONContent): JSONContent {
     const run = longestBacktickRun(text);
     const inner = text.trim();
     const pad = inner.startsWith("`") || inner.endsWith("`");
-    // The reader finds code with a backtick in a link only right before the closing bracket.
     const link = linkOf(content[start]);
+    const isLastInLink =
+      content[start]!.marks!.length === 2 && linkOf(content[end + 1]) !== link;
     const isUnreadable =
       run > 0 &&
       !!link &&
-      (content[start]!.marks!.length > 2 ||
-        linkOf(content[end + 1]) === link ||
-        /[[\]\\]/.test(text));
+      !isReadableInLink(codeSpan(inner, run + 1, pad), isLastInLink ? "" : ".");
     if (inner === "" || isUnreadable) {
       // An all-whitespace span would serialize as literal backticks.
       for (let index = start; index <= end; index++)
@@ -269,7 +282,7 @@ function escapeLineStart(line: string, continuation: boolean): string {
     continuation &&
     /^ {0,3}(?:=+[ \t]*|(?=[^-]*-)[|:-][-|: \t]*)$/.test(value)
   )
-    return value.replace(/[=|:-]/, "\\$&");
+    return value.replace(/[=:-]/, "\\$&");
   if (/^ {0,3}>/.test(value)) return value.replace(/^( {0,3})>/, "$1\\>");
   // Two of them would start a formula block that ends lines below.
   if (/^ {0,3}\$\$/.test(value)) return value.replace("$", () => "\\$");
@@ -333,18 +346,13 @@ export function escapeBlockStarts(rendered: string): string {
   return lines
     .map((line, index) => {
       const isBlank = isBlankLine(line);
-      const escaped = isBlank
+      const text = isBlank
         ? line
         : escapeLineStart(keepEdgeSpaces(line), index > 0);
-      // Behind the tag of a blank line, white space would not count.
-      const text =
-        index > 0 && !isBlank && isBlankLine(lines[index - 1])
-          ? escaped.replace(/^[ \t]/, asReference)
-          : escaped;
       if (index === lines.length - 1) return text;
       // A blank line would end the paragraph, so line breaks in a row are tags.
       return index < last && (isBlank || isBlankLine(lines[index + 1]))
-        ? `${text.trimEnd()}<br>`
+        ? `${text.replace(/ {2}$/, "")}<br>`
         : `${text}\n`;
     })
     .join("");
@@ -386,6 +394,27 @@ const withHardBreaks = (run: JSONContent[], lineBreak: RegExp): JSONContent[] =>
       : [node],
   );
 
+/** `content` without the spaces beside its line breaks, which a cell drops; signs next to them
+ *  must be escaped as they will stand there. */
+function withoutSpacesAtBreaks(content: JSONContent[]): JSONContent[] {
+  const kept: JSONContent[] = [];
+  for (const node of content) {
+    if (node.type === "hardBreak")
+      while (kept.at(-1)?.type === "text") {
+        const last = kept.pop()!;
+        const text = withoutEnd(last.text!, " \t");
+        if (!text) continue;
+        kept.push({ ...last, text });
+        break;
+      }
+    const isBelow = kept.at(-1)?.type === "hardBreak";
+    const text = isBelow ? node.text?.replace(/^[ \t]+/, "") : node.text;
+    if (node.type !== "text") kept.push(node);
+    else if (text) kept.push({ ...node, text });
+  }
+  return kept;
+}
+
 // Markdown cells hold one line of inline content; blocks become hard breaks.
 export function flattenTableCells(
   node: JSONContent,
@@ -403,7 +432,12 @@ export function flattenTableCells(
     const paragraph = isParagraph ? only : { type: "paragraph" };
     return {
       ...node,
-      content: [{ ...paragraph, content: withHardBreaks(content, /\n/) }],
+      content: [
+        {
+          ...paragraph,
+          content: withoutSpacesAtBreaks(withHardBreaks(content, /\n/)),
+        },
+      ],
     };
   }
   return {

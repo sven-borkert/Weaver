@@ -45,6 +45,19 @@ describe("the items of a list", () => {
   });
 });
 
+it("reads lines with letters right below a bullet as its list, unless both are blocks of an item", () => {
+  const letters = `orderedList(listItem(${p("b")}) listItem(${p("c")}))`;
+  expect(read("- a\nb) x\n")).toEqual([
+    `bulletList(listItem(paragraph("a\\nb) x")))`,
+  ]);
+  expect(read("- a\na) b\nb) c\n")).toEqual([
+    `bulletList(listItem(${p("a")} ${letters}))`,
+  ]);
+  expect(read("1. d\n  - a\n  a) b\n  b) c\n")).toEqual([
+    `orderedList(listItem(${p("d")} bulletList(listItem(${p("a")})) ${letters}))`,
+  ]);
+});
+
 describe("numbered items and tasks", () => {
   it.each([
     [
@@ -85,8 +98,93 @@ describe("numbered items and tasks", () => {
       "- [ ] a\n# b\n",
       [`taskList(taskItem(${p("a")}))`, `heading("b")`],
     ],
+    [
+      "with a rule below their text",
+      "- [ ] a\n  ---\n  b\n1. c\n   ---\n",
+      [
+        `taskList(taskItem(${p("a")} horizontalRule() ${p("b")}))`,
+        `orderedList(listItem(${p("c")} horizontalRule()))`,
+      ],
+    ],
+    [
+      "with a list right below their second paragraph",
+      "1. a\n\n  b\n  a. c\n  b. d\n- [ ] e\n\n  f\n  2. g\n",
+      [
+        `orderedList(listItem(${p("a")} ${p("b")} orderedList(listItem(${p("c")}) listItem(${p("d")}))))`,
+        `taskList(taskItem(${p("e")} ${p("f")} orderedList(listItem(${p("g")}))))`,
+      ],
+    ],
+    [
+      "with a list with letters right below nested tasks",
+      "- a\n  - [ ] b\n  A. c\n- d\n",
+      [
+        `bulletList(listItem(${p("a")} taskList(taskItem(${p("b")})) orderedList(listItem(${p("c")}))) listItem(${p("d")}))`,
+      ],
+    ],
+    [
+      "with a picture right below nested tasks",
+      "- a\n  - [ ] b\n  ![c](d.png)\n- [ ] e\n![f](g.png)\n",
+      [
+        `bulletList(listItem(${p("a")} taskList(taskItem(${p("b")})) image()))`,
+        `taskList(taskItem(${p("e")}))`,
+        "image()",
+      ],
+    ],
+    [
+      "with a list with letters right below a quote",
+      "1. a\n  > b\n  A. c\n2. d\n  > e\n  B. Franklin\n",
+      [
+        `orderedList(listItem(${p("a")} blockquote(${p("b")}) orderedList(listItem(${p("c")}))) listItem(${p("d")} blockquote(${p("e\\nB. Franklin")})))`,
+      ],
+    ],
+    [
+      "with a list with letters right below nested bullets",
+      "1. a\n  - b\n  A. c\n2. d\n  - e\n  B. Franklin\n",
+      [
+        `orderedList(listItem(${p("a")} bulletList(listItem(${p("b")})) orderedList(listItem(${p("c")}))) listItem(${p("d")} bulletList(listItem(${p("e\\nB. Franklin")}))))`,
+      ],
+    ],
+    [
+      "with text and code that only look like a list",
+      "1. a\n\n  b\n  B. Franklin\n\n  ```\n  c\n  1. d\n  ```\n",
+      [
+        `orderedList(listItem(${p("a")} ${p("b\\nB. Franklin")} codeBlock("c\\n1. d")))`,
+      ],
+    ],
   ])("are read %s", (_name, markdown, blocks) => {
     expect(read(markdown)).toEqual(blocks);
+  });
+});
+
+describe("code in a list item", () => {
+  it.each(["- ", "1. ", "- [ ] ", "a. "])(
+    "keeps its blank lines: %s",
+    (marker) => {
+      const source = "  \nb\n    \n\n c\n ";
+      const lines = source.replace(/^/gm, "  ");
+      const [list] = parseDocumentBody(
+        `${marker}a\n\n  \`\`\`\n${lines}\n  \`\`\`\n`,
+      ).content!;
+      expect(list!.content![0]!.content!.map(outline)).toEqual([
+        p("a"),
+        `codeBlock(${JSON.stringify(source)})`,
+      ]);
+    },
+  );
+});
+
+describe("a picture below an empty paragraph", () => {
+  it.each(["- ", "1. ", "- [ ] "])("stays in its item: %s", (marker) => {
+    for (const between of marker.endsWith("] ")
+      ? ["", "\n  "]
+      : ["", "\n", "\n  "]) {
+      const markdown = `${marker}&nbsp;${between}![a](b.png)\n`;
+      const [first, ...rest] = read(markdown);
+      expect(rest).toEqual([]);
+      expect(first).toMatch(
+        /\((?:list|task)Item\(paragraph\(\) image\(\)\)\)$/,
+      );
+    }
   });
 });
 

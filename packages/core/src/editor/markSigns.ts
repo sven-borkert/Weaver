@@ -23,35 +23,46 @@ const MARK_OF_TOKEN = new Map(
 const NESTING = ["link", ...SIGNED_MARKS.keys(), "code"];
 
 const LETTER_RE = /[\p{L}\p{N}]/u;
+/** Underlined text right behind a letter or digit: a whole word, or anything without a space that
+ *  ends with a sign. `C++11 and C++14` and `g++/clang++` are text. */
+const JOINED_UNDERLINE_RE =
+  /^\+\+(?:[\p{L}\p{N}]+|[^\s+]*[^\s+\p{L}\p{N}])\+\+/u;
 
 /** Underlined text the way it is read; `masked` text has no signs inside code, links and escapes. */
 export function matchUnderline(
   masked: string,
   previous: string,
 ): string | undefined {
-  // Behind a letter or digit only a whole word counts: `C++11 and C++14` is text.
-  const rule = LETTER_RE.test(previous)
-    ? /^\+\+[\p{L}\p{N}]+\+\+/u
-    : /^\+\+(?![\s+])[^]*?\S\+\+/;
-  return rule.exec(masked)?.[0];
+  if (LETTER_RE.test(previous)) return JOINED_UNDERLINE_RE.exec(masked)?.[0];
+  // It may itself start with plus signs, as in `+++49 30++`, but only behind the first two of a run.
+  const start = previous === "+" ? /^\+\+(?![\s+])/ : /^\+\+(?!\+*(?:\s|$))/;
+  return start.test(masked)
+    ? /^\+\+[^]*?[^\s+]\+\+/.exec(masked)?.[0]
+    : undefined;
 }
 
-/** `encoded` with the plus signs escaped that would underline text; `goesOn` when more of them follow it. */
+/** `encoded` with the plus signs escaped that would underline text; `goesOn` when more of them
+ *  follow it, and `isBeforeUnderlined` when they do so directly. */
 export function escapePlusSigns(
   encoded: string,
   isUnderlined: boolean,
   goesOn: boolean,
+  isBeforeUnderlined: boolean,
 ): string {
   if (isUnderlined) return encoded.replace(/^\+|\+(?=\+|$)/g, "\\+");
   const last = encoded.lastIndexOf("++");
   const opens = [...encoded.matchAll(/\+\+(?![\s+])/g)].some(({ index }) => {
     if (!LETTER_RE.test(encoded[index - 1] ?? ""))
       return goesOn || index < last;
-    const word = /^\+\+[\p{L}\p{N}]+(\+\+|\+?$)/u.exec(encoded.slice(index));
-    return !!word && (word[1] === "++" || goesOn);
+    const rest = encoded.slice(index);
+    return (
+      JOINED_UNDERLINE_RE.test(rest) ||
+      (goesOn && /^\+\+[^\s+]*\+?$/.test(rest))
+    );
   });
   // One escaped alone would let the signs before it reach the text behind it.
-  return opens ? encoded.replace(/\+(?=\+)|(?<=\+)\+/g, "\\+") : encoded;
+  if (opens) return encoded.replace(/\+(?=\+|$)|(?<=\+)\+/g, "\\+");
+  return isBeforeUnderlined ? encoded.replace(/\+$/, "\\+") : encoded;
 }
 
 const marksOf = (node: JSONContent): Map<string, MarkJSON> =>

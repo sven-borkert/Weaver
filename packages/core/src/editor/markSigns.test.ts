@@ -24,6 +24,7 @@ describe("plus signs", () => {
     "i++;j++",
     "C++-Entwickler und C++-Kurse",
     "(C++) or (C++)",
+    "g++/clang++ and C++/Objective-C++",
     "a ++ b ++ c",
     "++++++++++",
     "+++ a +++",
@@ -52,9 +53,36 @@ describe("plus signs", () => {
     ],
     ["++a\\++ b++", [text("a++ b", "underline")]],
     ["a++++b++", [text("a++"), text("b", "underline")]],
+    ["a++(b)++ c", [text("a"), text("(b)", "underline"), text(" c")]],
+    ["a++)++", [text("a"), text(")", "underline")]],
+    ["a++\\[1\\]++", [text("a"), text("[1]", "underline")]],
+    ["+++49 30 1234++", [text("+49 30 1234", "underline")]],
+    ["a ++++i++", [text("a "), text("++i", "underline")]],
   ])("underline text in %j", (markdown, content) => {
     expect(read(markdown)).toEqual(content);
     expect(read(written(...content))).toEqual(content);
+  });
+
+  it.each(["+", "a +", "a+", "a ++b +", "\\+", "C++", "a ++"])(
+    "stay outside the underlined text behind %j",
+    (before) => {
+      const content = [text(before), text("b", "underline")];
+      expect(read(written(...content))).toEqual(content);
+    },
+  );
+
+  it("stay in a text that goes on with other marks", () => {
+    for (const content of [
+      [text("a++(b"), text("c)++", "bold")],
+      [text("a++(b", "bold"), text("c)++ d")],
+      [text("a++b"), text("c++", "bold")],
+    ]) {
+      const again = read(written(...content));
+      expect(again.map((node) => node.text).join("")).toBe(
+        content.map((node) => node.text).join(""),
+      );
+      expect(JSON.stringify(again)).not.toContain("underline");
+    }
   });
 
   it("are escaped only where they would underline text", () => {

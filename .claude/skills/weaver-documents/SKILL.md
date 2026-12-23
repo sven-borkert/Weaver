@@ -478,8 +478,8 @@ src>` can become an image without width and unknown attributes are dropped.
 - Math: formula sources bypass Markdown escaping because they are atoms, so a file
   stays plain LaTeX. Inline `$` must hug its content, and the first bare `$` after
   the opener closes the formula or the text is no formula; a closer before a digit
-  or after a space fails it, so `$5 and $10 then $x$` reads only `$x$`. One line and
-  at most 5,000 characters. `$$` on its own line(s), with no blank line inside, is a
+  or after a space fails it, so `$5 and $10 then $x$` reads only `$x$`. One line (in a
+  table cell, `<br>` ends it) and at most 5,000 characters. `$$` on its own line(s), with no blank line inside, is a
   block; elsewhere it is an inline formula. A block leading a list item or in a table
   cell becomes inline, because the schema or one-line cell cannot hold it.
   `normalizeMathSource` repairs what saving formulas as text left behind: `\\` before a
@@ -581,7 +581,8 @@ src>` can become an image without width and unknown attributes are dropped.
   `MarkdownParagraph` escapes a rendered line whose start would open a block
   on re-parse (`\#`, `\-`, `\+`, `1\.`, `i\)`, `\---`, `\>`, `\$$`; on lines after a
   hard break also any leading `#`, a setext underline and the `-|-` head of a
-  table). Line breaks in a row are written as `<br>`, and a heading writes all of
+  table; in a list item also `--` and a line of pipes, which count with the bullet in
+  front of them). Line breaks in a row are written as `<br>`, and a heading writes all of
   its line breaks that way. The manager
   entity-encodes `<`, `>` and `&` in text; `serializeDocumentBody` wraps its
   private `encodeTextForMarkdown` with `literalAngleBrackets`, which restores
@@ -596,9 +597,12 @@ src>` can become an image without width and unknown attributes are dropped.
   unless the padding alone would exceed `MAX_MARKDOWN_CHARS`, and the validator refuses a
   table with more cells than a document can hold.
   Table cells: `MarkdownTable` escapes every `|` of a rendered cell
-  as `\|` (also inside code spans; the parser restores it), and
+  as `\|` (also inside code spans; the parser restores it). `marked` counts the backslashes
+  before a pipe in pairs, so `hidePipes` (`markdownLexer.ts`) stands in for GitHub's rule in
+  code and formulas: any backslash is enough, and `a\\|b` is the code `a\|b`.
   `serializeDocumentBody` flattens a multi-block cell to one paragraph whose
-  blocks are joined by `hardBreak`, rendered as `<br>`; the `HtmlLineBreak`
+  blocks are joined by `hardBreak`, rendered as `<br>` without the spaces beside it; the
+  `HtmlLineBreak`
   inline tokenizer turns `<br>` back into a `hardBreak` on the server exactly
   like the browser DOM path (literal `<br>` typed as text is entity-encoded
   and survives). Pictures (also as an `<img>` tag) stay in a cell as inline Markdown.
@@ -625,8 +629,9 @@ src>` can become an image without width and unknown attributes are dropped.
   lets the lexer read them back and writes the marks that it would not find again as
   tags, as in `a<strong>(b)</strong>c`. The lexer reads exactly `<strong>`, `<em>`,
   `<del>`, `<u>`, `<br>` and the accepted `<img>`; every other tag, comment or HTML
-  block stays text. Directly behind a letter or digit, `++` underlines only a whole word,
-  so `C++11 and C++14` is text. Character references are decoded on reading
+  block stays text. Directly behind a letter or digit, `++` underlines only a whole word or
+  something without a space that ends with a sign, so `C++11 and C++14` and `g++/clang++`
+  are text; `+++49 30++` underlines `+49 30`. Character references are decoded on reading
   (`editor/entities.ts`); the writer protects a literal `&copy;` as `&amp;copy;`.
 - Lists are read line by line by `readListItems` (numbered lists, checklists) and
   `readBullets` (`editor/listItems.ts`), because the readers of `marked` and TipTap read
@@ -636,7 +641,10 @@ src>` can become an image without width and unknown attributes are dropped.
   one letter or a small roman numeral, and letters only continue in order
   (`editor/listMarkers.ts`); `Dr. Smith` is text. A list that starts with a later letter
   is written with two spaces behind its first marker, because `B. Franklin` alone is text;
-  whether `i`, `v` or `x` is a letter or a numeral depends on the item that comes next. A
+  whether `i`, `v` or `x` is a letter or a numeral depends on the item that comes next, and
+  the next letter below other text continues the list above it. A letter needs a space
+  behind it. The blocks of an item can stand directly below each other, so inside numbered
+  items and tasks (`isInItem`) a list may start right below any line. A
   start beyond `z` or `xxxix` is written as a number. An item always starts with a paragraph
   (`itemParagraph`), even without text. `lineBelowNested` writes the blank line that keeps
   a block out of the list or quote above it, and a rule in an item is written as `***`.

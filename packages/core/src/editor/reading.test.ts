@@ -115,6 +115,23 @@ describe("emphasis beside links", () => {
     ]);
   });
 
+  it("does not end in the target of a link whose text is code with a backtick", () => {
+    for (const target of ["a_b*c**.md", "https://a.b/c`d"]) {
+      const [node] = parseDocumentBody(
+        `**a [\`\` b\`c \`\`](${target})** *d* \\\``,
+      ).content!;
+      const [a, linked, , d] = node!.content!;
+      expect(a).toMatchObject({ text: "a ", marks: [{ type: "bold" }] });
+      expect(linked!.text).toBe("b`c");
+      expect(linked!.marks!.map(({ type }) => type).sort()).toEqual([
+        "bold",
+        "code",
+        "link",
+      ]);
+      expect(d).toMatchObject({ text: "d", marks: [{ type: "italic" }] });
+    }
+  });
+
   it("does not end in the target of a link with brackets in its text", () => {
     const [{ content }] = read("*x [a [b]](c*d.md) y*") as [JSONContent];
     expect(content!.map((node) => [node.text, node.marks!.length])).toEqual([
@@ -156,6 +173,49 @@ describe("a table", () => {
           row("tableCell", [code("e`|f")], [text("g")]),
         ],
       },
+    ]);
+  });
+});
+
+describe("a backtick in a cell", () => {
+  const table = (...rows: JSONContent[]): JSONContent => ({
+    type: "table",
+    content: rows,
+  });
+
+  it.each<[string, JSONContent]>([
+    [
+      "| a`b | c`d |\n| - | - |\n| e`f | g`h |\n",
+      table(
+        row("tableHeader", [text("a`b")], [text("c`d")]),
+        row("tableCell", [text("e`f")], [text("g`h")]),
+      ),
+    ],
+    [
+      "| a | b |\n| - | - |\n| `c|d` | ` |\n",
+      table(
+        row("tableHeader", [text("a")], [text("b")]),
+        row("tableCell", [code("c|d")], [text("`")]),
+      ),
+    ],
+    [
+      "| a | b | c |\n| - | - | - |\n| d`e | f`g |\n",
+      table(
+        row("tableHeader", [text("a")], [text("b")], [text("c")]),
+        row("tableCell", [text("d`e")], [text("f`g")], []),
+      ),
+    ],
+  ])("is no code with one in the next cell: %j", (markdown, node) => {
+    expect(read(markdown)).toEqual([node]);
+  });
+
+  it("in the target of a link does not take in the code beside it", () => {
+    const [node] = read("| [a](https://b.c/d`e) | `f` |\n| - | - |\n");
+    expect(node!.type).toBe("table");
+    const cells = node!.content![0]!.content!;
+    expect(cells.map((cell) => cell.content![0]!.content![0]!.text)).toEqual([
+      "a",
+      "f",
     ]);
   });
 });

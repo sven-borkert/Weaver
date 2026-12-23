@@ -172,6 +172,29 @@ describe("links", () => {
   });
 
   it.each([
+    [["a[0] `x`"]],
+    [["`x`"], "bold"],
+    [["`x`", " tail"]],
+    [["\\ `b` [c]", " d"], "italic"],
+    [["`a` `b`"]],
+  ])("keep code with pairs of backticks: %j %s", (texts, ...types) => {
+    const [first, ...rest] = texts;
+    const marks = link("", "c.md").marks.concat(
+      types.map((type) => ({ type, attrs: undefined }) as never),
+    );
+    const document = doc(
+      { ...plain(first!), marks: [...marks, { type: "code" }] },
+      ...rest.map((text) => ({ ...plain(text), marks })),
+    );
+    const shape = ({ content }: JSONContent) =>
+      content![0]!.content!.map(({ text, marks }) => [
+        text,
+        marks!.map(({ type }) => type).sort(),
+      ]);
+    expect(shape(reopened(document))).toEqual(shape(document));
+  });
+
+  it.each([
     ["[](a.md)"],
     ["[ ](a.md)"],
     ["before [](a.md) after"],

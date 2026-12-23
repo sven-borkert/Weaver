@@ -128,6 +128,43 @@ describe("a list with letters or roman numerals", () => {
   });
 
   it.each([
+    ["a. one\n\ntext\n\nb. two\n\ntext\n\nc. three\n", "a", [1, 2, 3]],
+    ["A) one\nB) two\n\n# text\n\nC) three\n", "A", [1, 3]],
+    ["i. one\n\ntext\n\nii. two\n", "i", [1, 2]],
+    ["h. one\ni. two\n\ntext\n\nj. three\n", "a", [8, 10]],
+    [
+      "u. one\nv. two\n\ntext\n\nw. three\n\ntext\n\nx. four",
+      "a",
+      [21, 23, 24],
+    ],
+    ["> A. one\n>\n> text\n>\n> B. two\n", "A", [1, 2]],
+  ])("goes on below other text: %j", (markdown, type, starts) => {
+    const [first, ...rest] = parseDocumentBody(markdown).content!;
+    const all =
+      first!.type === "blockquote" ? first!.content! : [first!, ...rest];
+    const lists = all.filter((node) => node.type === "orderedList");
+    expect(lists.map(({ attrs }) => attrs)).toEqual(
+      starts.map((start) => (start === 1 ? { type } : { start, type })),
+    );
+  });
+
+  it("does not go on with a letter that is not its next one", () => {
+    expect(
+      blocks(
+        "a. one\n\ntext\n\nc. two\n\nB. Franklin\n\n1. one\n\n# c\n\nb. Smith",
+      ),
+    ).toEqual([
+      ["orderedList", "one"],
+      ["paragraph", "text"],
+      ["paragraph", "c. two"],
+      ["paragraph", "B. Franklin"],
+      ["orderedList", "one"],
+      ["heading", "c"],
+      ["paragraph", "b. Smith"],
+    ]);
+  });
+
+  it.each([
     { type: "a", start: 27 },
     { type: "I", start: 40 },
     { type: "i", start: 100 },
@@ -198,6 +235,39 @@ describe("a list with letters or roman numerals", () => {
       ["orderedList", "one"],
       ["orderedList", "two"],
     ]);
+  });
+
+  it.each([
+    ["b. one\n  c. two", { type: "a", start: 2 }],
+    ["iv. one\n  v. two", { type: "i", start: 4 }],
+    ["h. one\n  i. two", { type: "a", start: 8 }],
+    ["V. one\n  W. two", { type: "A", start: 22 }],
+    ["B. one\n    more\n\n  C. two", { type: "A", start: 2 }],
+    ["b. one  \n  more\n  c. two", { type: "a", start: 2 }],
+  ])("is read right below the text of an item: %j", (markdown, attrs) => {
+    for (const above of [
+      "- a",
+      "1. a",
+      "- [ ] a",
+      "1. a\n\n  b",
+      "- a\n\n  b",
+    ]) {
+      const { content } = parseDocumentBody(`${above}\n  ${markdown}\n`);
+      expect(content).toHaveLength(1);
+      const nested = content![0]!.content![0]!.content!.at(-1)!;
+      expect([nested.type, nested.attrs]).toEqual(["orderedList", attrs]);
+      expect(nested.content).toHaveLength(2);
+    }
+  });
+
+  it("is text in an item if only its first line looks like it", () => {
+    for (const above of ["- a", "1. a", "- [ ] a", "1. a\n\n  b"])
+      for (const below of ["", "\n  more", "\n  A. Smith", "\n\n  more"]) {
+        const { content } = parseDocumentBody(
+          `${above}\n  B. Franklin${below}\n`,
+        );
+        expect(JSON.stringify(content)).toContain("\\nB. Franklin");
+      }
   });
 
   it("is read below the items of another", () => {
