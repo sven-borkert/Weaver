@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dateTimeInstant,
+  isRoundTrippingNumber,
   isValidDateTimeCell,
   isValidUrlCell,
   normalizeDateTimeCell,
@@ -37,5 +38,47 @@ describe("url cells", () => {
     expect(isValidUrlCell("https://exa mple.test")).toBe(false);
     expect(isValidUrlCell("https://" + "a".repeat(2_041))).toBe(false);
     expect(isValidUrlCell("javascript:alert(1)")).toBe(false);
+  });
+});
+
+describe("isRoundTrippingNumber", () => {
+  it.each([
+    "0",
+    "-0.0",
+    "+7",
+    "1.",
+    ".5",
+    "-.5e-3",
+    "1.500",
+    "1e21",
+    "9007199254740992",
+    "0.1",
+  ])("takes %s", (text) => {
+    expect(isRoundTrippingNumber(text)).toBe(true);
+  });
+
+  it.each([
+    "",
+    ".",
+    "-",
+    "1.2.3",
+    "1e",
+    "1 ",
+    "0x10",
+    "1e400",
+    "12345678901234567890",
+    "0.12345678901234567890",
+  ])("leaves %j as text", (text) => {
+    expect(isRoundTrippingNumber(text)).toBe(false);
+  });
+
+  it.each([
+    ["digits before a letter", `${"1".repeat(100_000)}x`, false],
+    ["zeros before a digit", `1.${"0".repeat(100_000)}1`, false],
+    ["zeros at the end", `1.${"0".repeat(100_000)}`, true],
+  ])("reads a long cell in time: %s", (_name, text, expected) => {
+    const start = performance.now();
+    expect(isRoundTrippingNumber(text)).toBe(expected);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

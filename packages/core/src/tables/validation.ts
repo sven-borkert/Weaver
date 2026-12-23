@@ -102,7 +102,7 @@ export function isValidUrlCell(value: string): boolean {
   return value.length <= MAX_URL_CHARS && URL_RE.test(value);
 }
 
-const DECIMAL_RE = /^[-+]?((\d+\.?\d*)|(\.\d+))([eE][-+]?\d+)?$/;
+const DECIMAL_RE = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 function canonicalDecimal(text: string): string {
   const [mantissa = "", exponent = "0"] = text
@@ -110,7 +110,10 @@ function canonicalDecimal(text: string): string {
     .split(/[eE]/);
   const [whole = "", fraction = ""] = mantissa.split(".");
   const digits = `${whole}${fraction}`.replace(/^0+/, "");
-  const significant = digits.replace(/0+$/, "");
+  // A loop: /0+$/ takes quadratic time on zeros that do not end the number.
+  let end = digits.length;
+  while (digits[end - 1] === "0") end -= 1;
+  const significant = digits.slice(0, end);
   if (significant.length === 0) return "0";
   const power =
     Number(exponent) - fraction.length + digits.length - significant.length;
