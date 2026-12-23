@@ -7,7 +7,7 @@ troubleshooting that goes with it.
 ## Prerequisites
 
 - **Node 22+** (developed on Node 24).
-- **pnpm 12** via corepack 0.34 or newer (older bundled corepack cannot start
+- **pnpm 12** via corepack 0.34.7 or newer (older bundled corepack cannot start
   pnpm 12; run `npm i -g corepack@latest`):
 
   ```bash
