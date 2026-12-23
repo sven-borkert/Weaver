@@ -546,9 +546,12 @@ src>` can become an image without width and unknown attributes are dropped.
   allowance of 1,024 units per minute across web processes. Each request costs
   one unit per started 512 KiB of the upload and copied references combined.
   `archiveImportBudget.ts` charges only the extra units for copies and checks
-  free space again for the combined size. Only an explicit pre-write 429 with
-  `X-Weaver-Archive: rate-limited` and `Retry-After` triggers one cancellable
-  retry in `zip-import-upload.ts`. Preserve the same preview revision.
+  free space again for the combined size. `zip-import-upload.ts` repeats a request
+  only after an explicit pre-write refusal: 429 or an uncharged 503 with
+  `Retry-After` and `X-Weaver-Archive: rate-limited` or `busy`. It waits about two
+  minutes in all and can be cancelled. Preserve the same preview revision.
+- File and ZIP imports return `warnings`; `importNotes.ts` names what a Markdown
+  file shows as text (HTML, footnotes). `import-warnings.ts` groups them by file.
 - Downloads read committed state only. The Markdown download is the blob at
   the path and snapshot SHA `getDocument` resolved, unparsed and
   unchanged. A folder archive pins one `HEAD`, lists its blobs once, and holds

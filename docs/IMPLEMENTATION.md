@@ -1143,6 +1143,8 @@ Python title to the file stem
 a leading frontmatter block or Weaver comment header, derives the title (frontmatter `title`, else a leading `# `
 heading, else the file name) and creates the document
 through the normal create tail; the explorer's drop zone calls it per file.
+File and ZIP imports return `warnings` for what the document shows as text
+([`importNotes.ts`](../packages/core/src/documents/importNotes.ts)).
 A dropped `.zip` opens `ImportZipDialog` instead: the browser reads the ZIP
 ([`zip-import-read.ts`](../apps/web/src/lib/documents/zip-import-read.ts)),
 [`zip-import.ts`](../apps/web/src/lib/documents/zip-import.ts) pairs documents

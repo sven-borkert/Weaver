@@ -22,6 +22,7 @@ import {
   folderArchiveHref,
 } from "~/lib/documents/download";
 import { partitionDroppedFiles } from "~/lib/documents/document-drop";
+import { importWarningLines } from "~/lib/documents/import-warnings";
 import { documentKindIcon } from "~/components/icons/document-kind-icon";
 import { NotInGitBadge } from "~/components/explorer/NotInGitBadge";
 import { ClientDateTime } from "~/components/ui/client-date";
@@ -110,6 +111,7 @@ function useFileImport(
       importingRef.current = true;
       setImporting(true);
       let imported = 0;
+      const results: Array<{ name: string; warnings?: string[] }> = [];
       const failures: string[] = [];
       try {
         for (const file of documents) {
@@ -135,8 +137,7 @@ function useFileImport(
               fileName: file.name,
               text,
             });
-            for (const warning of result?.warnings ?? [])
-              toast.warning(warning);
+            results.push({ name: file.name, warnings: result?.warnings });
             imported += 1;
           } catch {
             failures.push(file.name);
@@ -152,6 +153,7 @@ function useFileImport(
         toast.success(
           `Imported ${imported} document${imported === 1 ? "" : "s"}`,
         );
+      for (const line of importWarningLines(results)) toast.warning(line);
       if (failures.length)
         toast.error(`Could not import: ${failures.join(", ")}`);
     },

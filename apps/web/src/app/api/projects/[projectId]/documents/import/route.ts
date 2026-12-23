@@ -115,7 +115,12 @@ export async function POST(
       actor,
     );
     return Response.json(
-      { id: document.id, title: document.title, path: document.path },
+      {
+        id: document.id,
+        title: document.title,
+        path: document.path,
+        warnings: document.warnings,
+      },
       { status: 201 },
     );
   } catch (error) {

@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  importFile: vi.fn(),
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+}));
+vi.mock("sonner", () => ({ toast: mocks.toast }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => "/projects/p1/documents",
@@ -24,7 +29,7 @@ vi.mock("~/trpc/react", () => ({
     },
     document: {
       importFile: {
-        useMutation: () => ({ mutateAsync: vi.fn() }),
+        useMutation: () => ({ mutateAsync: mocks.importFile }),
       },
     },
     useUtils: () => ({
@@ -125,6 +130,24 @@ describe("documentsExplorerAdapter", () => {
       </TooltipProvider>,
     );
     expect(html.match(/data-light=/g)).toHaveLength(3);
+  });
+
+  it("shows each import warning once, with the files it is about", async () => {
+    mocks.importFile.mockImplementation(
+      async ({ fileName }: { fileName: string }) => ({
+        warnings: fileName === "b.md" ? undefined : ["Footnotes are text."],
+      }),
+    );
+    let run: ((files: File[]) => Promise<void>) | undefined;
+    const Importer = () => {
+      run = documentsExplorerAdapter.useImport("p1", [], true)!.run;
+      return null;
+    };
+    renderToStaticMarkup(<Importer />);
+    await run!(["a.md", "b.md", "c.md"].map((name) => new File(["x"], name)));
+    expect(mocks.toast.warning.mock.calls).toEqual([
+      ["Footnotes are text: a.md, c.md"],
+    ]);
   });
 
   it("lists who created and last updated each document", () => {

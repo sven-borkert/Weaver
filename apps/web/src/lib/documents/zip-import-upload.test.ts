@@ -56,6 +56,36 @@ it("waits once, then resubmits the identical entry after a pre-write refusal", a
   expect(post.mock.calls[1]![1]?.body).toBe(post.mock.calls[0]![1]?.body);
 });
 
+it("passes on the warnings about the imported document", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        id: "document",
+        title: "Plan",
+        path: "plan.md",
+        warnings: ["Footnotes are shown as text."],
+      }),
+    ),
+  );
+  await expect(
+    uploadArchiveDocument({
+      ...destination,
+      folderNames: {},
+      kind: "markdown",
+      fileName: "plan.md",
+      text: "# Plan",
+      images: [],
+      target: { mode: "create" },
+    }),
+  ).resolves.toEqual({
+    id: "document",
+    title: "Plan",
+    path: "plan.md",
+    warnings: ["Footnotes are shown as text."],
+  });
+});
+
 it("cancels the delay and never retries when the dialog closes", async () => {
   vi.useFakeTimers();
   const controller = new AbortController();

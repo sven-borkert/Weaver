@@ -7,6 +7,7 @@ import {
   parseDocumentFile,
 } from "@weaver/core/documents/frontmatter";
 import { withProjectRepo } from "@weaver/core/services/projectRepo";
+import type { JSONContent } from "@tiptap/core";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,14 +15,18 @@ import {
   getPrisma,
   makeProject,
   makeUser,
+  markdownContent,
   resetDb,
   securityContextFor,
 } from "./_harness";
 import { openProjectRepo, repoDir } from "@weaver/git-store";
 import {
   createDocument,
+  getDocument,
   restoreDocument,
+  saveDocument,
 } from "@weaver/core/services/documents";
+import { applyMcpOperation } from "@weaver/core/services/mcpOperations";
 import { createDocumentArchive } from "@weaver/core/services/documentDownload";
 import {
   importDocumentFile,
@@ -684,6 +689,205 @@ describe("importDocumentArchiveEntry", () => {
         viewerActor,
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+describe("text that Markdown would hide", () => {
+  const SOURCE = [
+    "| Step | Picture |",
+    "| --- | --- |",
+    "| Login | ![Login](https://example.com/login.png) |",
+    "",
+    "[Warning]: Restart!",
+    "",
+    "[1]: https://example.com/source",
+    "",
+    "Text[^1].",
+    "",
+    "[^1]: A note",
+    "",
+    "&copy; 2026 [![Build](https://example.com/badge.svg)](https://example.com/ci)",
+    "",
+    "<details>",
+    "<summary>More</summary>",
+    "",
+    "<!-- a comment -->",
+    "",
+    "</details>",
+    "",
+  ].join("\n");
+  const VISIBLE = [
+    "Step",
+    "Picture",
+    "Login",
+    "picture https://example.com/login.png",
+    "[Warning]: Restart!",
+    "[1]: https://example.com/source",
+    "Text[^1].",
+    "[^1]: A note",
+    "© 2026",
+    "picture https://example.com/badge.svg in https://example.com/ci",
+    "<details>\n<summary>More</summary>",
+    "<!-- a comment -->",
+    "</details>",
+  ];
+  const WARNINGS = [
+    "HTML tags and comments are shown as text.",
+    "Footnotes are shown as text.",
+  ];
+
+  /** One line per paragraph: its text, and its pictures with their links. */
+  function visible(node: JSONContent): string[] {
+    if (node.type !== "paragraph" && node.type !== "image")
+      return (node.content ?? []).flatMap(visible);
+    const parts = node.type === "image" ? [node] : (node.content ?? []);
+    return [
+      parts
+        .map((part) =>
+          part.type === "image"
+            ? `picture ${part.attrs?.src}${part.attrs?.href ? ` in ${part.attrs.href}` : ""}`
+            : part.text,
+        )
+        .join(""),
+    ];
+  }
+
+  async function stored(
+    projectId: string,
+    documentId: string,
+    actor: Awaited<ReturnType<typeof fixture>>["actor"],
+  ) {
+    const document = await getDocument(
+      getPrisma(),
+      { projectId, documentId },
+      actor,
+    );
+    return { ...document, contentJson: markdownContent(document) };
+  }
+
+  it("stays in an imported file and is named in the warnings", async () => {
+    const { project, actor } = await fixture("hidden-file");
+    const imported = await importDocumentFile(
+      getPrisma(),
+      {
+        projectId: project.id,
+        folderPath: [],
+        fileName: "notes.md",
+        text: `# Notes\n\n${SOURCE}`,
+      },
+      actor,
+    );
+    expect(imported.warnings).toEqual(WARNINGS);
+    const { contentJson } = await stored(project.id, imported.id, actor);
+    expect(visible(contentJson)).toEqual(VISIBLE);
+  });
+
+  it("stays in a document of a ZIP and is named in the warnings", async () => {
+    const { project, actor } = await fixture("hidden-zip");
+    const input = {
+      projectId: project.id,
+      folderPath: [],
+      folderNames: {},
+      kind: "markdown" as const,
+      fileName: "notes.md",
+      text: `# Notes\n\n${SOURCE}`,
+      images: [],
+    };
+    const created = await importDocumentArchiveEntry(
+      getPrisma(),
+      { ...input, target: { mode: "create" } },
+      actor,
+    );
+    expect(created.warnings).toEqual(WARNINGS);
+    const document = await stored(project.id, created.id, actor);
+    expect(visible(document.contentJson)).toEqual(VISIBLE);
+    const replaced = await importDocumentArchiveEntry(
+      getPrisma(),
+      {
+        ...input,
+        text: "# Notes\n\nPlain",
+        target: {
+          mode: "replace",
+          documentId: created.id,
+          expectedHeadCommitSha: document.baseCommitSha,
+        },
+      },
+      actor,
+    );
+    expect(replaced.warnings).toBeUndefined();
+  });
+
+  it("stays when a pulled document is edited", async () => {
+    const { project, actor } = await fixture("hidden-pull");
+    const db = getPrisma();
+    const document = await createDocument(
+      db,
+      {
+        projectId: project.id,
+        folderPath: [],
+        title: "Notes",
+        content: { kind: "markdown", contentJson: BODY("first") },
+      },
+      actor,
+    );
+    await withProjectRepo(
+      project.id,
+      async (repo) => {
+        const file = (await repo.readFileFromWorktree(document.path))!;
+        await repo.writeFileAtomic(
+          document.path,
+          file.replace("first\n", SOURCE),
+        );
+        await repo.commitAll("pull", {
+          name: "Someone",
+          email: "someone@test.local",
+          userId: actor.userId,
+        });
+      },
+      { db, actor, min: "Editor" },
+    );
+    const pulled = await stored(project.id, document.id, actor);
+    await saveDocument(
+      db,
+      {
+        projectId: project.id,
+        documentId: document.id,
+        baseCommitSha: pulled.baseCommitSha,
+        title: "Notes",
+        content: {
+          kind: "markdown",
+          contentJson: {
+            ...pulled.contentJson,
+            content: [
+              ...(pulled.contentJson.content ?? []),
+              ...BODY("added").content,
+            ],
+          },
+        },
+        changeSummary: "Add a paragraph",
+      },
+      actor,
+    );
+    const { contentJson } = await stored(project.id, document.id, actor);
+    expect(visible(contentJson)).toEqual([...VISIBLE, "added"]);
+  });
+
+  it("stays in a document that an MCP client writes", async () => {
+    const { project, actor } = await fixture("hidden-mcp");
+    const { resourceId } = await applyMcpOperation(getPrisma(), actor, {
+      idempotencyKey: "hidden-mcp",
+      toolName: "create_document",
+      summary: "Create the notes",
+      operation: {
+        kind: "document.create",
+        projectId: project.id,
+        folderPath: [],
+        title: "Notes",
+        markdown: SOURCE,
+      },
+    });
+    const { contentJson } = await stored(project.id, resourceId!, actor);
+    expect(visible(contentJson)).toEqual(VISIBLE);
   });
 });
 

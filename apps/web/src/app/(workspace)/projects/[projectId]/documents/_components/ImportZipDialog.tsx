@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { invalidateDocumentReferenceCaches } from "~/lib/documents/document-cache-invalidation";
+import { importWarningLines } from "~/lib/documents/import-warnings";
 import {
   analyzeZipEntries,
   describeZipDocument,
@@ -54,6 +55,7 @@ type Summary = {
   replaced: number;
   skipped: number;
   failed: string[];
+  warnings: string[];
 };
 type Phase =
   | { kind: "loading" }
@@ -213,7 +215,9 @@ export function ImportZipDialog({
       replaced: 0,
       skipped: planned.length - importable.length,
       failed: [],
+      warnings: [],
     };
+    const results: Array<{ name: string; warnings?: string[] }> = [];
     const folderTotal = keepStructure ? emptyFolders.length : 0;
     const total = importable.length + folderTotal;
     const onWait = (waitSeconds: number, busy: boolean) =>
@@ -268,7 +272,7 @@ export function ImportZipDialog({
               ],
               appearance.icons,
             );
-        await uploadArchiveDocument({
+        const { warnings } = await uploadArchiveDocument({
           projectId,
           folderPath: row.target.folderPath,
           folderNames: row.target.folderNames,
@@ -293,6 +297,7 @@ export function ImportZipDialog({
           signal: controller.signal,
           onWait,
         });
+        results.push({ name: row.doc.entryPath, warnings });
         if (replaced) summary.replaced += 1;
         else summary.imported += 1;
       } catch (error) {
@@ -310,6 +315,7 @@ export function ImportZipDialog({
     void utils.folder.tree.invalidate({ projectId });
     void utils.document.invalidate();
     void invalidateDocumentReferenceCaches(utils, projectId);
+    summary.warnings = importWarningLines(results);
     if (!controller.signal.aborted) setPhase({ kind: "done", summary });
   };
 
@@ -561,6 +567,11 @@ export function ImportZipDialog({
                 ))}
               </ul>
             ) : null}
+            {phase.summary.warnings.map((line) => (
+              <p key={line} className="text-text-2 m-0 break-words">
+                {line}
+              </p>
+            ))}
           </div>
         ) : null}
 

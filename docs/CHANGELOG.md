@@ -27,6 +27,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Image builds still stop on every production advisory. An advisory that does not affect Weaver can now be excepted with a reason and an end date in `scripts/audit-exceptions.json`.
 - AI correction of Log entries only fixes spelling and grammar. If a correction changes anything else, the entry is saved as typed.
 - You can run two ZIP downloads at a time, and all users together eight. Weaver says so when a download cannot start.
+- Importing Markdown files names the files whose HTML tags, comments or footnotes are shown as text.
 
 ### Fixed
 

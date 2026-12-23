@@ -34,6 +34,7 @@ import {
   importTitle,
   splitImportHeader,
 } from "../documents/importMarkdown";
+import { importNotes } from "../documents/importNotes";
 import { importedProperties } from "../documents/importProperties";
 import { splitPythonImport } from "../documents/importPython";
 import {
@@ -77,7 +78,7 @@ export async function importDocumentFile(
     text: string;
   },
   actor: EnrichedActor,
-): Promise<DocumentResult & { warnings?: string[] }> {
+): Promise<ImportResult> {
   const kind = documentKindFromFileName(input.fileName);
   if (kind === null)
     throw new CoreError(
@@ -93,6 +94,12 @@ export async function importDocumentFile(
 }
 
 type FileImportInput = Parameters<typeof importDocumentFile>[1];
+type ImportResult = DocumentResult & { warnings?: string[] };
+
+const withWarnings = (
+  result: DocumentResult,
+  warnings: string[],
+): ImportResult => ({ ...result, ...(warnings.length && { warnings }) });
 
 async function iconWarnings(
   db: PrismaClient,
@@ -111,7 +118,7 @@ async function importPythonDocument(
   db: PrismaClient,
   input: FileImportInput,
   actor: EnrichedActor,
-): Promise<DocumentResult & { warnings?: string[] }> {
+): Promise<ImportResult> {
   const { title, body, review, appearance, properties } = splitPythonImport(
     input.text,
     input.fileName,
@@ -131,14 +138,14 @@ async function importPythonDocument(
     },
     actor,
   );
-  return { ...result, ...(warnings.length ? { warnings } : {}) };
+  return withWarnings(result, warnings);
 }
 
 async function importMarkdownDocument(
   db: PrismaClient,
   input: FileImportInput,
   actor: EnrichedActor,
-): Promise<DocumentResult & { warnings?: string[] }> {
+): Promise<ImportResult> {
   const { body } = splitImportHeader(input.text);
   const title = importTitle(input.text, input.fileName);
   const assetsFromSlug = slugify(title);
@@ -170,7 +177,10 @@ async function importMarkdownDocument(
     },
     actor,
   );
-  return { ...result, ...(warnings.length ? { warnings } : {}) };
+  return withWarnings(result, [
+    ...warnings,
+    ...importNotes(images.contentJson),
+  ]);
 }
 
 export type ArchiveImportImage = { name: string; bytes: Uint8Array };
@@ -471,7 +481,7 @@ export async function importDocumentArchiveEntry(
   db: PrismaClient,
   input: ArchiveImportInput,
   actor: EnrichedActor,
-): Promise<DocumentResult> {
+): Promise<ImportResult> {
   if (documentKindFromFileName(input.fileName) !== input.kind)
     throw new CoreError(
       "BAD_REQUEST",
@@ -512,8 +522,10 @@ export async function importDocumentArchiveEntry(
       ? splitPythonImport(input.text, input.fileName)
       : null;
   const title = source ? source.title : importTitle(input.text, input.fileName);
+  let notes: string[] = [];
   const build = async (assetsSlug: string) => {
     const parsed = parseDocumentBody(splitImportHeader(input.text).body);
+    notes = importNotes(parsed);
     const maxBytes = parseServerEnv(
       process.env,
     ).WEAVER_DOCUMENT_IMAGE_MAX_BYTES;
@@ -573,7 +585,7 @@ export async function importDocumentArchiveEntry(
         actor,
       );
     const built = await build(untracked.slug);
-    return saveUntrackedDocument(
+    const saved = await saveUntrackedDocument(
       db,
       {
         ...update,
@@ -582,6 +594,7 @@ export async function importDocumentArchiveEntry(
       },
       actor,
     );
+    return withWarnings(saved, notes);
   }
   if (
     target.mode === "create" &&
@@ -619,7 +632,7 @@ export async function importDocumentArchiveEntry(
     const assetsFromSlug = slugify(title);
     const built = await build(assetsFromSlug);
     await ensure();
-    return createUntrackedDocument(
+    const created = await createUntrackedDocument(
       db,
       {
         ...create,
@@ -630,6 +643,7 @@ export async function importDocumentArchiveEntry(
       },
       actor,
     );
+    return withWarnings(created, notes);
   }
   const result = await withProjectRepo(
     input.projectId,
@@ -745,5 +759,5 @@ export async function importDocumentArchiveEntry(
     { db, actor, min: "Editor" },
   );
   void notifyProjectContentChanged(db, input.projectId);
-  return result;
+  return withWarnings(result, notes);
 }

@@ -79,7 +79,7 @@ export async function uploadArchiveDocument(
     images: Array<{ name: string; blob: Blob }>;
     target: ArchiveUploadTarget;
   },
-): Promise<{ id: string; title: string; path: string }> {
+): Promise<{ id: string; title: string; path: string; warnings?: string[] }> {
   const form = new FormData();
   form.set("folderPath", JSON.stringify(input.folderPath));
   form.set("folderNames", JSON.stringify(input.folderNames));
@@ -101,10 +101,16 @@ export async function uploadArchiveDocument(
     id?: string;
     title?: string;
     path?: string;
+    warnings?: string[];
   } | null;
   if (!response.ok || !body?.id || !body.title || !body.path)
     throw new Error(body?.error ?? `import failed (${response.status})`);
-  return { id: body.id, title: body.title, path: body.path };
+  return {
+    id: body.id,
+    title: body.title,
+    path: body.path,
+    ...(body.warnings && { warnings: body.warnings }),
+  };
 }
 
 export async function uploadArchiveFolders(
