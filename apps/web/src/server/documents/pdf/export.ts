@@ -26,7 +26,7 @@ import { mathStylesSource } from "./mathStyles";
 import { getPdfRenderer, mermaidBundleSource } from "./render";
 
 export const MAX_PDF_IMAGES = 100;
-/** Total image bytes one export inlines; base64 grows them by a third inside one HTML string. */
+/** Total image bytes one export inlines, counting every use; base64 grows them by a third inside one HTML string. */
 export const MAX_PDF_IMAGE_BYTES = 64 * 1024 * 1024;
 
 export class PdfLimitError extends Error {}
@@ -47,15 +47,17 @@ export async function exportDocumentPdf(
   const contentJson = document.content.contentJson;
   if (serializeDocumentBody(contentJson).length > MAX_MARKDOWN_CHARS)
     throw new PdfLimitError("document exceeds the export size limit");
-  const sources = [...new Set(collectImageSources(contentJson))];
-  if (sources.length > MAX_PDF_IMAGES)
+  const uses = new Map<string, number>();
+  for (const src of collectImageSources(contentJson))
+    uses.set(src, (uses.get(src) ?? 0) + 1);
+  if (uses.size > MAX_PDF_IMAGES)
     throw new PdfLimitError(
       `document references more than ${MAX_PDF_IMAGES} images`,
     );
 
   const images = new Map<string, PrintImage>();
   let imageBytes = 0;
-  for (const src of sources) {
+  for (const [src, count] of uses) {
     const relPath = resolveRelativeImagePath(document.path, src);
     if (!relPath) continue;
     const served = await readProjectImage(
@@ -68,7 +70,8 @@ export async function exportDocumentPdf(
       actor,
     );
     if (!served) continue;
-    imageBytes += served.bytes.byteLength;
+    // The page holds its own copy of the picture for every use.
+    imageBytes += served.bytes.byteLength * count;
     if (imageBytes > maxImageBytes)
       throw new PdfLimitError("document images exceed the export size limit");
     images.set(src, { contentType: served.contentType, bytes: served.bytes });

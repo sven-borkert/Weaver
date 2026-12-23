@@ -497,8 +497,8 @@ src>` can become an image without width and unknown attributes are dropped.
   with `image` (data URI or "Image unavailable" box), `mermaid` (rendered in
   Chromium by the inlined bundle; a failing diagram prints its source) and
   `crossref` (current title, else stored label) mappings, A4 with page numbers,
-  light theme. Limits: `MAX_MARKDOWN_CHARS`, 100 images or 64 MiB of image
-  bytes (`413`), one render at a time per process with four waiting (`503` +
+  light theme. Limits: `MAX_MARKDOWN_CHARS`, 100 different images or 64 MiB of
+  image bytes counted per use (`413`), one render at a time per process with four waiting (`503` +
   `Retry-After`). Admission includes assembly, with one outstanding export and
   six requests per rolling minute per account per process (`429` + `Retry-After`).
   Chromium must run sandboxed. The context blocks network requests and disables

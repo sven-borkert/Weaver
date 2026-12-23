@@ -340,6 +340,67 @@ describe("GET /api/documents/{documentId}/pdf", () => {
     ).rejects.toBeInstanceOf(PdfLimitError);
   });
 
+  it("counts every use of a picture against the byte cap", async () => {
+    const { db, project, actor } = await fixture("uses");
+    const created = await createDocument(
+      db,
+      {
+        projectId: project.id,
+        folderPath: [],
+        title: "Repeated",
+        content: {
+          kind: "markdown",
+          contentJson: parseDocumentBody("Draft.\n"),
+        },
+      },
+      actor,
+    );
+    const stored = await storeDocumentImage(
+      db,
+      {
+        projectId: project.id,
+        documentId: created.id,
+        fileName: "chart.png",
+        bytes: ONE_PIXEL_PNG,
+      },
+      actor,
+    );
+    const read = await getDocument(
+      db,
+      { projectId: project.id, documentId: created.id },
+      actor,
+    );
+    await saveDocument(
+      db,
+      {
+        projectId: project.id,
+        documentId: created.id,
+        baseCommitSha: read.baseCommitSha,
+        content: {
+          kind: "markdown",
+          contentJson: parseDocumentBody(
+            `![a](${stored.src})\n\n![b](${stored.src})\n\n> ![c](${stored.src})\n`,
+          ),
+        },
+        changeSummary: "",
+      },
+      actor,
+    );
+    const run = (maxImageBytes: number) =>
+      exportDocumentPdf(
+        db,
+        { projectId: project.id, documentId: created.id },
+        actor,
+        { maxImageBytes },
+      );
+    await expect(run(ONE_PIXEL_PNG.length * 3 - 1)).rejects.toThrow(
+      "document images exceed the export size limit",
+    );
+    await expect(run(ONE_PIXEL_PNG.length * 3)).resolves.toMatchObject({
+      filename: "repeated.pdf",
+    });
+  });
+
   it("hides the document from non-members, rejects a malformed id, and needs a session", async () => {
     const { db, outsider, project, actor } = await fixture("access");
     const created = await createDocument(
