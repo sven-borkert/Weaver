@@ -86,9 +86,10 @@ it("names the documents each import warning is about", async () => {
     );
   });
   await until(() => button(/^Import 3 documents/) !== undefined);
-  await act(async () => {
-    button(/^Import 3 documents/)!.props.onClick();
-  });
+  const { onClick } = button(/^Import 3 documents/)!.props as {
+    onClick: () => void;
+  };
+  await act(async () => onClick());
   await until(() => shown().includes("Imported "));
   expect(shown()).toContain("Footnotes are shown as text: a.md, c.md");
 });
