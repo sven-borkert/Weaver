@@ -38,6 +38,7 @@ import {
   escapeBlockStarts,
   escapeCellPipes,
   headingLine,
+  insideLink,
   labelText,
   lineBelowNested,
   linkDestination,
@@ -127,19 +128,21 @@ export const MarkdownImage = Image.extend({
     const title = text(node.attrs?.title);
     const href = text(node.attrs?.href);
     const width = imageWidth(node.attrs?.width);
-    const linked = (image: string) =>
-      href ? `[${image}](${linkDestination(href)})` : image;
+    const linked = (label: string, rest: string) =>
+      href
+        ? `[${label}${insideLink(rest)}](${linkDestination(href)})`
+        : label + rest;
     if (width !== null) {
-      const tag = linked(renderImageTag({ src, alt, title, width }));
+      const tag = linked("", renderImageTag({ src, alt, title, width }));
       // List items join their blocks with one line break; see withTagSpacing.
       return `${node.attrs?.[TAG_LEAD_ATTR] ? "\n" : ""}${tag}${
         node.attrs?.[TAG_TRAIL_ATTR] ? "\n" : ""
       }`;
     }
-    const image = `![${labelText(alt)}](${linkDestination(src)}${
-      title ? quotedTitle(title) : ""
-    })`;
-    return lineBelowNested(context) + linked(image);
+    const target = `${linkDestination(src)}${title ? quotedTitle(title) : ""}`;
+    return (
+      lineBelowNested(context) + linked(`![${labelText(alt)}]`, `(${target})`)
+    );
   },
 });
 

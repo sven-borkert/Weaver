@@ -21,6 +21,7 @@ describe("a picture inside a link", () => {
   it.each([
     `[![Build](${badge})](${target})\n`,
     `[![Build](${badge} "State")](${target})\n`,
+    `[![The \`main\` build](${badge} "Build [main] \`x\`")](${target})\n`,
     `[<img src="${badge}" alt="Build" width="120">](${target})\n`,
     `> [![Build](${badge})](${target})\n`,
     `- Item\n  [![Build](${badge})](${target})\n`,
@@ -33,6 +34,18 @@ describe("a picture inside a link", () => {
     expect(saved).toBe(markdown);
     expect(parseDocumentBody(saved)).toEqual(parsed);
   });
+
+  it.each(["[", "]", "a ] b", "[[a]]", "`", "a `b", "`a]`", "``a`", "[a](b"])(
+    "keeps the link beside a description, title or address with %j",
+    (value) => {
+      for (const attrs of [{ alt: value }, { title: value }, { src: value }])
+        for (const width of [{}, { width: 200 }]) {
+          const content = [picture({ href: target, ...attrs, ...width })];
+          const saved = serializeDocumentBody({ type: "doc", content });
+          expect(blocks(saved)).toEqual(content);
+        }
+    },
+  );
 
   it("keeps a separate link for each badge of a row", () => {
     expect(

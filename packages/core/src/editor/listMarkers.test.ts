@@ -106,9 +106,76 @@ describe("a list with letters or roman numerals", () => {
     ["c. one\nd. two", { type: "a", start: 3 }],
     ["h. one\ni. two\nj. three", { type: "a", start: 8 }],
     ["iv. one\nv. two", { type: "i", start: 4 }],
+    ["x. one\nxi. two", { type: "i", start: 10 }],
+    ["i. one\nj. two\nk. three", { type: "a", start: 9 }],
+    ["V. one\nW. two", { type: "A", start: 22 }],
   ])("is read: %s", (markdown, attrs) => {
     const items = markdown.split("\n").map((line) => line.split(/[.)] /)[1]!);
     expect(parseDocumentBody(markdown)).toEqual(doc(list(attrs, ...items)));
+  });
+
+  it.each([
+    ["c. one\n  ```sh\n  two\n  ```\n", "codeBlock"],
+    [`c. one\n  \`\`\`\n${"  two\n".repeat(40)}  \`\`\`\n`, "codeBlock"],
+    ["ii. one\n  - two\n", "bulletList"],
+    ["B. one\n\n   two\n", "paragraph"],
+  ])("is read from one item with a later letter: %j", (markdown, type) => {
+    const [first, ...rest] = parseDocumentBody(markdown).content!;
+    expect(rest).toEqual([]);
+    expect(
+      first!.content!.map(({ content }) => content!.map((x) => x.type)),
+    ).toEqual([["paragraph", type]]);
+  });
+
+  it.each([
+    { type: "a", start: 27 },
+    { type: "I", start: 40 },
+    { type: "i", start: 100 },
+  ])("gets numbers if its first marker could be a word: %j", (attrs) => {
+    const { start } = attrs;
+    for (const items of [["one"], ["one", "two"]])
+      expect(
+        parseDocumentBody(serializeDocumentBody(doc(list(attrs, ...items)))),
+      ).toEqual(doc(list({ start }, ...items)));
+  });
+
+  it("keeps its letters above a list with the next numeral", () => {
+    for (const [first, second] of [
+      [9, 2],
+      [22, 6],
+      [24, 11],
+    ]) {
+      const document = doc(
+        list({ type: "a", start: first }, "one", "two"),
+        list({ type: "i", start: second }, "three"),
+      );
+      expect(parseDocumentBody(serializeDocumentBody(document))).toEqual(
+        document,
+      );
+    }
+  });
+
+  it("keeps its letters below a first item of many lines", () => {
+    for (const start of [9, 22, 24]) {
+      const document = doc(list({ type: "a", start }, "one", "two"));
+      document.content![0]!.content![0]!.content!.push({
+        type: "codeBlock",
+        attrs: { language: null },
+        content: [{ type: "text", text: "code\n".repeat(40) }],
+      });
+      expect(parseDocumentBody(serializeDocumentBody(document))).toEqual(
+        document,
+      );
+    }
+  });
+
+  it("starts with 1 if its start is negative", () => {
+    for (const type of ["A", "i", null]) {
+      const saved = serializeDocumentBody(
+        doc(list({ start: -2, type }, "one")),
+      );
+      expect(blocks(saved)).toEqual([["orderedList", "one"]]);
+    }
   });
 
   it("goes past the letter z", () => {

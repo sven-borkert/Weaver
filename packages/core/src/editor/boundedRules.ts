@@ -8,7 +8,7 @@ const boundedAddress = ({ source, flags }: RegExp): RegExp =>
 
 /** `address` without what does not belong to it: signs at its end, a reference there, and
  *  everything from a bracket that is not closed. marked takes off one of them at a time. */
-function trimAddress(address: string): string {
+export function trimAddress(address: string): string {
   let end = address.length;
   /** Where the last closed bracket ends; what stands in it stays. */
   let closed = 0;
@@ -39,9 +39,14 @@ export const INLINE_RULES = {
   _backpedal: {
     exec: (address: string) => [trimAddress(address)],
   } as unknown as RegExp,
-  // The stock rule tries each split of the white space around the target.
+  // The stock rule tries each split of the white space around the target, and takes backticks
+  // right before the closing bracket for the start of code if there are more behind it.
   link: new RegExp(
     gfm.link.source
+      .replace(
+        /(`\+\(\?!`\)\S*?`\+\(\?!`\))\|(``\+\(\?=\\\]\))/,
+        (_match, code: string, end: string) => `${end}|${code}`,
+      )
       .replace(String.raw`\]\(\s*`, String.raw`\]\(\s{0,99}`)
       .replace(
         String.raw`|[^ \t\n\x00-\x1f]*)`,

@@ -115,9 +115,12 @@ const textOf = (piece: Piece | undefined): string =>
   typeof piece === "object" ? piece.text : (piece ?? "");
 
 /** The marks whose signs could be taken for text, or for the other end of a mark: all but those
- *  between a space on the outside, or punctuation on the outside and a letter on the inside. */
+ *  between a space on the outside, or punctuation on the outside and a letter on the inside.
+ *  Signs in the target or title of a link make all of them unclear. */
 function unclearPairs(pieces: Piece[]): Set<number> {
   const unclear = new Set<number>();
+  const pairs = new Set<number>();
+  let hasSigns = false;
   const charBeside = (at: number, step: 1 | -1): string => {
     for (let beside = at + step; beside in pieces; beside += step) {
       const chars = [
@@ -128,7 +131,12 @@ function unclearPairs(pieces: Piece[]): Set<number> {
     return " ";
   };
   pieces.forEach((piece, at) => {
-    if (typeof piece === "string" || !SIGNED_MARKS.has(piece.type)) return;
+    if (typeof piece === "string") return;
+    if (!SIGNED_MARKS.has(piece.type)) {
+      hasSigns ||= /[*~+()]/.test(piece.text.slice(2, -1));
+      return;
+    }
+    pairs.add(piece.pair);
     const outside = charBeside(at, piece.isStart ? -1 : 1);
     const inside = charBeside(at, piece.isStart ? 1 : -1);
     const isBesideStar =
@@ -144,7 +152,7 @@ function unclearPairs(pieces: Piece[]): Set<number> {
             !/[~\p{P}\p{S}]/u.test(inside));
     if (!isClear || isBesideStar || /\s/.test(inside)) unclear.add(piece.pair);
   });
-  return unclear;
+  return hasSigns ? pairs : unclear;
 }
 
 /** The characters of a text without its white space, each run with the marks that have signs. */

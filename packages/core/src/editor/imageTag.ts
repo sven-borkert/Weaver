@@ -50,13 +50,15 @@ const BLOCK_RE = new RegExp(
 );
 const ATTRIBUTE_RE = /([a-z]+)="([^"]*)"/g;
 const ALLOWED = new Set(["src", "alt", "title", "width", "height"]);
-// Line breaks and tabs become references so the tag stays on one line and survives list indentation.
+// Line breaks and tabs become references so the tag stays on one line and survives list indentation;
+// a backtick would open code that ends in the next cell of a table.
 const encode = (value: string): string =>
   value
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
+    .replace(/`/g, "&#96;")
     .replace(/\t/g, "&#9;")
     .replace(/\n/g, "&#10;")
     .replace(/\r/g, "&#13;");

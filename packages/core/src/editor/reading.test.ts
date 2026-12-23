@@ -71,6 +71,60 @@ describe("right behind a word", () => {
   });
 });
 
+describe("emphasis beside links", () => {
+  const linked = (
+    value: string,
+    href: string,
+    title: string | null = null,
+  ) => ({
+    type: "text",
+    marks: [{ type: "link", attrs: { href, title } }],
+    text: value,
+  });
+  const italic = (value: string): JSONContent => ({
+    type: "text",
+    marks: [{ type: "italic" }],
+    text: value,
+  });
+
+  it.each<[string, JSONContent[]]>([
+    [
+      "[x](<a(b.md>) *y* [z](<c)d.md>)",
+      [linked("x", "a(b.md"), italic("y"), linked("z", "c)d.md")],
+    ],
+    [
+      '[x](a.md "b(") *y* [z](c.md ")")',
+      [linked("x", "a.md", "b("), italic("y"), linked("z", "c.md", ")")],
+    ],
+    [
+      "[x](a.md 'b(') *y* [z](c.md ')')",
+      [linked("x", "a.md", "b("), italic("y"), linked("z", "c.md", ")")],
+    ],
+    [
+      "[x](a_(b_(c)_d)_e.md) *y*",
+      [linked("x", "a_(b_(c)_d)_e.md"), italic("y")],
+    ],
+  ])("is read: %s", (markdown, [first, ...rest]) => {
+    const spaced = rest.flatMap((node) => [text(" "), node]);
+    expect(read(markdown)).toEqual([paragraph(first!, ...spaced)]);
+  });
+
+  it("is read in parentheses that hold no target", () => {
+    expect(read("[Note](see *this* page)")).toEqual([
+      paragraph(text("[Note](see "), italic("this"), text(" page)")),
+    ]);
+  });
+
+  it("does not end in the target of a link with brackets in its text", () => {
+    const [{ content }] = read("*x [a [b]](c*d.md) y*") as [JSONContent];
+    expect(content!.map((node) => [node.text, node.marks!.length])).toEqual([
+      ["x ", 1],
+      ["a [b]", 2],
+      [" y", 1],
+    ]);
+  });
+});
+
 describe("a table", () => {
   it("with a pipe in code does not swallow the line below it", () => {
     expect(read("| a |\n| - |\n| `b|c` |\n# d\n")).toEqual([
@@ -135,5 +189,38 @@ describe("HTML", () => {
   ])("stays visible: %s", (markdown) => {
     const shown = JSON.stringify(read(markdown)).replaceAll('\\"', '"');
     for (const part of markdown.split(/[*\n]+/)) expect(shown).toContain(part);
+  });
+
+  it.each([
+    "<pre>\n  a\n\n    b\n\tc\n\n\td\n</pre>",
+    "<script>\nif (a) {\n\n  b();\n}\n</script>",
+    "<pre>\n$a\n\nb$\n</pre>",
+    'a <a href="https://example.com/b">c</a> d',
+    "<img src='https://example.com/a.png' alt=b>",
+    '<a title="b" href="mailto:c@example.com">d</a>',
+    '<a title="see www.example.com" href="d">e</a>',
+  ])(
+    "stays the same text without links however often it is saved: %s",
+    (markdown) => {
+      let saved = markdown;
+      for (let round = 0; round < 3; round++) {
+        const { content: blocks = [] } = parseDocumentBody(saved);
+        const lines = blocks.flatMap(({ content = [] }) => content);
+        expect(lines.map((node) => node.text ?? "\n").join("")).toBe(markdown);
+        expect(JSON.stringify(lines)).not.toContain('"marks"');
+        saved = serializeDocumentBody(parseDocumentBody(saved));
+      }
+    },
+  );
+
+  it("links an address in quotes outside a tag", () => {
+    for (const before of ['a="', "&lt;b&gt; c='", '&lt;b c="d"&gt; "']) {
+      const [{ content = [] } = {}] = read(`${before}https://example.com/e" f`);
+      expect(content[1]).toEqual({
+        type: "text",
+        text: "https://example.com/e",
+        marks: [expect.objectContaining({ type: "link" })],
+      });
+    }
   });
 });

@@ -37,6 +37,11 @@ const numbersFrom = (start: number, ...items: JSONContent[]): JSONContent => ({
   ...numbers(...items),
   attrs: { start },
 });
+const letteredFrom = (
+  start: number,
+  type: string,
+  ...items: JSONContent[]
+): JSONContent => ({ ...numbers(...items), attrs: { start, type } });
 const picture: JSONContent = {
   type: "image",
   attrs: { src: "a.png", alt: "b", title: null },
@@ -84,6 +89,17 @@ function reopened(...content: JSONContent[]): JSONContent[] {
 }
 
 const UNCHANGED: Record<string, JSONContent[]> = {
+  "a lettered list right below other lists in an item": [
+    numbers(
+      item(
+        paragraph(text("a")),
+        bullets(item(paragraph(text("b")))),
+        letteredFrom(2, "a", item(paragraph(text("c")))),
+        numbers(item(paragraph(text("d")))),
+        letteredFrom(2, "i", item(paragraph(text("e")))),
+      ),
+    ),
+  ],
   "a line break in a heading": [heading(text("a"), br, text("b"))],
   "a heading that ends with number signs": [heading(text("a ##"))],
   "a heading of number signs": [heading(text("##"))],
@@ -376,6 +392,57 @@ const UNCHANGED: Record<string, JSONContent[]> = {
       ),
     ),
   ],
+  "a list that starts with a later letter": [
+    letteredFrom(3, "a", item(paragraph(text("a")))),
+    paragraph(text("b")),
+    letteredFrom(4, "a", item(paragraph(text("a")), code("sh", "b\n\nc"))),
+    paragraph(text("b")),
+    letteredFrom(
+      2,
+      "i",
+      item(paragraph(text("a")), bullets(item(paragraph(text("b"))))),
+    ),
+    paragraph(text("b")),
+    letteredFrom(
+      2,
+      "A",
+      item(paragraph(text("a"))),
+      item(paragraph(text("b"))),
+    ),
+  ],
+  "a later letter in front of a long item": [
+    letteredFrom(
+      3,
+      "a",
+      item(paragraph(text("a")), code(null, "b\n".repeat(40) + "c")),
+      item(paragraph(text("d"))),
+    ),
+  ],
+  "a list that starts with a later letter in a list item": [
+    bullets(
+      item(
+        paragraph(text("a")),
+        letteredFrom(3, "a", item(paragraph(text("b")))),
+        paragraph(text("c")),
+        letteredFrom(4, "a", item(paragraph(text("d")))),
+      ),
+    ),
+    numbers(
+      item(
+        paragraph(text("a")),
+        letteredFrom(
+          3,
+          "a",
+          item(paragraph(text("b"))),
+          item(paragraph(text("c"))),
+        ),
+      ),
+    ),
+    tasks([
+      paragraph(text("a")),
+      letteredFrom(2, "i", item(paragraph(text("b")))),
+    ]),
+  ],
   "comparison signs around formatted text": [
     paragraph(text("a "), text("<5", "bold"), text(" and >3")),
   ],
@@ -463,6 +530,14 @@ describe("saving and opening a document again keeps", () => {
     expect(reopened(code("a`b", "c\n~~~"))).toEqual([code("ab", "c\n~~~")]);
   });
 
+  it("the prices of a heading with a line break", () => {
+    const [title] = parseDocumentBody("$5 for a\nand 6$ for b\n===").content!;
+    expect(title!.content).toEqual([text("$5 for a\nand 6$ for b")]);
+    expect(reopened(title!)).toEqual([
+      { ...title, content: [text("$5 for a and 6$ for b")] },
+    ]);
+  });
+
   it("the words of a heading in one line", () => {
     const [title, ...rest] = parseDocumentBody("Title\nmore\n===\n").content!;
     expect(rest).toEqual([]);
@@ -481,6 +556,12 @@ describe("a line break written as a tag", () => {
       expect(reopened(...content!)).toEqual(content);
     },
   );
+});
+
+it("reads code with line breaks as code in lines that start no block", () => {
+  expect(reopened(paragraph(text("a\n- b\n\nc", "code")))).toEqual([
+    paragraph(text("a - b", "code"), br, br, text("c", "code")),
+  ]);
 });
 
 it("reads bold text inside bold text once", () => {

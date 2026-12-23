@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import {
   detectMarkerType,
   getListMarker,
@@ -18,6 +19,8 @@ export type OrderedItemHead = Marker & {
   indent: number;
   contentIndent: number;
   content: string;
+  /** Whether the item could as well be text such as `B. Franklin`. */
+  couldBeText: boolean;
 };
 
 /** What `marker` counts as at the start of a list: a number, one letter or a small roman numeral. */
@@ -60,12 +63,39 @@ export function orderedItemHead(
   const indent = indentOf(space);
   const gapWidth = content && gap.length <= 4 ? gap.length : 1;
   const contentIndent = indent + text.length + 1 + gapWidth;
-  return { ...marker, indent, contentIndent, content };
+  const couldBeText = isLateStart(marker) && gap.length < 2;
+  return { ...marker, indent, contentIndent, content, couldBeText };
 }
 
-/** Whether the item could as well be text: a list with letters that starts with neither `a` nor `i`. */
+/** The places of the letters `i`, `v` and `x`, which `firstMarker` takes for numerals. */
+const NUMERAL_LETTERS = new Map([
+  [1, 9],
+  [5, 22],
+  [10, 24],
+]);
+
+/** `head` with its numeral read as the letter it is as well, if there is one. */
+export function asLetter(head: OrderedItemHead): OrderedItemHead | undefined {
+  const { number, type } = head;
+  const place = /^i$/i.test(type ?? "") && NUMERAL_LETTERS.get(number);
+  return place
+    ? { ...head, number: place, type: type === "i" ? "a" : "A" }
+    : undefined;
+}
+
+/** The start and type of a list as its first marker can tell them; `aa.` or `xl.` could be words. */
+export function readableStart(attrs: JSONContent["attrs"]) {
+  const { start = 1, type }: { start?: number; type?: string | null } =
+    attrs ?? {};
+  if (start < 1) return { ...attrs, start: 1 };
+  const last = /^a$/i.test(type ?? "") ? 26 : MAX_FIRST_ROMAN;
+  return start > last ? { ...attrs, type: null } : attrs;
+}
+
+/** Whether a list has letters but starts with neither `a` nor `i`. The writer puts two spaces
+ *  behind its first marker, which tell it from text. */
 export const isLateStart = ({ type, number }: Marker): boolean =>
-  !!type && number > 1;
+  /^[ai]$/i.test(type ?? "") && number > 1;
 
 /** Whether a line of text starts like the first item of a list with letters. */
 export const startsLetteredList = (line: string): boolean =>

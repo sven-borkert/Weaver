@@ -58,6 +58,7 @@ Shared repository readers, advisory locks, recovery and transport primitives use
 | `packages/core/src/editor/{listItems,listMarkers,orderedList,taskList}.ts`                                                                 | Line-by-line readers for numbered lists, checklists and bullets; what counts as a list marker                          |
 | `packages/core/src/editor/markSigns.ts`                                                                                                    | Writes bold, italic, struck and underlined text so that it is read back; the `++` rule                                 |
 | `packages/core/src/editor/entities.ts`                                                                                                     | Character references such as `&copy;`: decoded on reading, protected on writing                                        |
+| `packages/core/src/editor/addresses.ts`                                                                                                    | Web and mail addresses in text without a link: when they need one to be read back                                      |
 | `packages/core/src/editor/mermaid.ts`                                                                                                      | Dedicated Mermaid Markdown/HTML atom and adaptive fence handling                                                       |
 | `packages/core/src/editor/math.ts`                                                                                                         | `inlineMath`/`mathBlock` atoms, `$` delimiter rules, repair of formulas saved as text                                  |
 | `apps/web/src/lib/editor/math-render.ts`                                                                                                   | The one KaTeX call (`trust: false`, `maxSize`), shared by reader, editor and PDF                                       |
@@ -615,7 +616,10 @@ src>` can become an image without width and unknown attributes are dropped.
   (`>` line between them) and empty or whitespace-only child paragraphs
   serialize as `&nbsp;`;
   a callout with no body parses as one empty paragraph. Plain URLs and emails become links on parse (GFM autolink)
-  and the serializer does not neutralize them — wanted for assistant/MCP text.
+  and the serializer does not neutralize them — wanted for assistant/MCP text. An address
+  without a link mark is written as an explicit link when its text needs a backslash or
+  something follows directly (`withAddressLinks`), or the reader would take the escapes for
+  a part of it. An address in an attribute of a tag that is text is no link.
   `MarkdownCodeBlock` accepts a fence indented by up to three spaces, as CommonMark does.
 - Marks are written by `writeInline` (`editor/markSigns.ts`): it uses the usual signs,
   lets the lexer read them back and writes the marks that it would not find again as
@@ -630,9 +634,14 @@ src>` can become an image without width and unknown attributes are dropped.
   lenient any-indented-line continuation: the serializer indents item children by two
   spaces whatever the marker width, so stored documents rely on it. A marker is a number,
   one letter or a small roman numeral, and letters only continue in order
-  (`editor/listMarkers.ts`); `Dr. Smith` is text. An item always starts with a paragraph
+  (`editor/listMarkers.ts`); `Dr. Smith` is text. A list that starts with a later letter
+  is written with two spaces behind its first marker, because `B. Franklin` alone is text;
+  whether `i`, `v` or `x` is a letter or a numeral depends on the item that comes next. A
+  start beyond `z` or `xxxix` is written as a number. An item always starts with a paragraph
   (`itemParagraph`), even without text. `lineBelowNested` writes the blank line that keeps
   a block out of the list or quote above it, and a rule in an item is written as `***`.
+- Each table is written with a blank line of its own above and below. Blank lines beyond one
+  stand for empty paragraphs, so `withBlankLines` counts one less between two tables.
 - Reading takes time in proportion to the length, whatever the text contains
   (`editor/markdownLexer.ts`; `readingTime.test.ts` reads long texts full of each opener).
   Nesting is limited, and an opener without an end searches less far once a text has
@@ -644,12 +653,16 @@ src>` can become an image without width and unknown attributes are dropped.
   split of a long run. Patterns such as `/\s+$/`, ` +#*$` or `:\s*(.*)$` do that too,
   the last one as soon as a line contains U+2028: use `trim` and `documents/textEnds.ts`
   (`withoutEnd`, `withoutClosingHashes`; `cutWhole` cuts without splitting an emoji).
+  Writing has the same rule (`addresses.ts` bounds its search; time a new pre-pass with
+  200,000 characters of a repeated pattern). `COVERED_RE` in the lexer hides what the link
+  rule reads from the search for marks, so the two must accept the same targets.
   A tokenizer must not search beyond what it reads and returns `-1` from
   `start`: `marked` calls that hook for each paragraph and word. A new construct that may
   interrupt text belongs into `nextBlock` or `readInline`. Also avoid `indexOf` over the
   children while writing (`positionOf` in `editor/markdown.ts`).
 - A line with the form of a link definition is hidden only when it stands at the top level,
-  its target looks like a URL or path and the text links to its label; every other one
+  the text links to its label, and its target looks like a URL or path or the link names
+  the label (`[text][label]`, `[label][]`); every other one
   (`[Warning]: Restart!`, an unused `[1]: https://…`) stays text. `withLinkDefinitions`
   (`editor/markdownLexer.ts`) decides that with a block-only scan and up to three parses.
   Parse document text only through `parseDocumentBody` or `markdownBlocks`, never with

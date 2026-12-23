@@ -1,9 +1,14 @@
 import { OrderedList } from "@tiptap/extension-list";
 import { itemParagraph, readListItems } from "./listItems";
-import { isLateStart, orderedItemHead } from "./listMarkers";
+import {
+  asLetter,
+  isLateStart,
+  orderedItemHead,
+  type OrderedItemHead,
+} from "./listMarkers";
 import { SourceLines } from "./sourceLines";
 
-/** A list that starts with neither `a` nor `i` shows its second item within this many lines. */
+/** How far to look for the second item that tells a list from text such as `B. Franklin`. */
 const MAX_LINES_TO_SECOND_ITEM = 30;
 
 // marked's own reader refuses letters and the two columns blocks in an item are saved with.
@@ -14,16 +19,24 @@ export const MarkdownOrderedList = OrderedList.extend({
     start: () => -1,
     tokenize: (src, _tokens, lexer) => {
       const lines = new SourceLines(src);
-      const first = orderedItemHead(lines.at(0) ?? "");
+      const read = (first: OrderedItemHead, maxLines?: number) =>
+        readListItems(lines, first, orderedItemHead, maxLines);
+      let first = orderedItemHead(lines.at(0) ?? "");
       if (!first) return undefined;
-      const isLate = isLateStart(first);
-      const { items, raw } = readListItems(
-        lines,
-        first,
-        orderedItemHead,
-        isLate ? MAX_LINES_TO_SECOND_ITEM : undefined,
-      );
-      if (isLate && items.length < 2) return undefined;
+      const maxLines = first.couldBeText ? MAX_LINES_TO_SECOND_ITEM : undefined;
+      /** The first item from `first` on, and its length if a second one follows. */
+      const peek = (first: OrderedItemHead) => {
+        const [item, second] = read(first, maxLines).items;
+        return { item: item!, length: second ? item!.raw.length : Infinity };
+      };
+      // The item that comes next tells letters from numerals.
+      const letter = asLetter(first);
+      if (letter && peek(letter).length < peek(first).length) first = letter;
+      if (first.couldBeText) {
+        const { item, length } = peek(first);
+        if (length === Infinity && !item.blocks) return undefined;
+      }
+      const { items, raw } = read(first);
       return {
         type: "list",
         ordered: true,
@@ -42,14 +55,24 @@ export const MarkdownOrderedList = OrderedList.extend({
     },
   },
   renderMarkdown: (node, helpers, context) => {
-    const list = helpers.renderChildren(node.content ?? [], "\n");
+    const { start = 1, type } = (node.attrs ?? {}) as {
+      start?: number;
+      type?: string;
+    };
+    const items = helpers.renderChildren(node.content ?? [], "\n");
+    const list = isLateStart({ number: start, type })
+      ? items.replace(/^(\S+) /, "$1  ")
+      : items;
     const { previousNode, parentType, index = 0 } = context;
-    const isFirst = (node.attrs?.start ?? 1) === 1 && !node.attrs?.type;
-    // Only a list that starts with 1 may follow the text of a paragraph directly.
+    const isFirst = start === 1 && !type;
+    const above = previousNode?.type ?? "";
+    // Only a list that starts with 1 may follow the text of a paragraph directly, and only one
+    // with numbers another list.
     const isBelowText =
       (parentType ?? "").endsWith("Item") &&
-      (/^(?:blockquote|callout|image)$/.test(previousNode?.type ?? "") ||
-        (previousNode?.type === "paragraph" && index > 1));
+      (/^(?:blockquote|callout|image)$/.test(above) ||
+        (above === "paragraph" && index > 1) ||
+        (above.endsWith("List") && !!type));
     return isBelowText && !isFirst ? `\n${list}` : list;
   },
 });

@@ -1,6 +1,6 @@
 import type { MarkdownToken } from "@tiptap/core";
 import { BLOCK_RULES } from "./boundedRules";
-import { isLateStart, orderedItemHead, taskItemHead } from "./listMarkers";
+import { orderedItemHead, taskItemHead } from "./listMarkers";
 import {
   dedent,
   indentOf,
@@ -24,18 +24,18 @@ type Item<Head> = {
 };
 
 const BLOCK_START_RE =
-  /^\s*(?:#{1,6}(?:\s|$)|>|[-+*]\s|```|~~~|\$\$|(?:(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/;
+  /^\s*(?:#{1,6}(?:\s|$)|>|[-+*]\s|`{3,}[^`]*$|~~~|\$\$|(?:(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$)/;
 const LIST_END_RE = /^\s*(?:(?:-[ \t]*){3,}$|\d+[.)]\s)/;
-const PICTURE_RE = /^\s*\[?!\[/;
+/** A picture; below an empty first line, Weaver writes one only below an empty paragraph. */
+export const PICTURE_START_RE = /^\s*\[?!\[/;
 
 /** Whether the indented `line` starts a block below `text`, the text of its item so far. */
 function startsBlock(line: string, text: string[]): boolean {
   const item = orderedItemHead(line);
   return (
     BLOCK_START_RE.test(line) ||
-    (!!item && !isLateStart(item)) ||
-    // Weaver writes a picture there only below an empty paragraph.
-    (PICTURE_RE.test(line) && text.length === 1 && !text[0])
+    (!!item && !item.couldBeText) ||
+    (PICTURE_START_RE.test(line) && text.length === 1 && !text[0])
   );
 }
 
@@ -106,7 +106,7 @@ export const continuesParagraph = (line: string, end = "\n"): boolean =>
 
 const BULLET_RE = /^ {0,3}([-+*])(?=[ \t]|$)/;
 const FENCE_HEADING_OR_RULE =
-  "```|~~~|#|(?:(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})$";
+  "`{3,}[^`]*$|~~~|#|(?:(?:-[ \\t]*){3,}|(?:_[ \\t]*){3,}|(?:\\*[ \\t]*){3,})$";
 const NO_TEXT_RE = new RegExp(`^ {0,3}(?:${FENCE_HEADING_OR_RULE})`);
 const RULE_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/;
 const NEW_BLOCK_RE = new RegExp(

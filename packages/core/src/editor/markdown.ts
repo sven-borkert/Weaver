@@ -5,6 +5,7 @@ import { classifyImageSrc } from "../documents/images";
 import { replaceNull } from "../documents/text";
 import { withoutEnd } from "../documents/textEnds";
 import { CANONICAL_UUID_RE } from "../tables/validation";
+import { withAddressLinks } from "./addresses";
 import { documentExtensions } from "./extensions";
 import { withImageLink } from "./imageLink";
 import {
@@ -23,6 +24,7 @@ import {
   withInlineCodeFences,
   withItemStarts,
   withPlainEdges,
+  withReadableLines,
 } from "./markdownEscapes";
 import { documentMarked, withLinkDefinitions } from "./markdownLexer";
 import { escapePlusSigns, writeInline } from "./markSigns";
@@ -186,10 +188,17 @@ type ManagerHooks = {
   getMarkClosing: (type: string, mark: unknown) => string;
 };
 
+/** Whether `token` is a table or the last block in it is one. */
+function endsWithTable(token?: MarkdownToken): boolean {
+  if (!token || token.type === "table") return !!token;
+  const nested = token.nestedTokens as MarkdownToken[] | undefined;
+  return endsWithTable((nested ?? token.items ?? token.tokens)?.at(-1));
+}
+
 /** `tokens` with a `space` token behind each for the blank lines it ends with, which stand for
  *  empty paragraphs; the manager looks for them in quadratic time. */
 function withBlankLines(tokens: MarkdownToken[]): MarkdownToken[] {
-  return tokens.flatMap((token, at) => {
+  const split = tokens.flatMap((token, at) => {
     if (token.type === "space" || tokens[at + 1]?.type === "space")
       return [token];
     const raw = token.raw ?? "";
@@ -201,6 +210,14 @@ function withBlankLines(tokens: MarkdownToken[]): MarkdownToken[] {
       { type: "space", raw: raw.slice(end) },
     ];
   });
+  // Two tables each bring a blank line of their own, which would make an empty paragraph.
+  return split.map((token, at) =>
+    token.type === "space" &&
+    split[at + 1]?.type === "table" &&
+    endsWithTable(split[at - 1])
+      ? { ...token, raw: token.raw?.replace("\n", "") }
+      : token,
+  );
 }
 
 const positions = new WeakMap<JSONContent[], Map<JSONContent, number>>();
@@ -493,7 +510,13 @@ export function serializeDocumentBody(json: JSONContent): string {
   const markdown = getManager().serialize(
     withTagSpacing(
       withInlineCodeFences(
-        withPlainEdges(withItemStarts(flattenTableCells(json, isInlineType))),
+        withPlainEdges(
+          withAddressLinks(
+            withItemStarts(
+              withReadableLines(flattenTableCells(json, isInlineType)),
+            ),
+          ),
+        ),
       ),
     ),
   );

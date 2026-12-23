@@ -90,7 +90,56 @@ describe("numbered items and tasks", () => {
   });
 });
 
+describe("a bullet without text in its first line", () => {
+  const list = (...items: string[]) =>
+    `bulletList(${items.map((item) => `listItem(${item})`).join(" ")})`;
+  const code = 'paragraph() codeBlock("x")';
+
+  it.each([
+    ["-\n  a", [list(p("a"))]],
+    ["-\n  a\n  b\n\n  c", [list(`${p("a\\nb")} ${p("c")}`)]],
+    ["-\n  - a", [list(`paragraph() ${list(p("a"))}`)]],
+    ["-\n      x", [list(code)]],
+    ["-\n  $$x$$", [list("paragraph() mathBlock()")]],
+    ["# a\n\n-\n      x", ['heading("a")', list(code)]],
+    ["a\n\n- b\n-\n      x", [p("a"), list(p("b"), code)]],
+    ["> -\n>       x", [`blockquote(${list(code)})`]],
+    ["-\n  ![a](b.png) c", [list(`paragraph() image() ${p("c")}`)]],
+    ["-\n  a ![b](c.png)", [list(`${p("a")} image()`)]],
+  ])("is read with what follows: %j", (markdown, blocks) => {
+    expect(read(markdown)).toEqual(blocks);
+  });
+});
+
 describe("text in a list item", () => {
+  it.each(["- ", "1. ", "- [ ] "])(
+    "ends above code between four backticks: %s",
+    (marker) => {
+      const code = "````yaml\n  ```\n  b\n  ```\n  ````";
+      const [list] = parseDocumentBody(`${marker}a\n  ${code}\n`).content!;
+      expect(list!.content![0]!.content!.map(outline)).toEqual([
+        p("a"),
+        'codeBlock("```\\nb\\n```")',
+      ]);
+    },
+  );
+
+  it.each(["- ", "1. ", "- [ ] "])(
+    "goes on below code between three backticks: %s",
+    (marker) => {
+      const code = "```a `` b```";
+      for (const text of [`${code}\nc`, `c\n${code}\nd`]) {
+        const { content } = parseDocumentBody(`${marker}${text}\n`);
+        expect(content).toHaveLength(1);
+        const [first, ...rest] = content![0]!.content![0]!.content!;
+        expect(rest).toEqual([]);
+        expect(first!.content!.map((node) => node.text).join("")).toBe(
+          text.replaceAll("```", ""),
+        );
+      }
+    },
+  );
+
   it("keeps its marks below another block", () => {
     const [list] = parseDocumentBody("- a\n  # b\n  *c*\n").content!;
     expect(list!.content![0]!.content!.at(-1)).toEqual({

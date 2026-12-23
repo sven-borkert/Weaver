@@ -30,6 +30,7 @@ describe("links", () => {
     String.raw`https://a.b/\*c`,
     String.raw`C:\dir\file`,
     String.raw`\\server\(x)`,
+    String.raw`C:\€\“a”\😀`,
     "https://a.b/c\\",
     "a (b) c\\",
     "https://a.b/?c&copy;=1",
@@ -58,6 +59,33 @@ describe("links", () => {
     ],
   ])("do not become a picture when %s follows a `!`", (_name, node) => {
     const document = doc(plain("Look!"), node);
+    expect(reopened(document)).toEqual(document);
+  });
+
+  it.each(["bold", "italic", "strike", "underline"])(
+    "keep the signs of their target and title apart from %s text",
+    (type) => {
+      const marks = [{ type }];
+      const inside = link("[b]", "c++d++.md", "e (f* g** h~~");
+      const document = doc(
+        { ...plain("a"), marks },
+        { ...inside, marks: [...inside.marks, ...marks] },
+        { ...plain("i"), marks },
+      );
+      const read = reopened(document).content![0]!.content!;
+      expect(read.map(({ text }) => text)).toEqual(["a", "[b]", "i"]);
+      for (const node of read) expect(node.marks).toContainEqual(marks[0]);
+      expect(read[1]!.marks).toContainEqual(inside.marks[0]);
+    },
+  );
+
+  it("keep brackets in their targets apart from formatted text between them", () => {
+    const marks = [{ type: "underline" }];
+    const document = doc(
+      link("a", "b(c.md"),
+      { ...plain("d"), marks },
+      link("e", "f)g.md"),
+    );
     expect(reopened(document)).toEqual(document);
   });
 
@@ -98,15 +126,39 @@ describe("links", () => {
     ]);
   });
 
-  it.each(["[](a.md)", "[ ](a.md)", "before [](a.md) after"])(
-    "without a text stay visible: %s",
-    (markdown) => {
-      const document = parseDocumentBody(markdown);
-      validateDocumentContent(document);
-      expect(document.content![0]!.content).toEqual([plain(markdown)]);
-      expect(reopened(document)).toEqual(document);
-    },
-  );
+  it.each([
+    [["a`b"], true],
+    [["a``b`"], true],
+    [["a`b]"], false],
+    [["a`b\\"], false],
+    [["a`b", " c"], false],
+  ])("hold code with a backtick, as text if it must: %j", (texts, isCode) => {
+    const [{ marks }] = [link("", "c.md")];
+    const code = [...marks, { type: "code" }];
+    const [first, ...rest] = texts as [string, ...string[]];
+    const nodes = [
+      { ...plain(first), marks: code },
+      ...rest.map((text) => link(text, "c.md")),
+      plain(" d "),
+      { ...plain("e"), marks: [{ type: "code" }] },
+    ];
+    const read = reopened(doc(...nodes)).content![0]!.content!.slice(0, -2);
+    expect(read.map(({ text }) => text).join("")).toBe(texts.join(""));
+    for (const node of read) expect(node.marks).toContainEqual(marks[0]);
+    expect(read[0]!.marks).toHaveLength(isCode ? 2 : 1);
+  });
+
+  it.each([
+    ["[](a.md)"],
+    ["[ ](a.md)"],
+    ["before [](a.md) after"],
+    ["[&nbsp;](a.md)", "[\u00a0](a.md)"],
+  ])("without a text stay visible: %s", (markdown, shown = markdown) => {
+    const document = parseDocumentBody(markdown);
+    validateDocumentContent(document);
+    expect(document.content![0]!.content).toEqual([plain(shown)]);
+    expect(reopened(document)).toEqual(document);
+  });
 });
 
 describe("an address in a text", () => {
@@ -126,6 +178,83 @@ describe("an address in a text", () => {
   it("of a link may have spaces around it", () => {
     const document = parseDocumentBody('[a](  \n b  "c" )[d](\u00a0e\u00a0)');
     expect(document).toEqual(doc(link("a", "b", "c"), link("d", "e")));
+  });
+});
+
+describe("an address without a link", () => {
+  const linkOf = (document: JSONContent): unknown[] => {
+    const nodes = document.content![0]!.content!;
+    const found = nodes.find(({ marks }) => marks?.[0]?.type === "link");
+    return [
+      nodes.map((node) => node.text ?? "").join(""),
+      found?.marks?.[0]?.attrs?.href,
+    ];
+  };
+
+  it.each([
+    ["see https://a.b/foo_bar_baz.", "https://a.b/foo_bar_baz"],
+    ["www.a.b/c*d*e now", "http://www.a.b/c*d*e"],
+    ["HTTPS://a.b/c~d`e[1]$f$g++h++\\i", "HTTPS://a.b/c~d`e[1]$f$g++h++\\i"],
+    ["(https://a.b/*)", "https://a.b/"],
+    ["Mail:first_last@a.bc!", "mailto:first_last@a.bc"],
+    ["<td>https://a.b/c</td>", "https://a.b/c"],
+    ["www.!www.a.b/c_d", "http://www.a.b/c_d"],
+  ])("is saved with the same text and its link: %s", (text, href) => {
+    const document = reopened(doc(plain(text)));
+    expect(linkOf(document)).toEqual([text, href]);
+    expect(reopened(document)).toEqual(document);
+  });
+
+  it("does not take in what stands right behind it", () => {
+    const address = "https://a.b/c";
+    for (const node of [
+      link("here", "a.md"),
+      {
+        type: "crossref",
+        attrs: { targetId: ID, targetType: "table", label: "b" },
+      },
+      { type: "inlineMath", attrs: { source: "x" } },
+      { ...plain("d"), marks: [{ type: "bold" }] },
+      { ...plain("d"), marks: [{ type: "code" }] },
+    ])
+      expect(reopened(doc(plain(`in ${address}`), node))).toEqual(
+        doc(plain("in "), link(address, address), node),
+      );
+  });
+
+  it("keeps a plus sign at its end when it is underlined", () => {
+    const underlined = {
+      ...plain("https://a.b/c+"),
+      marks: [{ type: "underline" }],
+    };
+    expect(linkOf(reopened(doc(underlined)))[0]).toBe("https://a.b/c+");
+  });
+
+  it("stays as it is when nothing in it needs a sign", () => {
+    for (const text of ["https://a.b/c?d=e&f=g#h", "www.a.b", "a.b+c@d.ef"])
+      expect(serializeDocumentBody(doc(plain(text)))).toBe(`${text}\n`);
+  });
+
+  it("keeps its text in code, in a link and in a tag", () => {
+    for (const node of [
+      { ...plain("https://a.b/c_d"), marks: [{ type: "code" }] },
+      link("https://a.b/c_d", "https://a.b/c_d"),
+      plain('<a href="https://a.b/c_d">e</a>'),
+    ])
+      expect(reopened(doc(node))).toEqual(doc(node));
+  });
+
+  it("is found in linear time", () => {
+    const start = performance.now();
+    for (const part of [
+      "www.!_",
+      "a@",
+      "https://",
+      "a_b@c",
+      "<a b='https://a.b_",
+    ])
+      serializeDocumentBody(doc(plain(part.repeat(200_000 / part.length))));
+    expect(performance.now() - start).toBeLessThan(3_000);
   });
 });
 

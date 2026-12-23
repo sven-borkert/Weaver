@@ -135,6 +135,21 @@ describe("a long text", () => {
     expect(performance.now() - started).toBeLessThan(LIMIT_MS);
   });
 
+  it.each(["www.a(", "www.a>"])(
+    "of %s is written in time",
+    (address) => {
+      const text = `${repeat(address, 8 * SIZE)}_`;
+      const paragraph = {
+        type: "paragraph",
+        content: [{ type: "text", text }],
+      };
+      const started = performance.now();
+      serializeDocumentBody({ type: "doc", content: [paragraph] });
+      expect(performance.now() - started).toBeLessThan(LIMIT_MS);
+    },
+    600_000,
+  );
+
   it("of spaces in a table cell is written in time", () => {
     const cell = `a${repeat(" ", 3 * SIZE)}b`;
     const document = parseDocumentBody("| x |\n| - |\n| y |\n");

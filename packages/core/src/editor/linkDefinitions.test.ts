@@ -60,6 +60,7 @@ describe("lines that look like link definitions", () => {
     ["| a |\n| --- |\n| [api]: ok |", ["a", "[api]: ok"]],
     ["[a]: b\n\n[a]: c\n\n[a]: b", ["[a]: b", "[a]: c", "[a]: b"]],
     ["[api]: ok\n\nThe [api] is fine", ["[api]: ok", "The [api] is fine"]],
+    ["[api]: ok\n\n![api] ![a][b]", ["[api]: ok", "![api] ![a][b]"]],
     ["Text[^1]\n\n[^1]: note", ["Text[^1]", "[^1]: note"]],
     [
       "Text[^1]\n\n[^1]: https://example.com",
@@ -113,6 +114,35 @@ describe("link definitions", () => {
       expect(visible(parseDocumentBody(markdown))).not.toContain("[docs]:");
     }
   });
+
+  it.each([
+    "getting-started",
+    "docs/getting-started",
+    "search?q=a",
+    "urn:isbn:0451450523",
+  ])("resolve with any target where the text names it: %s", (address) => {
+    for (const use of [
+      "See [the page][P  g].",
+      "See [p g][].",
+      "![the page][p g]",
+    ]) {
+      const markdown = `${use}\n\n[p g]: ${address}\n`;
+      expect(links(markdown).map(([, href]) => href)).toEqual([address]);
+      expect(visible(parseDocumentBody(markdown))).not.toContain("]:");
+    }
+    expect(links(`See [p g] and \`[p][p g]\`.\n\n[p g]: ${address}\n`)).toEqual(
+      [],
+    );
+  });
+
+  it.each(["notes.markdown", "page.md?plain=1#L3", "tel:+4930123456"])(
+    "resolve where the text only repeats the label: %s",
+    (address) => {
+      expect(links(`See [docs].\n\n[docs]: ${address}\n`)).toEqual([
+        ["docs", address],
+      ]);
+    },
+  );
 
   it("resolve pictures", () => {
     expect(links("![Shot][s]\n\n[s]: a.assets/shot.png\n")).toEqual([

@@ -92,6 +92,32 @@ describe("a table", () => {
     expect(parseDocumentBody(serializeDocumentBody(json))).toEqual(json);
   });
 
+  it("keeps the empty paragraphs between it and the next one", () => {
+    const [first] = table([head("a")]).content!;
+    const [second] = table([head("b")]).content!;
+    const empty: JSONContent = { type: "paragraph", content: [] };
+    const list = (type: string, item: JSONContent): JSONContent => ({
+      type,
+      content: [{ ...item, content: [empty, first!] }],
+    });
+    for (const above of [
+      first!,
+      list("bulletList", { type: "listItem" }),
+      list("taskList", { type: "taskItem", attrs: { checked: false } }),
+    ])
+      for (const count of [0, 1, 2, 3]) {
+        const between = Array.from({ length: count }, () => empty);
+        const content = [above, ...between, second!];
+        for (const document of [
+          { type: "doc", content },
+          { type: "doc", content: [{ type: "blockquote", content }] },
+        ])
+          expect(parseDocumentBody(serializeDocumentBody(document))).toEqual(
+            document,
+          );
+      }
+  });
+
   it("is refused when no document has room for its cells", () => {
     const wide = (columns: number, rows: number) =>
       table(

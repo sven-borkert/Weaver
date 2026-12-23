@@ -81,6 +81,14 @@ describe.each(CELLS)("pictures in a %s", (type) => {
     ["with a title and brackets", [image({ alt: "[a|b]", title: 'a "|" b' })]],
     ["with a width", [para(text("before")), image({ width: 300 })]],
     ["with a width and a pipe", [image({ alt: "a|b", width: 300 })]],
+    [
+      "with a backtick beside code",
+      [
+        image({ alt: "`" }),
+        para(text("x "), text("a|b", { type: "code" })),
+        image({ title: "``" }),
+      ],
+    ],
   ])("survive a save: %s", (_name, content) => {
     const doc = table(content, type);
     validateDocumentContent(doc);
@@ -111,6 +119,29 @@ describe.each(CELLS)("pictures in a %s", (type) => {
       roundTrip([image({ alt: "two\nlines", title: "a\n\nb" })], type),
     ).toEqual([image({ alt: "two lines", title: "a b" })]);
   });
+});
+
+it("keeps the lines of a text in a cell apart from formulas and code", () => {
+  const lines = (first: JSONContent, second: JSONContent) =>
+    roundTrip([para(first, { type: "hardBreak" }, second)], "tableCell");
+  const code = { type: "code" };
+  for (const [value, ...marks] of [["$5 a\nb $"], ["a\nb", code]] as const) {
+    const [first, second] = value.split("\n") as [string, string];
+    const read = roundTrip([para(text(value, ...marks))], "tableCell");
+    expect(read).toEqual(lines(text(first, ...marks), text(second, ...marks)));
+    expect(read![0]!.content).toHaveLength(3);
+  }
+});
+
+it("keeps the backtick of a picture apart from code in the next cell", () => {
+  for (const width of [null, 300])
+    for (const attrs of [{ alt: "`" }, { title: "`" }, { src: "a`.png" }]) {
+      const picture = image({ ...attrs, ...(width ? { width } : {}) });
+      const doc = table([picture]);
+      const code = para(text("b", { type: "code" }));
+      doc.content![0]!.content![1]!.content![1]!.content = [code];
+      expect(parseDocumentBody(serializeDocumentBody(doc))).toEqual(doc);
+    }
 });
 
 it("reads an <img> tag in a cell as a picture", () => {

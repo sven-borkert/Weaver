@@ -8,6 +8,7 @@ import {
   type TokensList,
 } from "marked";
 import { withoutEnd } from "../documents/textEnds";
+import { isInTagText } from "./addresses";
 import {
   BLOCK_RULES,
   INLINE_RULES,
@@ -21,6 +22,7 @@ import {
   continuesParagraph,
   EMPTY_PARAGRAPH_RE,
   itemParagraph,
+  PICTURE_START_RE,
   readBullets,
 } from "./listItems";
 import { MARK_TAGS, matchUnderline } from "./markSigns";
@@ -56,9 +58,12 @@ function noLinks(): Links {
   return Object.create(null) as Links;
 }
 
-// `[build]: failed` has the form of a definition, so only a target that looks like one counts.
+// `[build]: failed` has the form of a definition, so a mere `[build]` links only to such a target.
 const LINK_TARGET_RE =
-  /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.|#|\.{0,2}\/)|\.[a-z][a-z\d]{1,4}(?:#.*)?$/i;
+  /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|tel:|www\.|#|\.{0,2}\/)|\.(?:[a-z][a-z\d]{1,4}|markdown)(?:[?#].*)?$/i;
+/** `[text][label]` or `[label][]`, which can only be a link. */
+const NAMED_LABEL_RE =
+  /\]\[((?:\\[^]|[^[\]\\]){1,999})\]|\[((?:\\[^]|[^[\]\\]){1,999})\]\[\]/g;
 const MAX_NARROWING_ROUNDS = 3;
 
 const LABEL_RE = /\[((?:\\[\s\S]|[^[\]\\]){1,999})\]/g;
@@ -84,24 +89,37 @@ function reachOf({ scanned }: Run): number {
   return scanned < 60_000_000 ? 500 : 50;
 }
 
+const tagOf = (label: string): string =>
+  label.replace(/\s+/g, " ").toLowerCase();
+
 /** The links `text` can use; marked goes through all of them for every piece of text. */
 function linksFor(text: string, { links }: Run): Links {
   const found = noLinks();
   for (const [, label] of text.matchAll(LABEL_RE)) {
-    const tag = label!.replace(/\s+/g, " ").toLowerCase();
+    const tag = tagOf(label!);
     const link = links[tag];
     if (link) found[tag] = link;
   }
   return found;
 }
 
+const inParentheses = (content: string) => String.raw`\((?:${content})*\)`;
+const TARGET_PART = String.raw`\\[^ \t\n]|[^\\() \t\n]`;
+const NESTED = inParentheses(`${TARGET_PART}|${inParentheses(TARGET_PART)}`);
+const TITLE =
+  String.raw`"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|` +
+  inParentheses(String.raw`\\[^]|[^\\()]`);
+/** What stands behind the text of a link; parentheses may nest twice in its target. */
+const LINK_END =
+  String.raw`\(\s{0,99}(?:<(?:\\.|[^<>\\\n])+>|(?![\s<])(?:${TARGET_PART}|${NESTED})*)` +
+  String.raw`(?:\s+(?:${TITLE}))?\s*\)`;
 const COVERED_RE = new RegExp(
   [
     "\\\\[\\p{P}\\p{S}]",
     "(?<ticks>`+)",
-    // A link with its target, in which parentheses may nest once.
-    "\\[(?:\\\\[^]|[^[\\]`\\\\]|(?<label>`+)[^`]+\\k<label>(?!`))*\\]" +
-      "\\((?:\\\\[^]|[^\\\\()]|\\((?:\\\\[^]|[^\\\\()])*\\))*\\)",
+    "\\[(?:\\\\[^]|[^[\\]`\\\\]|\\[(?:\\\\[^]|[^[\\]\\\\])*\\]|" +
+      "(?<label>`+)[^`]+\\k<label>(?!`))*\\]" +
+      LINK_END,
     // Not every `<` opens a tag: `**<5** and >3`.
     "<(?=[a-z/!?])[^<>]*>",
   ].join("|"),
@@ -222,7 +240,8 @@ const SPACES_RE = /[ \t\n]*/y;
 const isEmptyLink = (token: Tokens.Link | Tokens.Image) =>
   token.type === "link" &&
   (token.tokens ?? []).every(
-    ({ type, raw }) => type === "br" || type === "inlineMath" || !raw.trim(),
+    ({ type, raw }) =>
+      type === "br" || type === "inlineMath" || !decodeText(raw).trim(),
   );
 
 class DocumentTokenizer extends Tokenizer {
@@ -264,10 +283,15 @@ class DocumentTokenizer extends Tokenizer {
       .some((item) => BLANK_END_RE.test(item.raw));
     const items = bullets.map((item): Tokens.ListItem => {
       this.lexer.state.top = false;
-      const tokens: Token[] = item.text.startsWith("\n")
-        ? [itemParagraph() as Token]
-        : [];
-      this.lexer.blockTokens(item.text, tokens);
+      const tokens: Token[] = [];
+      const text = item.text.replace(/^\n/, "");
+      this.lexer.blockTokens(text, tokens);
+      const isText =
+        /^(?:text|paragraph)$/.test(tokens[0]?.type ?? "") &&
+        !PICTURE_START_RE.test(text);
+      // Below an empty first line, only text is the paragraph the item starts with.
+      if (text !== item.text && !isText)
+        tokens.unshift(itemParagraph() as Token);
       loose ||= tokens.some(
         ({ type, raw }) => type === "space" && BLANK_LINE_RE.test(raw),
       );
@@ -421,26 +445,26 @@ class DocumentTokenizer extends Tokenizer {
   }
 
   override reflink(src: string, links: Links) {
-    const bracket: Tokens.Text = { type: "text", raw: "[", text: "[" };
+    const sign = src.slice(0, 1);
+    const text: Tokens.Text = { type: "text", raw: sign, text: sign };
     // A definition line that stayed visible must not turn its own label into a link.
-    if (this.document.startsLine && this.rules.block.def.test(src))
-      return bracket;
-    const { used } = this.document.run;
+    if (this.document.startsLine && this.rules.block.def.test(src)) return text;
+    let label = "";
     const recorded = new Proxy(links, {
-      get(target, label) {
-        const link = target[label as string];
-        if (link) used.add(label as string);
-        return link;
-      },
+      get: (target, name) => target[(label = name as string)],
     });
-    let text: Tokens.Text | undefined;
+    let isReference = false;
     const token = this.readLink(src, () => {
       const read = super.reflink(src, recorded);
-      if (read?.type !== "text") return read;
-      text = read;
-      return undefined;
+      isReference = !!read;
+      if (!read || read.type === "text") return undefined;
+      const isNamed = read.raw.includes("][");
+      if (!isNamed && !LINK_TARGET_RE.test(links[label]!.href ?? ""))
+        return undefined;
+      this.document.run.used.add(label);
+      return read;
     });
-    return token ?? text;
+    return token ?? (isReference ? text : undefined);
   }
 
   /** The link or picture `read` finds, unless the text cannot hold it. */
@@ -714,7 +738,9 @@ class DocumentLexer extends Lexer {
           codeSpan(rest, at) ??
           (at + 1 < visibleEnd ? tools.br(rest) : undefined) ??
           tools.autolink(rest) ??
-          (this.state.inLink ? undefined : tools.url(rest)));
+          (this.state.inLink || isInTagText(source, at)
+            ? undefined
+            : tools.url(rest)));
       // An address is read up to the next space before what is no part of it is cut off.
       if (/^(?:link|image)$/.test(token?.type ?? "") && !rest.startsWith("<"))
         run.scanned += Math.max(0, nextSpace(at) - at - token!.raw.length);
@@ -785,10 +811,17 @@ function linkDefinitions(markdown: string, defaults: MarkedOptions): Links {
   const options = { ...defaults, extensions: null };
   const lexer = new DocumentLexer(options, { blocksOnly: true });
   lexer.lex(markdown);
-  for (const [label, link] of Object.entries(lexer.tokens.links))
+  const named = new Set(
+    [...markdown.matchAll(NAMED_LABEL_RE)].map(([, full, short]) =>
+      tagOf(full ?? short!),
+    ),
+  );
+  for (const [label, link] of Object.entries(lexer.tokens.links)) {
     // Footnotes (`[^1]: note`) share the form but are no links.
-    if (!label.startsWith("^") && LINK_TARGET_RE.test(link.href ?? ""))
+    if (label.startsWith("^")) continue;
+    if (named.has(label) || LINK_TARGET_RE.test(link.href ?? ""))
       links[label] = link;
+  }
   return links;
 }
 
