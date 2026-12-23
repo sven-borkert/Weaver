@@ -260,6 +260,8 @@ project's queue from the mutation variables.
 
 - `expireWikiRunLeases` (in `reapWikiRuns`, so it runs from `system.reconcile` too) requeues a lost run at most twice; only ingest checks for remaining input items, so lint, classify apply and revert (no items) restart as they are, and at the limit fail `LEASE_LOST` (a lint failure counts toward the pause). An input live through two lost leases (`lostLeases`, not `attempts`, which counts Process presses) fails `QUARANTINED`.
 - `reconcileReservedOperations` runs before each attempt: only a trusted commit with this agent's trailer and the reserved hash counts as committed; anything else under the id is failed and reported.
+- An ended run keeps no `reserved` row: `settleEndedWikiRuns` (end of `reapWikiRuns`), `startRevert` and the revert itself call
+  `settleWikiRunOperations`, which runs the reconciliation of the run's kind; ledger settles are conditional on `reserved`.
 - `destructivePausedAt` refuses Process, stops a new run at lease and clears in the tick once the sum falls. Pause and spend alert reach Owners through `wikiAlertSourceSql`, a personal bell row whose revision changes per incident.
 
 ## Revert and the Runs tab

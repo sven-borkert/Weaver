@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@weaver/db/client";
+import { summarizeError } from "../diagnostics/errorSummary";
 import { emitDiagnostic } from "../diagnostics/writer";
 import { CoreError } from "../errors";
 import { requestKnowledgeJob } from "../jobs/queue";
@@ -35,6 +36,7 @@ import {
   WIKI_RUN_HEARTBEAT_MS,
   type LeasedWikiRun,
 } from "./wikiRuns";
+import { reconcileReservedOperations } from "./wikiRunStart";
 
 const HISTORY_WALK_LIMIT = 500;
 const TERMINAL = ["succeeded", "stopped", "failed", "cancelled"] as const;
@@ -62,6 +64,12 @@ export async function startRevert(
   await assertProjectRole(db, input.projectId, actor, "Editor", {
     capability: "content:write",
   });
+  if (
+    await db.wikiRun.count({
+      where: { id: input.runId, projectId: input.projectId },
+    })
+  )
+    await settleWikiRunOperations(db, input.runId);
   let created: string;
   try {
     created = await db.$transaction(async (tx) => {
@@ -292,7 +300,7 @@ async function applyRevertWrite(
 /** Runs before any new decision, so a crashed revert never writes a page twice. */
 async function reconcileReservedRevertOperations(
   db: PrismaClient,
-  lease: LeasedWikiRun,
+  lease: Pick<LeasedWikiRun, "id" | "projectId">,
 ): Promise<void> {
   const reserved = await db.wikiRunOperation.findMany({
     where: { runId: lease.id, status: "reserved" },
@@ -314,8 +322,8 @@ async function reconcileReservedRevertOperations(
         matchesRecoveryIdentity(entry, {
           wikiRevertRequestHash: operation.requestHash,
         });
-      await db.wikiRunOperation.update({
-        where: { runId_n: { runId: lease.id, n: operation.n } },
+      await db.wikiRunOperation.updateMany({
+        where: { runId: lease.id, n: operation.n, status: "reserved" },
         data: verified
           ? {
               status: "committed",
@@ -326,6 +334,46 @@ async function reconcileReservedRevertOperations(
       });
     }
   });
+}
+
+/**
+ * Settles the reserved entries of an ended run against Git. An ended run fails its fence under the
+ * project lock, so what the lock shows is final; safe to repeat and to run beside a live worker.
+ */
+export async function settleWikiRunOperations(
+  db: PrismaClient,
+  runId: string,
+): Promise<void> {
+  const run = await db.wikiRun.findFirst({
+    where: { id: runId, status: { in: [...TERMINAL] } },
+    select: { id: true, projectId: true, agentId: true, kind: true },
+  });
+  if (!run) return;
+  if (run.kind === "revert") await reconcileReservedRevertOperations(db, run);
+  else await reconcileReservedOperations(db, run);
+}
+
+/** Every way a run ends leads here, also an end that no process survived to follow up. */
+export async function settleEndedWikiRuns(db: PrismaClient): Promise<void> {
+  const open = await db.wikiRunOperation.findMany({
+    where: { status: "reserved", run: { status: { in: [...TERMINAL] } } },
+    distinct: ["runId"],
+    select: { runId: true, run: { select: { projectId: true } } },
+  });
+  for (const { runId, run } of open) {
+    try {
+      await settleWikiRunOperations(db, runId);
+    } catch (error) {
+      emitDiagnostic({
+        event: "wiki.run.failed",
+        severity: "warn",
+        message: "open wiki operations could not be settled",
+        outcome: "error",
+        projectId: run.projectId,
+        details: { runId, error: summarizeError(error) },
+      });
+    }
+  }
 }
 
 type PagePlan = {
@@ -442,6 +490,7 @@ async function runRevert(
   };
   await assertProjectRole(db, lease.projectId, actor, "Editor");
   await reconcileReservedRevertOperations(db, lease);
+  await settleWikiRunOperations(db, source.id);
   const operations = await db.wikiRunOperation.findMany({
     where: { runId: source.id, status: "committed" },
     orderBy: { n: "asc" },

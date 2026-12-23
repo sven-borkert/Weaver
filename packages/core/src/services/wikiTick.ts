@@ -11,6 +11,7 @@ import { retireWikiIngestionFile } from "./ingestion";
 import { claimDueLintRuns } from "./wikiLint";
 import { classifyRunsToDispatch, reapClassifyRuns } from "./wikiClassify";
 import { prepareRunItems } from "./wikiPrepare";
+import { settleEndedWikiRuns } from "./wikiRevert";
 import {
   emitRunEnded,
   endRun,
@@ -348,6 +349,7 @@ export async function reapWikiRuns(
         }
       }
   }
+  await settleEndedWikiRuns(db);
   return { cancelled, timedOut: overdue.length };
 }
 

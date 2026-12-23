@@ -187,8 +187,8 @@ export async function reconcileReservedOperations(
           details: { runId: lease.id, n: operation.n },
         });
       if (!found) {
-        await db.wikiRunOperation.update({
-          where: { runId_n: { runId: lease.id, n: operation.n } },
+        await db.wikiRunOperation.updateMany({
+          where: { runId: lease.id, n: operation.n, status: "reserved" },
           data: { status: "failed" },
         });
         counts.failed += 1;
@@ -203,8 +203,8 @@ export async function reconcileReservedOperations(
               lease.projectId,
               found.documentId,
             );
-      await db.wikiRunOperation.update({
-        where: { runId_n: { runId: lease.id, n: operation.n } },
+      await db.wikiRunOperation.updateMany({
+        where: { runId: lease.id, n: operation.n, status: "reserved" },
         data: {
           status: "committed",
           commitSha: found.commitSha,

@@ -12,6 +12,7 @@ import {
   startRevert,
 } from "@weaver/core/services/wikiRevert";
 import { rollingDestructiveChars } from "@weaver/core/services/wikiRunSession";
+import { reapWikiRuns } from "@weaver/core/services/wikiTick";
 import { getRun, listRuns } from "@weaver/core/services/wikiRunViews";
 import {
   cancelRun,
@@ -503,6 +504,70 @@ describe("wiki revert", () => {
           where: { runId_n: { runId: started.runId, n: 1 } },
         }),
       ).toMatchObject({ status: "failed", commitSha: null });
+    }, 60_000);
+  });
+
+  describe("entries left open by a lost worker", () => {
+    /** As if the worker stopped between the commit and the ledger update. */
+    const reopen = (p: WikiProject, runId: string) =>
+      p.db.wikiRunOperation.updateMany({
+        where: { runId },
+        data: { status: "reserved", commitSha: null, committedAt: null },
+      });
+    const ledger = (p: WikiProject, runId: string) =>
+      p.db.wikiRunOperation.findMany({
+        where: { runId },
+        orderBy: { n: "asc" },
+        select: { status: true, commitSha: true },
+      });
+
+    it("settles them when the run is closed for good", async () => {
+      const p = await wikiProject();
+      const run = await startedRun(p);
+      await run.call("read_input", { id: run.items[0]!.id });
+      const page = await run.call("wiki_create_page", created);
+      await reopen(p, run.lease.id);
+      await p.db.wikiRunOperation.create({
+        data: {
+          runId: run.lease.id,
+          n: 9,
+          toolName: "wiki_patch_page",
+          requestHash: "d".repeat(64),
+          operationId: `wiki-run:${run.lease.id}:0009`,
+          documentId: page.documentId,
+        },
+      });
+      await reapWikiRuns(p.db, { hasActiveRunJob: async () => true });
+      expect((await ledger(p, run.lease.id)).map((op) => op.status)).toEqual([
+        "reserved",
+        "reserved",
+      ]);
+
+      await p.db.wikiRun.update({
+        where: { id: run.lease.id },
+        data: { attempts: 3, leaseExpiresAt: new Date(Date.now() - 1_000) },
+      });
+      await reapWikiRuns(p.db, { hasActiveRunJob: async () => true });
+
+      expect(
+        await p.db.wikiRun.findUnique({ where: { id: run.lease.id } }),
+      ).toMatchObject({ status: "failed", errorCode: "LEASE_LOST" });
+      expect(await ledger(p, run.lease.id)).toEqual([
+        { status: "committed", commitSha: page.commitSha },
+        { status: "failed", commitSha: null },
+      ]);
+    }, 60_000);
+
+    it("settles them before reverting a run that was closed earlier", async () => {
+      const p = await wikiProject();
+      const r = await finishedRun(p);
+      await reopen(p, r.lease.id);
+      const done = await revert(p, r.lease.id);
+      expect(done.report).toEqual({
+        restored: [r.human.id],
+        deleted: [r.page.documentId],
+        skipped: [],
+      });
     }, 60_000);
   });
 
