@@ -1,15 +1,15 @@
 import { parseDocumentFile, parseTitleHeading } from "./frontmatter";
 import type { DocumentReview } from "./review";
+import { withLineFeeds } from "./text";
 import { cutWhole } from "./textEnds";
 
 const TITLE_MAX = 200;
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n(?:\r?\n)?/;
-
-const WEAVER_HEADER_RE = /^<!-- weaver\r?\n[\s\S]*?-->\r?\n(?:\r?\n)?/;
-const LEADING_LINE_RE = /^(?:\r?\n)*([^\r\n]*)(?:\r?\n|$)(?:\r?\n)?/;
+const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n\n?/;
+const WEAVER_HEADER_RE = /^<!-- weaver\n[\s\S]*?-->\n\n?/;
+const LEADING_LINE_RE = /^[\r\n]*([^\r\n]*)(?:\r\n?|\n|$)(?:\r\n?|\n)?/;
 
 function yamlTitle(block: string): string | null {
-  for (const line of block.split(/\r?\n/)) {
+  for (const line of block.split("\n")) {
     if (!line.startsWith("title:")) continue;
     const raw = line.slice("title:".length).trim();
     if (raw.startsWith('"')) {
@@ -31,10 +31,11 @@ function yamlTitle(block: string): string | null {
  *  (only `title` is read) or Weaver comment header is removed; a leading
  *  `# ` heading becomes the title and leaves the body, unless the YAML names
  *  a different title — Weaver writes the title as that heading. */
-export function splitImportHeader(text: string): {
+export function splitImportHeader(source: string): {
   title: string | null;
   body: string;
 } {
+  const text = withLineFeeds(source);
   let title: string | null = null;
   let body = text;
   const yaml = FRONTMATTER_RE.exec(text);
@@ -85,8 +86,7 @@ export function importTitle(text: string, fileName: string): string {
 /** The review block of an imported Weaver document file, or null. */
 export function importedReview(text: string): DocumentReview | null {
   try {
-    return parseDocumentFile(text.replace(/\r\n/g, "\n"), "markdown").meta
-      .review;
+    return parseDocumentFile(withLineFeeds(text), "markdown").meta.review;
   } catch {
     return null;
   }
@@ -94,8 +94,7 @@ export function importedReview(text: string): DocumentReview | null {
 
 export function importedAppearance(text: string) {
   try {
-    return parseDocumentFile(text.replace(/\r\n/g, "\n"), "markdown").meta
-      .appearance;
+    return parseDocumentFile(withLineFeeds(text), "markdown").meta.appearance;
   } catch {
     return undefined;
   }

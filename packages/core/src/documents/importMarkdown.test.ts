@@ -17,6 +17,23 @@ describe("splitImportHeader", () => {
     });
   });
 
+  // Old Mac files, and files whose line ends a tool converted twice.
+  it.each(["\r", "\r\r\n"])("reads lines that end with %j", (end) => {
+    const lines = [
+      "---",
+      "title: Runbook",
+      "---",
+      "# Runbook",
+      "First",
+      "Last",
+    ];
+    expect(splitImportHeader(lines.join(end))).toMatchObject({
+      title: "Runbook",
+      body: expect.stringMatching(/^First\n+Last$/) as string,
+    });
+    expect(splitImportHeader(`First${end}Last`).title).toBeNull();
+  });
+
   it("takes a leading # heading as the title and removes it from the body", () => {
     expect(splitImportHeader("\n# Hi *there*\n\nBody\n")).toEqual({
       title: "Hi *there*",
@@ -151,6 +168,11 @@ describe("withoutTitleHeading", () => {
       "Body",
     );
     expect(withoutTitleHeading("# Plan", "Plan")).toBe("");
+  });
+
+  it("reads a first line that ends with a carriage return", () => {
+    expect(withoutTitleHeading("# Runbook\rText\r", "Runbook")).toBe("Text\r");
+    expect(withoutTitleHeading("Text\rmore", "Runbook")).toBe("Text\rmore");
   });
 
   it("keeps any other opening", () => {

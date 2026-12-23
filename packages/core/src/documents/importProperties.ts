@@ -4,6 +4,7 @@ import {
 } from "../wiki/properties";
 import { parseDocumentFile } from "./frontmatter";
 import type { DocumentKind } from "./kinds";
+import { withLineFeeds } from "./text";
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 
@@ -96,7 +97,7 @@ export function importedProperties(
   text: string,
   kind: DocumentKind = "markdown",
 ): WikiPagePropertiesInput | undefined {
-  const normalized = text.replace(/\r\n/g, "\n");
+  const normalized = withLineFeeds(text);
   const yaml = kind === "markdown" ? FRONTMATTER_RE.exec(normalized) : null;
   if (yaml) {
     const fields = yamlFields(yaml[1]!);

@@ -7,9 +7,13 @@ export const MAX_DOCUMENT_TEXT_CHARS = MAX_MARKDOWN_CHARS;
 // Everything in C0/C1 except tab, LF and CR.
 const CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/;
 
+/** `text` with every line end as `\n`, also the lone `\r` of old Mac files. */
+export const withLineFeeds = (text: string): string =>
+  text.replace(/\r\n?/g, "\n");
+
 /** LF line endings; a nonempty text ends with exactly the newline it had or one added. */
 export function normalizeDocumentText(text: string): string {
-  const lf = text.replace(/\r\n?/g, "\n");
+  const lf = withLineFeeds(text);
   return lf.length === 0 || lf.endsWith("\n") ? lf : `${lf}\n`;
 }
 
