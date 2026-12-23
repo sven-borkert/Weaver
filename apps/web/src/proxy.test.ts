@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { proxy, config } from "./proxy";
 
 it("enforces a fresh script nonce and passes it to rendering", () => {
@@ -40,4 +40,19 @@ it("stamps request paths and covers every workspace and authentication route", (
       response.headers.get("x-middleware-request-x-weaver-request-path"),
     ).toBe(`${path}?test=1`);
   }
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+// Next builds request.url from HOSTNAME, which the web image sets to 0.0.0.0.
+it("names the public address of the app as the report endpoint", () => {
+  const request = () => new NextRequest("http://0.0.0.0:3000/login");
+  vi.stubEnv("AUTH_URL", "https://weaver.example/weaver");
+  expect(proxy(request()).headers.get("reporting-endpoints")).toBe(
+    'csp="https://weaver.example/api/csp-report"',
+  );
+  vi.stubEnv("AUTH_URL", "");
+  expect(proxy(request()).headers.get("reporting-endpoints")).toBe(
+    'csp="http://0.0.0.0:3000/api/csp-report"',
+  );
 });

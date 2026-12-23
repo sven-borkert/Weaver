@@ -21,7 +21,8 @@ export function proxy(request: NextRequest) {
   response.headers.set("Content-Security-Policy", policy);
   response.headers.set(
     "Reporting-Endpoints",
-    `csp="${new URL(reportUrl, request.url).href}"`,
+    // request.url carries the listen address, which browsers cannot reach.
+    `csp="${new URL(reportUrl, process.env.AUTH_URL || request.url).href}"`,
   );
   return response;
 }
