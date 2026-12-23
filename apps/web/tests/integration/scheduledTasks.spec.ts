@@ -2149,7 +2149,11 @@ describe("scheduled task runner", () => {
         await repo.writeFileAtomic(file, text);
       await repo.commitAll(
         "create: report",
-        { name: "Owner", email: "owner@test.local" },
+        {
+          name: "Owner",
+          email: "owner@test.local",
+          userId: "11111111-1111-4111-8111-111111111111",
+        },
         { operationId: `task-run:${runId}`, runId },
       );
     });
