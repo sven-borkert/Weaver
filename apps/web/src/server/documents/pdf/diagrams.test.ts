@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import type { Mermaid } from "mermaid";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseDocumentBody } from "@weaver/core/editor/markdown";
@@ -8,7 +9,7 @@ import { buildDocumentPrintHtml } from "./html";
 
 // Real Mermaid in real Chromium; skipped where no browser is installed.
 const executablePath =
-  process.env.WEAVER_CHROMIUM_PATH || chromium.executablePath();
+  process.env.WEAVER_CHROMIUM_PATH ?? chromium.executablePath();
 
 /** A4 minus the 20 mm margins, in CSS pixels. */
 const PAGE_WIDTH = 642;
@@ -107,12 +108,14 @@ describe.skipIf(!existsSync(executablePath))("Mermaid diagrams", () => {
 
   const inPage = (source: string) =>
     withPage(async (page) => {
-      await page.setContent("<style>body{margin:0}img{max-width:100%;height:auto}</style>");
+      await page.setContent(
+        "<style>body{margin:0}img{max-width:100%;height:auto}</style>",
+      );
       await page.addScriptTag({ content: mermaidScript });
       await page.addScriptTag({ content: pageScript });
       await page.evaluate(async (diagram) => {
         const { mermaid, standaloneSvg } = globalThis as unknown as {
-          mermaid: typeof import("mermaid").default;
+          mermaid: Mermaid;
           standaloneSvg: (svg: string) => string;
         };
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
