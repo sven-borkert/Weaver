@@ -422,8 +422,8 @@ id>` for an image of a prepared OneNote notebook (`read_onenote` renders page
   A tag line never interrupts the paragraph above it; inside a list item, where
   marked reads text line by line, it starts that claimed block. `liftInlineImages`
   then turns marked text into image nodes and lifts them only where the existing
-  rule for Markdown images succeeds; everywhere else (a heading, a table cell or
-  header, the start of a list or task item) the node goes back to the literal
+  rule for Markdown images succeeds; everywhere else (a heading, the start of a
+  list or task item) the node goes back to the literal
   text, marks included, that the parser produced before tags were read. Neither
   marker may leave `parseDocumentBody` (`imageTag.test.ts` checks a corpus), and
   the raw `MarkdownManager` output still carries them: parse only through
@@ -447,6 +447,13 @@ id>` for an image of a prepared OneNote notebook (`read_onenote` renders page
   as literal text, while a browser parse (source view, assistant text, import
   preview) runs standard tags through the schema's DOM rules, where an `<img
 src>` can become an image without width and unknown attributes are dropped.
+- A link around a picture is its `href` attr (`editor/imageLink.ts`), because a block
+  cannot carry the link mark: `MarkdownLink` and `withTagImages` move it there and it is
+  written as `[![alt](src)](href)`. A link title shows only where the picture has no
+  title of its own. Every renderer passes `href` through `imageLink`, which follows
+  the rule for text links; readers and PDFs get an `<a>`, the editor offers "Open
+  link" and "Remove link". Code that checks or rewrites link marks must treat this
+  attr the same way (`agentMarkdown.ts`, `link-base-path.ts`).
 - The width is applied as the `width` attribute in the editor NodeView, the
   reader (`DocumentImageMapping`) and the PDF (`pdf/html.ts`); the stylesheets
   keep `max-width: 100%; height: auto`, so it never overflows the column. Code
@@ -569,7 +576,13 @@ src>` can become an image without width and unknown attributes are dropped.
   blocks are joined by `hardBreak`, rendered as `<br>`; the `HtmlLineBreak`
   inline tokenizer turns `<br>` back into a `hardBreak` on the server exactly
   like the browser DOM path (literal `<br>` typed as text is entity-encoded
-  and survives). Merged table cells (colspan/rowspan > 1) are clamped to 1
+  and survives). Pictures (also as an `<img>` tag) stay in a cell as inline Markdown.
+  Math plots, diagrams and rules have no form there and are listed in
+  `OUTSIDE_TABLE_CELLS` (`editor/tableCells.ts`): the validator refuses them, the
+  toolbar disables them, `table-cell-guard.ts` refuses them on paste and drop, a rule
+  pasted with a table is left out and `---` typed in a cell stays text. A new childless
+  block needs an inline form in `inlineRuns` or an entry in that list;
+  `tableCells.test.ts` checks every one. Merged table cells (colspan/rowspan > 1) are clamped to 1
   while parsing pasted HTML (`UnmergedTableCell`/`UnmergedTableHeader`;
   `fixTables` pads the rows), rejected by `validateDocumentContent` as a
   backstop, and the editor offers no merge/split actions. Callout markers

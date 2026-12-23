@@ -230,11 +230,6 @@ describe("image width in Markdown", () => {
       type: "listItem",
       content,
     });
-    const row = (type: string, ...cells: string[]): JSONContent => ({
-      type: "tableRow",
-      content: cells.map((cell) => ({ type, content: [text(cell)] })),
-    });
-
     // Each expected tree is what the parser produced before tags were recognised.
     it.each([
       [
@@ -256,29 +251,6 @@ describe("image width in Markdown", () => {
             type: "heading",
             attrs: { level: 2 },
             content: [{ type: "text", text: tag }],
-          },
-        ],
-      ],
-      [
-        "a table cell",
-        `| a | b |\n| --- | --- |\n| ${tag} | text ${tag} |\n`,
-        [
-          {
-            type: "table",
-            content: [
-              row("tableHeader", "a", "b"),
-              row("tableCell", tag, `text ${tag}`),
-            ],
-          },
-        ],
-      ],
-      [
-        "a table header",
-        `| ${tag} | b |\n| --- | --- |\n| 1 | 2 |\n`,
-        [
-          {
-            type: "table",
-            content: [row("tableHeader", tag, "b"), row("tableCell", "1", "2")],
           },
         ],
       ],
@@ -376,15 +348,6 @@ describe("image width in Markdown", () => {
       const again = serializeDocumentBody(json);
       expect(parseDocumentBody(again)).toEqual(json);
       expect(serializeDocumentBody(parseDocumentBody(again))).toBe(again);
-    });
-
-    it("keeps a cell's Markdown image handling when a tag sits beside it", () => {
-      const cell = parseDocumentBody(`| a |\n| --- |\n| ![m](m.png) ${tag} |\n`)
-        .content![0]!.content![1]!.content![0]!;
-      expect(cell.content).toEqual([
-        { type: "image", attrs: { src: "m.png", title: null, alt: "m" } },
-        text(tag),
-      ]);
     });
 
     it("still reads the tag after a list item's first paragraph", () => {
@@ -691,19 +654,6 @@ describe("tags that are not images keep the old parse", () => {
     );
   });
 
-  it("keeps a link around a tag in a table cell", () => {
-    const json = parseDocumentBody(
-      `| a |\n| --- |\n| [${sized}](http://x.y) |\n`,
-    );
-    const link = { type: "link", attrs: { href: "http://x.y", title: null } };
-    expect(json.content![0]!.content![1]!.content![0]!.content).toEqual([
-      para(text(sized, link)),
-    ]);
-    expect(serializeDocumentBody(json)).toBe(
-      `\n| a                                              |\n| ---------------------------------------------- |\n| [${escaped}](http://x.y) |\n`,
-    );
-  });
-
   it("keeps bold around a tag that starts a list item", () => {
     const json = parseDocumentBody(`- **${sized}**\n`);
     expect(json.content![0]!.content![0]!.content).toEqual([
@@ -808,11 +758,21 @@ describe("validateDocumentContent image width", () => {
 describe("image width from pasted HTML", () => {
   const rule = getSchema(documentExtensions()).nodes.image!.spec.parseDOM![0]!;
   // The parse rules only read attributes, so a stub element stands in for a DOM.
-  const attrs = (values: Record<string, string>) =>
+  const attrs = (values: Record<string, string>, link?: string) =>
     rule.getAttrs!({
       getAttribute: (name: string) => values[name] ?? null,
       hasAttribute: (name: string) => name in values,
+      closest: () => (link === undefined ? null : { getAttribute: () => link }),
     } as unknown as HTMLElement);
+
+  it("keeps a safe link around a pasted image", () => {
+    const image = { src: "https://example.com/a.png" };
+    expect(attrs(image, "https://example.com")).toEqual({
+      ...image,
+      href: "https://example.com",
+    });
+    expect(attrs(image, "javascript:alert(1)")).toEqual(image);
+  });
 
   it("keeps the width of an image copied from a document", () => {
     expect(

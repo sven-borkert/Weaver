@@ -37,7 +37,7 @@ export const documentRichExtensions = {
 };
 
 export function insertDocumentMermaid(editor: Editor) {
-  if (!editor.isEditable) return;
+  if (!editor.isEditable || editor.isActive("table")) return;
   editor
     .chain()
     .focus()

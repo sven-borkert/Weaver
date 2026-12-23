@@ -76,6 +76,23 @@ describe("buildDocumentPrintHtml", () => {
     expect(page).toContain("Image unavailable: missing.png");
   });
 
+  it("keeps a safe link around a picture, printed or not", () => {
+    const link = '<a href="https://ci.example.com/?a=1&amp;b=2">';
+    const images = new Map([
+      ["a.png", { contentType: "image/png", bytes: new Uint8Array([1]) }],
+    ]);
+    const target = "https://ci.example.com/?a=1&b=2";
+    expect(html(`[![Build](a.png)](${target})\n`, { images })).toContain(
+      `${link}<img src="data:image/png;base64,AQ==" alt="Build"></a>`,
+    );
+    expect(html(`[![Build](b.png)](${target})\n`)).toContain(
+      `${link}<div class="image-missing">Image unavailable: b.png</div></a>`,
+    );
+    expect(html("[![Build](b.png)](javascript:alert)\n")).not.toMatch(
+      /<a |javascript:/,
+    );
+  });
+
   it("inlines a known image as a data URI", () => {
     const page = html("![Diagram](plan.assets/diagram.png)\n", {
       images: new Map([

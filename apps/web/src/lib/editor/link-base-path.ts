@@ -19,8 +19,12 @@ export function withDocumentBasePath(
   const content = node.content?.map((child) =>
     withDocumentBasePath(child, basePath),
   );
+  const imageHref: unknown = node.type === "image" && node.attrs?.href;
   return {
     ...node,
+    ...(typeof imageHref === "string"
+      ? { attrs: { ...node.attrs, href: withBasePath(imageHref, basePath) } }
+      : {}),
     ...(marks ? { marks } : {}),
     ...(content ? { content } : {}),
   };

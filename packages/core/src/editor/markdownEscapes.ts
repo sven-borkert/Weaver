@@ -165,12 +165,21 @@ export function escapeBlockStarts(rendered: string): string {
     .join("\n");
 }
 
+// A line break here would reach the cell as `<br>` in the middle of the picture's Markdown.
+const oneLine = (value: unknown): unknown =>
+  typeof value === "string" ? value.replace(/\s+/g, " ") : value;
+
 function inlineRuns(
   block: JSONContent,
   isInline: (type: string) => boolean,
 ): JSONContent[][] {
   if (block.type === "mathBlock")
     return [[{ type: "inlineMath", attrs: block.attrs }]];
+  if (block.type === "image") {
+    const { alt, title } = block.attrs ?? {};
+    const attrs = { ...block.attrs, alt: oneLine(alt), title: oneLine(title) };
+    return [[{ ...block, attrs }]];
+  }
   if (!block.content) return block.type === "paragraph" ? [[]] : [];
   if (block.content.every((child) => isInline(child.type ?? "")))
     return [block.content];

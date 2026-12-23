@@ -863,7 +863,13 @@ receives the current saved path through its provider so image URLs follow rename
 and moves without recreating the editor. It also resizes: a selected image has
 drag handles and size buttons, and the pixel width is stored in the Markdown
 as an `<img … width="N">` tag, the only HTML the parser reads
-([`imageTag.ts`](../packages/core/src/editor/imageTag.ts)).
+([`imageTag.ts`](../packages/core/src/editor/imageTag.ts)). A link around an
+image is an attribute of it
+([`imageLink.ts`](../packages/core/src/editor/imageLink.ts)).
+Blocks a Markdown table cell cannot hold are listed in
+[`tableCells.ts`](../packages/core/src/editor/tableCells.ts); the server refuses them
+there, and so does the editor on paste and drop
+([`table-cell-guard.ts`](../apps/web/src/lib/editor/table-cell-guard.ts)).
 
 Document-folder review defaults live in Git `.folder.json` metadata
 ([`folderMetadata.ts`](../packages/core/src/documents/folderMetadata.ts)); the

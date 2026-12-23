@@ -13,6 +13,11 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 - Image builds still stop on every production advisory. An advisory that does not affect Weaver can now be excepted with a reason and an end date in `scripts/audit-exceptions.json`.
 
+### Fixed
+
+- Saving a document no longer deletes pictures in table cells. Diagrams and horizontal rules, which a Markdown table cell cannot hold, are refused there instead of disappearing.
+- A picture inside a link, such as a badge, keeps its link.
+
 ## [0.1.256] - 2026-12-16
 
 ### Security

@@ -32,6 +32,7 @@ import {
   validateDocumentContent,
 } from "@weaver/core/editor/markdown";
 import { parsePlotSpec } from "@weaver/core/editor/plot-spec";
+import { inTableCell } from "@weaver/core/editor/tableCells";
 import { parseDocumentMarkdown } from "~/lib/documents/document-markdown";
 
 export function parseGeneratedMarkdown(schema: Schema, markdown: string): Node {
@@ -138,14 +139,6 @@ function insertInline(
     }
   }
   return null;
-}
-
-function inTableCell($pos: ResolvedPos, depth = $pos.depth): boolean {
-  for (; depth > 0; depth--) {
-    const type = $pos.node(depth).type.name;
-    if (type === "tableCell" || type === "tableHeader") return true;
-  }
-  return false;
 }
 
 function insertBlocks(

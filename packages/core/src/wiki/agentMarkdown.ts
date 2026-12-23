@@ -129,17 +129,21 @@ function demote(
     return parent === "doc" ? [{ type: "paragraph", content: text }] : text;
   }
   const next: JSONContent = { ...node };
+  const allowed = (href: string): boolean => {
+    if (!NEAR_MISS_RE.test(href)) return true;
+    const tracked = TRACKED_RE.exec(href);
+    if (tracked && verified.has(`${tracked[1]}:${tracked[2]}`)) return true;
+    report(href);
+    return false;
+  };
   if (node.marks) {
-    next.marks = node.marks.filter((mark) => {
-      const href = mark.type === "link" ? String(mark.attrs?.href) : "";
-      if (!NEAR_MISS_RE.test(href)) return true;
-      const tracked = TRACKED_RE.exec(href);
-      if (tracked && verified.has(`${tracked[1]}:${tracked[2]}`)) return true;
-      report(href);
-      return false;
-    });
+    next.marks = node.marks.filter((mark) =>
+      allowed(mark.type === "link" ? String(mark.attrs?.href) : ""),
+    );
     if (next.marks.length === 0) delete next.marks;
   }
+  if (node.type === "image" && !allowed(String(node.attrs?.href ?? "")))
+    next.attrs = { ...node.attrs, href: null };
   if (node.content)
     next.content = node.content.flatMap((child) =>
       demote(child, node.type ?? "", verified, invalid),
@@ -193,8 +197,9 @@ export function weaverLinkTargets(markdown: string): string[] {
       found.push(
         `weaver://${node.attrs?.targetType === "table" ? "table" : "document"}/${String(node.attrs?.targetId)}`,
       );
-    if (node.type === "image" && NEAR_MISS_RE.test(String(node.attrs?.src)))
-      found.push(String(node.attrs?.src));
+    if (node.type === "image")
+      for (const target of [node.attrs?.src, node.attrs?.href].map(String))
+        if (NEAR_MISS_RE.test(target)) found.push(target);
     for (const mark of node.marks ?? []) {
       const href = mark.type === "link" ? String(mark.attrs?.href) : "";
       if (NEAR_MISS_RE.test(href)) found.push(href);

@@ -3,6 +3,7 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { classifyImageSrc } from "../documents/images";
 import { CANONICAL_UUID_RE } from "../tables/validation";
 import { documentExtensions } from "./extensions";
+import { withImageLink } from "./imageLink";
 import {
   imageWidth,
   parseImageTag,
@@ -17,6 +18,7 @@ import {
   withInlineCodeFences,
 } from "./markdownEscapes";
 import { escapeMathInText, MAX_MATH_CHARS } from "./math";
+import { OUTSIDE_TABLE_CELLS } from "./tableCells";
 
 let schema: ReturnType<typeof getSchema> | undefined;
 
@@ -71,6 +73,7 @@ function validateContentBounds(json: unknown): void {
           classifyImageSrc(attrs.src) === null ||
           (attrs.alt != null && typeof attrs.alt !== "string") ||
           (attrs.title != null && typeof attrs.title !== "string") ||
+          (attrs.href != null && typeof attrs.href !== "string") ||
           (attrs.width != null && imageWidth(attrs.width) === null)
         )
           throw new Error("invalid image attributes");
@@ -87,8 +90,10 @@ function validateContentBounds(json: unknown): void {
         const attrs = object.attrs as Record<string, unknown> | undefined;
         if (typeof attrs?.source !== "string")
           throw new Error("invalid math plot attributes");
-        if (inTableCell)
-          throw new Error("math plots must be outside table cells");
+      }
+      if (inTableCell && typeof object.type === "string") {
+        const refused = OUTSIDE_TABLE_CELLS.get(object.type);
+        if (refused) throw new Error(`${refused} must be outside table cells`);
       }
       const tableCell =
         object.type === "tableCell" || object.type === "tableHeader";
@@ -248,10 +253,12 @@ function withTagImages(paragraph: JSONContent): JSONContent {
     const attrs = isTagText(node) ? parseImageTag(node.text ?? "") : null;
     if (!attrs) return node;
     const { width, ...rest } = attrs;
-    return {
+    const image = {
       type: "image",
       attrs: width === null ? rest : { ...rest, width },
     };
+    const link = node.marks!.find((mark) => mark.type === "link");
+    return withImageLink(image, link?.attrs);
   });
   return { type: "paragraph", content };
 }
@@ -269,14 +276,8 @@ function liftInlineImages(node: JSONContent): JSONContent {
     const content = children.map(withLiteralTags);
     return withLiteralTags({ ...node, content });
   };
-  // A Markdown cell is one line of inline content, so a tag there is text.
-  const cell = node.type === "tableCell" || node.type === "tableHeader";
   const prepared = children.map((child) =>
-    child.type !== "paragraph"
-      ? child
-      : cell
-        ? withLiteralTags(child)
-        : withTagImages(child),
+    child.type === "paragraph" ? withTagImages(child) : child,
   );
   const lifted = prepared.flatMap((child) =>
     child.type === "paragraph" ? splitAroundImages(child) : [child],

@@ -18,6 +18,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { toast } from "sonner";
 import { documentExtensions } from "@weaver/core/editor/extensions";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -29,6 +30,7 @@ import {
 } from "~/lib/documents/use-document-session";
 import type { DocumentSectionNavigation } from "~/lib/documents/section-navigation";
 import { createCrossrefTrigger } from "~/lib/editor/crossref-trigger";
+import { createTableCellGuard } from "~/lib/editor/table-cell-guard";
 import { documentEditingContent } from "~/lib/editor/document-editing-content";
 import { DocumentImage } from "~/lib/editor/document-image";
 import { DocumentSectionAnchors } from "~/lib/editor/document-section-anchors";
@@ -90,6 +92,7 @@ export function DocumentEditor(props: DocumentEditorProps) {
       }),
       DocumentSectionAnchors,
       createCrossrefTrigger(openReference),
+      createTableCellGuard((message) => toast.error(message)),
     ],
     [openReference],
   );

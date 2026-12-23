@@ -4,6 +4,7 @@ import { parseDocumentBody } from "../editor/markdown";
 import {
   preprocessAgentMarkdown,
   type AgentLinkResolver,
+  weaverLinkTargets,
 } from "./agentMarkdown";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
@@ -35,8 +36,9 @@ function weaverTargets(markdown: string): string[] {
   const walk = (node: JSONContent) => {
     if (node.type === "crossref")
       found.push(`weaver://${node.attrs?.targetType}/${node.attrs?.targetId}`);
-    if (node.type === "image" && /weaver:/i.test(String(node.attrs?.src)))
-      found.push(String(node.attrs?.src));
+    if (node.type === "image")
+      for (const target of [node.attrs?.src, node.attrs?.href])
+        if (/weaver:/i.test(String(target))) found.push(String(target));
     for (const mark of node.marks ?? [])
       if (mark.type === "link" && /^\s*weaver:/i.test(String(mark.attrs?.href)))
         found.push(String(mark.attrs?.href));
@@ -198,6 +200,25 @@ describe("preprocessAgentMarkdown", () => {
       expect(result.markdown.trim()).toBe(text);
       expect(result.invalidLinks).toHaveLength(1);
       expect(result.invalidLinks[0]?.reason).toBe("unverified");
+    });
+
+    it("removes an unverified link around a picture and keeps the picture", async () => {
+      const result = await run(
+        `[![pic](a.png)](<weaver://document/${OTHER}>)\n\n[![pic](b.png)](https://example.com)`,
+      );
+      expect(result.markdown).toBe(
+        "![pic](a.png)\n\n[![pic](b.png)](https://example.com)",
+      );
+      expect(result.invalidLinks).toEqual([
+        { target: `weaver://document/${OTHER}`, reason: "unverified" },
+      ]);
+    });
+
+    it("lists a tracked link around a picture among the targets", () => {
+      const target = `weaver://document/${DOC}`;
+      expect(weaverLinkTargets(`[![pic](a.png)](<${target}>)`)).toEqual([
+        target,
+      ]);
     });
 
     it("demotes a known target reached only through a form this pass never checked", async () => {

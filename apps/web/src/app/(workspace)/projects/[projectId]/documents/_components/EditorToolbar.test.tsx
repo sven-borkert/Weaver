@@ -914,6 +914,44 @@ describe("EditorToolbar", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("offers no diagram or math plot inside a table", async () => {
+    const cell = (type: string) => ({
+      type,
+      content: [{ type: "paragraph" }],
+    });
+    const editor = realEditor([
+      {
+        type: "table",
+        content: [{ type: "tableRow", content: [cell("tableHeader")] }],
+      },
+      { type: "paragraph" },
+    ]);
+    const onMermaid = vi.fn();
+    const toolbar = () => (
+      <EditorToolbar
+        projectId="project"
+        editor={editor}
+        disabled={false}
+        crossReferenceOpen={false}
+        onCrossReferenceOpenChange={vi.fn()}
+        onViewSource={vi.fn()}
+        onMermaid={onMermaid}
+      />
+    );
+    editor.commands.setTextSelection(4);
+    await act(() => {
+      tree = create(toolbar());
+    });
+    for (const label of ["Mermaid diagram", "Math plot"])
+      expect(button(label).props.disabled).toBe(true);
+    await act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      tree!.update(toolbar());
+    });
+    for (const label of ["Mermaid diagram", "Math plot"])
+      expect(button(label).props.disabled).toBe(false);
+  });
+
   it.each(["bulletList", "orderedList"])(
     "declines insertion at an empty %s item that would change on save",
     async (type) => {

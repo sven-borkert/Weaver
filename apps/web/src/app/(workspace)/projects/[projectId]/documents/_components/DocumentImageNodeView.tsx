@@ -15,11 +15,14 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { imageLink } from "@weaver/core/editor/imageLink";
 import { imageWidth, MAX_IMAGE_WIDTH } from "@weaver/core/editor/imageTag";
 import { Button } from "~/components/ui/button";
+import { withBasePath } from "~/lib/basePath";
 import { resolveDocumentImageUrl } from "~/lib/documents/image-url";
 import { cn } from "~/lib/utils";
 import { useDocumentEditingDisabled } from "./DocumentEditingContext";
+import { linkedImage } from "./DocumentImageMapping";
 
 const ImageContext = createContext({ projectId: "", documentPath: "" });
 
@@ -82,12 +85,17 @@ export function DocumentImageNodeView({
   }, [resizable]);
   const src = typeof node.attrs.src === "string" ? node.attrs.src : "";
   const stored = imageWidth(node.attrs.width);
+  const link = imageLink(node.attrs.href);
+  const href = link === null ? null : withBasePath(link);
+  // A click selects the picture while editing; readers follow its link.
+  const shown = (image: ReactNode) =>
+    editable ? image : linkedImage(href, image);
 
   const column = () =>
     image.current?.closest("[data-image-column]")?.clientWidth ?? 0;
-  const commit = (width: number | null) => {
+  const commit = (attrs: { width: number | null } | { href: null }) => {
     if (editor && !editor.isDestroyed && editor.isEditable)
-      updateAttributes?.({ width });
+      updateAttributes?.(attrs);
   };
   const dragged = (side: Side, clientX: number) => {
     const { startX, startWidth } = drag.current!;
@@ -125,7 +133,7 @@ export function DocumentImageNodeView({
       const moved = preview !== null || event.clientX !== drag.current.startX;
       const width = dragged(side, event.clientX);
       end(event);
-      if (moved) commit(width);
+      if (moved) commit({ width });
     },
     onPointerCancel: (event: PointerEvent<HTMLButtonElement>) => {
       if (drag.current?.pointerId === event.pointerId) end(event);
@@ -139,13 +147,15 @@ export function DocumentImageNodeView({
   if (!url)
     return (
       <NodeViewWrapper contentEditable={false} data-drag-handle>
-        <span
-          role="img"
-          aria-label="Unavailable image"
-          className="border-line bg-subtle text-text-2 inline-flex rounded border px-2 text-xs"
-        >
-          Image unavailable
-        </span>
+        {shown(
+          <span
+            role="img"
+            aria-label="Unavailable image"
+            className="border-line bg-subtle text-text-2 inline-flex rounded border px-2 text-xs"
+          >
+            Image unavailable
+          </span>,
+        )}
       </NodeViewWrapper>
     );
 
@@ -157,19 +167,23 @@ export function DocumentImageNodeView({
           selected && "ring-brand ring-2",
         )}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element -- User images require authenticated document URLs. */}
-        <img
-          ref={image}
-          src={url}
-          data-weaver-src={src}
-          draggable={false}
-          alt={typeof node.attrs.alt === "string" ? node.attrs.alt : ""}
-          title={
-            typeof node.attrs.title === "string" ? node.attrs.title : undefined
-          }
-          width={stored ?? undefined}
-          style={preview === null ? undefined : { width: preview }}
-        />
+        {shown(
+          // eslint-disable-next-line @next/next/no-img-element -- User images require authenticated document URLs.
+          <img
+            ref={image}
+            src={url}
+            data-weaver-src={src}
+            draggable={false}
+            alt={typeof node.attrs.alt === "string" ? node.attrs.alt : ""}
+            title={
+              typeof node.attrs.title === "string"
+                ? node.attrs.title
+                : undefined
+            }
+            width={stored ?? undefined}
+            style={preview === null ? undefined : { width: preview }}
+          />,
+        )}
         {resizable
           ? SIDES.map((side) => (
               // A button, so the editor leaves its pointer events alone.
@@ -206,7 +220,7 @@ export function DocumentImageNodeView({
                   const width = imageWidth(
                     Math.round((column() * percent) / 100),
                   );
-                  if (width !== null) commit(width);
+                  if (width !== null) commit({ width });
                 }}
               >
                 {percent}%
@@ -218,10 +232,35 @@ export function DocumentImageNodeView({
               size="xs"
               aria-label="Reset image size"
               disabled={stored === null}
-              onClick={() => commit(null)}
+              onClick={() => commit({ width: null })}
             >
               Reset size
             </Button>
+            {href === null ? null : (
+              <div role="group" aria-label="Image link" className="flex gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Open image link"
+                  title={href}
+                  onClick={() =>
+                    window.open(href, "_blank", "noopener,noreferrer")
+                  }
+                >
+                  Open link
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Remove image link"
+                  onClick={() => commit({ href: null })}
+                >
+                  Remove link
+                </Button>
+              </div>
+            )}
           </div>
         ) : null}
       </div>

@@ -492,6 +492,33 @@ describe("renderDocumentContent", () => {
     expect(html).toContain("Bad");
   });
 
+  it("keeps a safe link around a picture, shown or not", async () => {
+    const { createDocumentImageMapping } =
+      await import("~/app/(workspace)/projects/[projectId]/documents/_components/DocumentImageMapping");
+    const image = (src: string, href: string) => ({
+      type: "image",
+      attrs: { src, alt: "Build", title: null, href },
+    });
+    const html = (src: string, href: string) =>
+      renderToStaticMarkup(
+        renderDocumentContent(
+          { type: "doc", content: [image(src, href)] },
+          createDocumentImageMapping(
+            "11111111-1111-4111-8111-111111111111",
+            "guide.md",
+          ),
+          "/weaver",
+        ),
+      );
+    expect(html("a.png", "https://ci.example.com/run")).toMatch(
+      /<a href="https:\/\/ci\.example\.com\/run" target="_blank" rel="noopener noreferrer"><img [^>]*><\/a>/,
+    );
+    expect(html("https://x.example/badge.svg", "/projects")).toMatch(
+      /<a href="\/weaver\/projects"[^>]*><span role="img"[^>]*>Build<\/span><\/a>/,
+    );
+    expect(html("a.png", "javascript:alert(1)")).not.toMatch(/<a |javascript/);
+  });
+
   it("renders a stored image width and ignores an invalid one", async () => {
     const { createDocumentImageMapping } =
       await import("~/app/(workspace)/projects/[projectId]/documents/_components/DocumentImageMapping");

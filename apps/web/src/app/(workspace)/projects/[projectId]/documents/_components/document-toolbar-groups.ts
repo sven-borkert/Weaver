@@ -501,12 +501,14 @@ export function documentToolbarGroups({
       closeFocus: "after-close",
       onSelect: onReference,
     });
+  // Markdown table cells only hold inline content.
+  const inTable = editor.isActive("table");
   if (onMermaid)
     insertEntries.push({
       kind: "item",
       label: "Mermaid diagram",
       icon: Workflow,
-      disabled,
+      disabled: disabled || inTable,
       onSelect: onMermaid,
     });
   if (onMath)
@@ -530,7 +532,6 @@ export function documentToolbarGroups({
     item(
       "Math plot",
       (current) => {
-        // Markdown table cells only hold inline content.
         if (current.isActive("table")) return;
         const bookmark = current.state.selection.getBookmark();
         if (
@@ -544,7 +545,7 @@ export function documentToolbarGroups({
             "Try inserting the math plot in a paragraph outside the list.",
           );
       },
-      editor.isActive("table"),
+      inTable,
       ChartSpline,
     ),
   );

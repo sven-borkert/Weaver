@@ -22,6 +22,7 @@ const parsed = (attrs: Record<string, string>) =>
   schema.nodes.image!.spec.parseDOM![0]!.getAttrs!({
     getAttribute: (name: string) => attrs[name] ?? null,
     hasAttribute: (name: string) => name in attrs,
+    closest: () => null,
   } as unknown as HTMLElement);
 
 describe("DocumentImage clipboard HTML", () => {

@@ -113,6 +113,100 @@ describe("DocumentImageNodeView", () => {
   });
 });
 
+describe("DocumentImageNodeView links", () => {
+  const href = "https://ci.example.com/run";
+  const mount = async (
+    attrs: Record<string, unknown>,
+    options: { editable?: boolean; selected?: boolean } = {},
+  ) => {
+    const updateAttributes = vi.fn();
+    await act(() => {
+      tree = create(
+        <DocumentImageNodeView
+          node={
+            {
+              attrs: { src: "a.png", alt: "Build", width: null, ...attrs },
+            } as unknown as ReactNodeViewProps["node"]
+          }
+          selected={options.selected ?? true}
+          editor={
+            {
+              isEditable: options.editable ?? true,
+              isDestroyed: false,
+            } as unknown as ReactNodeViewProps["editor"]
+          }
+          updateAttributes={updateAttributes}
+        />,
+      );
+    });
+    return { updateAttributes };
+  };
+  const press = (label: string) =>
+    act(() =>
+      (
+        tree!.root.findByProps({ "aria-label": label }).props as {
+          onClick: () => void;
+        }
+      ).onClick(),
+    );
+  const controls = () =>
+    tree!.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props["aria-label"] === "Image link",
+    );
+
+  it("is a link for a reader", async () => {
+    await mount({ href }, { editable: false, selected: false });
+    const link = tree!.root.findByType("a");
+    expect(link.props).toMatchObject({
+      href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    expect(link.findByType("img").props.alt).toBe("Build");
+    expect(controls()).toHaveLength(0);
+  });
+
+  it("keeps the link when the picture itself cannot be shown", async () => {
+    await mount(
+      { href, src: "https://ci.example.com/badge.svg" },
+      { editable: false },
+    );
+    const link = tree!.root.findByType("a");
+    expect(link.props.href).toBe(href);
+    expect(link.findByProps({ role: "img" }).children).toContain(
+      "Image unavailable",
+    );
+  });
+
+  it("opens and removes the link while editing", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    try {
+      const { updateAttributes } = await mount({ href });
+      expect(tree!.root.findAllByType("a")).toHaveLength(0);
+      await press("Open image link");
+      expect(open).toHaveBeenCalledWith(href, "_blank", "noopener,noreferrer");
+      await press("Remove image link");
+      expect(updateAttributes).toHaveBeenCalledWith({ href: null });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers nothing for a picture without a safe link", async () => {
+    for (const unsafe of [null, "", "javascript:alert(1)"]) {
+      await mount({ href: unsafe });
+      expect(controls()).toHaveLength(0);
+      await act(() => tree!.unmount());
+      await mount({ href: unsafe }, { editable: false });
+      expect(tree!.root.findAllByType("a")).toHaveLength(0);
+      await act(() => tree!.unmount());
+    }
+  });
+});
+
 describe("DocumentImageNodeView resizing", () => {
   const COLUMN = 720;
   const IMAGE = 400;

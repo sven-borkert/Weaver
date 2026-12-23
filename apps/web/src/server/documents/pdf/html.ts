@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { renderToHTMLString } from "@tiptap/static-renderer/pm/html-string";
 import { documentExtensions } from "@weaver/core/editor/extensions";
+import { imageLink } from "@weaver/core/editor/imageLink";
 import { imageWidth } from "@weaver/core/editor/imageTag";
 import { crossrefTargetKey } from "@weaver/core/editor/markdown";
 import { mathSource, renderMathHtml } from "~/lib/editor/math-render";
@@ -73,11 +74,18 @@ function renderBody(input: PrintHtmlInput, mermaid: boolean): string {
         image: ({ node }) => {
           const src = attr(node.attrs, "src");
           const image = input.images.get(src);
+          const href = imageLink(node.attrs.href);
+          const linked = (html: string) =>
+            href ? `<a href="${escapeHtml(href)}">${html}</a>` : html;
           if (!image)
-            return `<div class="image-missing">Image unavailable: ${escapeHtml(src)}</div>`;
+            return linked(
+              `<div class="image-missing">Image unavailable: ${escapeHtml(src)}</div>`,
+            );
           const data = `data:${image.contentType};base64,${Buffer.from(image.bytes).toString("base64")}`;
           const width = imageWidth(node.attrs.width);
-          return `<img src="${data}" alt="${escapeHtml(attr(node.attrs, "alt"))}"${width === null ? "" : ` width="${width}"`}>`;
+          return linked(
+            `<img src="${data}" alt="${escapeHtml(attr(node.attrs, "alt"))}"${width === null ? "" : ` width="${width}"`}>`,
+          );
         },
         mermaid: ({ node }) => {
           const source = escapeHtml(attr(node.attrs, "source"));
