@@ -5,6 +5,7 @@ import { formatDateTimeCell } from "./datetime";
 import {
   formatDiffCellValue,
   parseTableConflicts,
+  presentCellChanges,
   presentTableConflicts,
   presentTableDiff,
 } from "./presentation";
@@ -224,7 +225,7 @@ describe("presentTableDiff", () => {
         kind: "columns",
         heading: "Columns",
         items: [
-          "Added Status (select)",
+          "Added Status (select: Open, Done)",
           "Removed Legacy (text)",
           "Renamed Amount → Total",
           "Retyped Total: number → text",
@@ -335,7 +336,7 @@ describe("presentTableDiff", () => {
         kind: "columns",
         heading: "Columns",
         items: [
-          "Removed Legacy status (select)",
+          "Removed Legacy status (select: Archived)",
           "Removed Legacy source (document)",
         ],
       },
@@ -414,7 +415,7 @@ describe("presentTableDiff", () => {
         heading: "Columns",
         items: [
           "Retyped Legacy status: select → text",
-          "Retyped Current status: text → select",
+          "Retyped Current status: text → select: Ready",
         ],
       },
       {
@@ -425,6 +426,91 @@ describe("presentTableDiff", () => {
           "Row 1111111 · Current status: Ready → Ready",
         ],
       },
+    ]);
+  });
+});
+
+describe("presentTableDiff with the old columns", () => {
+  const STATUS = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const [OPEN, DONE, LATE] = ["open", "done", "late"];
+  const option = (id: string, label: string) => ({ id, label });
+  const status = (...options: Array<{ id: string; label: string }>) => ({
+    id: STATUS,
+    name: "Status",
+    type: "select" as const,
+    options,
+  });
+  const optionsChanged = (before: TableColumn, after: TableColumn) =>
+    presentTableDiff(
+      {
+        titleChange: null,
+        columnChanges: [{ kind: "options", columnId: STATUS }],
+        columnsReordered: false,
+        rowsReordered: false,
+        addedRows: [],
+        removedRows: [],
+        changedCells: [],
+      },
+      [after],
+      [before],
+    )[0]!.items;
+
+  it("names every option that changes", () => {
+    expect(
+      optionsChanged(
+        status(option(OPEN, "Open"), option(DONE, "Done")),
+        status(option(OPEN, "Rejected"), option(LATE, "Late")),
+      ),
+    ).toEqual([
+      "Options of Status: added Late, renamed Open → Rejected, removed Done",
+    ]);
+    expect(
+      optionsChanged(
+        status(option(OPEN, "Open"), option(DONE, "Done")),
+        status(option(DONE, "Done"), option(OPEN, "Open")),
+      ),
+    ).toEqual(["Options of Status: order changed"]);
+  });
+});
+
+describe("presentCellChanges", () => {
+  const STATUS = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const column = (label: string): TableColumn => ({
+    id: STATUS,
+    name: "Status",
+    type: "select",
+    options: [{ id: "open", label }],
+  });
+
+  it("shows the whole text, names the row, and reads old values with the old column", () => {
+    const text = `First line\n${"a".repeat(300)}`;
+    expect(
+      presentCellChanges(
+        {
+          columnChanges: [
+            { kind: "options", columnId: STATUS },
+            {
+              kind: "removed",
+              column: { id: COLUMN_NOTES, name: "Notes", type: "longtext" },
+            },
+          ],
+          changedCells: [
+            {
+              rowId: ROW_1,
+              columnId: STATUS,
+              from: "open",
+              to: null,
+              row: "4 · Lamp",
+            },
+            { rowId: ROW_1, columnId: COLUMN_NOTES, from: text, to: null },
+          ],
+        },
+        [column("Rejected")],
+        [column("Open")],
+      ),
+    ).toEqual([
+      { label: "Row 4 · Lamp · Status", from: "Open", to: "Empty" },
+      { label: "Row 1111111 · Notes", from: text, to: "Empty" },
     ]);
   });
 });

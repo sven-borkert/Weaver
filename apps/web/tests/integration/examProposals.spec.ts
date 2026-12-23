@@ -183,7 +183,7 @@ describe("exam proposals", () => {
     });
     expect(proposal.resourceId).toBe(exam.id);
     const changed = (proposal.preview as Preview).lines.filter(
-      (line) => line.type !== "same",
+      (line) => line.type === "add" || line.type === "del",
     );
     expect(changed).toEqual([
       { type: "del", text: "Title: Proposed exam" },

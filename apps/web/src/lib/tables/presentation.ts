@@ -1,7 +1,7 @@
 import type { MergeConflict } from "@weaver/core/tables/merge";
-import type { TableDiff } from "@weaver/core/tables/diff";
+import type { CellChange, TableDiff } from "@weaver/core/tables/diff";
 import type {
-  ColumnType,
+  CellValue,
   TableColumn,
   TableRow,
 } from "@weaver/core/tables/types";
@@ -144,76 +144,180 @@ export function presentTableConflicts(
   return presented.filter((section) => section.items.length > 0);
 }
 
-export function formatDiffCellValue(
-  value: string | number | boolean | string[] | null,
-  column: TableColumn | undefined,
-  type: ColumnType | undefined = column?.type,
+type ColumnFormat = Pick<TableColumn, "type" | "options">;
+
+/** The type of a column with its options. */
+export function columnTypeText({ type, options }: ColumnFormat): string {
+  return options?.length
+    ? `${type}: ${options.map((option) => option.label).join(", ")}`
+    : type;
+}
+
+/** The whole value as text. */
+export function formatCellValue(
+  value: CellValue | null,
+  column: ColumnFormat | undefined,
+  documentTitles?: ReadonlyMap<string, string>,
 ): string {
-  if (value === null) return "Empty";
-  if (Array.isArray(value)) {
-    return value
-      .map(
-        (id) =>
-          column?.options?.find((option) => option.id === id)?.label ?? id,
-      )
-      .join(", ");
-  }
+  if (value === null || value === "") return "Empty";
+  const optionLabel = (id: string) =>
+    column?.options?.find((option) => option.id === id)?.label;
+  if (Array.isArray(value))
+    return value.map((id) => optionLabel(id) ?? id).join(", ");
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (type === "datetime" && typeof value === "string") {
-    return formatDateTimeCell(value);
+  if (typeof value === "number") return String(value);
+  switch (column?.type) {
+    case "datetime":
+      return formatDateTimeCell(value);
+    case "select":
+      return optionLabel(value) ?? `Option ${shortId(value)}`;
+    case "document":
+      return documentTitles?.get(value) ?? `Document ${shortId(value)}`;
+    default:
+      return value;
   }
-  if ((type === "longtext" || type === "url") && typeof value === "string") {
-    return truncateDiffText(value);
+}
+
+/** The value for a list of many changes, where long text is cut. */
+export function formatDiffCellValue(
+  value: CellValue | null,
+  column: ColumnFormat | undefined,
+): string {
+  const text = formatCellValue(value, column);
+  return column?.type === "longtext" || column?.type === "url"
+    ? truncateDiffText(text)
+    : text;
+}
+
+const byId = <T extends { id: string }>(items: readonly T[]) =>
+  new Map(items.map((item) => [item.id, item]));
+
+/** The columns before the change, as far as the diff and the old definitions tell. */
+export function columnsBefore(
+  { columnChanges }: Pick<TableDiff, "columnChanges">,
+  columns: readonly TableColumn[],
+  previousColumns: readonly TableColumn[] = [],
+): TableColumn[] {
+  const previous = byId(previousColumns);
+  const added = new Set<string>();
+  const removed: TableColumn[] = [];
+  const oldTypes = new Map<string, TableColumn["type"]>();
+  for (const change of columnChanges) {
+    if (change.kind === "added") added.add(change.column.id);
+    if (change.kind === "removed") removed.push(change.column);
+    if (change.kind === "retyped") oldTypes.set(change.columnId, change.from);
   }
-  if (type === "select" && typeof value === "string") {
-    return (
-      column?.options?.find((option) => option.id === value)?.label ??
-      `Option ${shortId(value)}`
-    );
-  }
-  if (type === "document" && typeof value === "string") {
-    return `Document ${shortId(value)}`;
-  }
-  return String(value);
+  return [
+    ...columns
+      .filter((column) => !added.has(column.id))
+      .map(
+        (column) =>
+          previous.get(column.id) ?? {
+            ...column,
+            type: oldTypes.get(column.id) ?? column.type,
+          },
+      ),
+    ...removed,
+  ];
+}
+
+/** `row` tells where a reader finds the row. */
+export type NamedCellChange = CellChange & { row?: string };
+
+function describeCellChanges(
+  diff: Pick<TableDiff, "columnChanges"> & {
+    changedCells: readonly NamedCellChange[];
+  },
+  columns: readonly TableColumn[],
+  previousColumns: readonly TableColumn[] | undefined,
+  format: (value: CellValue | null, column?: TableColumn) => string,
+) {
+  const after = byId(columns);
+  const before = byId(columnsBefore(diff, columns, previousColumns));
+  return diff.changedCells.map(({ rowId, columnId, row, from, to }) => {
+    const newColumn = after.get(columnId);
+    const oldColumn = before.get(columnId) ?? newColumn;
+    const name =
+      (newColumn ?? oldColumn)?.name ?? `Column ${shortId(columnId)}`;
+    return {
+      label: `Row ${row ?? shortId(rowId)} · ${name}`,
+      from: format(from, oldColumn),
+      to: format(to, newColumn),
+    };
+  });
+}
+
+/** Each changed cell with its whole old and new value. */
+export function presentCellChanges(
+  diff: Parameters<typeof describeCellChanges>[0],
+  columns: readonly TableColumn[],
+  previousColumns?: readonly TableColumn[],
+  documentTitles?: ReadonlyMap<string, string>,
+) {
+  return describeCellChanges(diff, columns, previousColumns, (value, column) =>
+    formatCellValue(value, column, documentTitles),
+  );
+}
+
+function optionChanges(before: TableColumn, after: TableColumn): string {
+  const from = before.options ?? [];
+  const to = after.options ?? [];
+  const oldOptions = byId(from);
+  const newOptions = byId(to);
+  const kept = to.filter(({ id }) => oldOptions.has(id));
+  const keptBefore = from.filter(({ id }) => newOptions.has(id));
+  return [
+    ...to
+      .filter(({ id }) => !oldOptions.has(id))
+      .map(({ label }) => `added ${label}`),
+    ...kept.flatMap(({ id, label }) => {
+      const oldLabel = oldOptions.get(id)!.label;
+      return oldLabel === label ? [] : [`renamed ${oldLabel} → ${label}`];
+    }),
+    ...from
+      .filter(({ id }) => !newOptions.has(id))
+      .map(({ label }) => `removed ${label}`),
+    ...(kept.some(({ id }, index) => id !== keptBefore[index]?.id)
+      ? ["order changed"]
+      : []),
+  ].join(", ");
 }
 
 export function presentTableDiff(
   diff: TableDiff,
   columns: readonly TableColumn[],
+  previousColumns?: readonly TableColumn[],
 ): TableDiffSection[] {
-  const removedColumns = diff.columnChanges.flatMap((change) =>
-    change.kind === "removed" ? [change.column] : [],
-  );
-  const displayColumns = [...columns];
-  const knownColumnIds = new Set(columns.map((column) => column.id));
-  for (const column of removedColumns) {
-    if (!knownColumnIds.has(column.id)) displayColumns.push(column);
-  }
-  const columnById = new Map(
-    displayColumns.map((column) => [column.id, column]),
-  );
-  const retypeByColumnId = new Map(
-    diff.columnChanges.flatMap((change) =>
-      change.kind === "retyped"
-        ? [[change.columnId, { from: change.from, to: change.to }] as const]
-        : [],
+  const displayColumns = [
+    ...columns,
+    ...diff.columnChanges.flatMap((change) =>
+      change.kind === "removed" ? [change.column] : [],
     ),
-  );
+  ];
+  const findColumn = (id: string, from = columns) =>
+    from.find((column) => column.id === id);
   const titleItems = diff.titleChange
     ? [`${diff.titleChange.from} → ${diff.titleChange.to}`]
     : [];
   const columnItems = diff.columnChanges.map((change) => {
     switch (change.kind) {
       case "added":
-        return `Added ${change.column.name} (${change.column.type})`;
+        return `Added ${change.column.name} (${columnTypeText(change.column)})`;
       case "removed":
-        return `Removed ${change.column.name} (${change.column.type})`;
+        return `Removed ${change.column.name} (${columnTypeText(change.column)})`;
       case "renamed":
         return `Renamed ${change.from} → ${change.to}`;
       case "retyped":
-        return `Retyped ${columnLabel(change.columnId, displayColumns)}: ${change.from} → ${change.to}`;
-      case "options":
-        return `Options changed for ${columnLabel(change.columnId, displayColumns)}`;
+        return `Retyped ${columnLabel(change.columnId, displayColumns)}: ${change.from} → ${columnTypeText({ ...findColumn(change.columnId), type: change.to })}`;
+      case "options": {
+        const before = findColumn(change.columnId, previousColumns ?? []);
+        const after = findColumn(change.columnId);
+        const changes = before && after ? optionChanges(before, after) : "";
+        const label = columnLabel(change.columnId, displayColumns);
+        return changes
+          ? `Options of ${label}: ${changes}`
+          : `Options changed for ${label}`;
+      }
       default:
         return assertNever(change);
     }
@@ -224,11 +328,12 @@ export function presentTableDiff(
     ...diff.removedRows.map((rowId) => `Removed Row ${shortId(rowId)}`),
     ...(diff.rowsReordered ? ["Row order changed"] : []),
   ];
-  const cellItems = diff.changedCells.map((change) => {
-    const column = columnById.get(change.columnId);
-    const retype = retypeByColumnId.get(change.columnId);
-    return `Row ${shortId(change.rowId)} · ${columnLabel(change.columnId, displayColumns)}: ${formatDiffCellValue(change.from, column, retype?.from)} → ${formatDiffCellValue(change.to, column, retype?.to)}`;
-  });
+  const cellItems = describeCellChanges(
+    diff,
+    columns,
+    previousColumns,
+    formatDiffCellValue,
+  ).map(({ label, from, to }) => `${label}: ${from} → ${to}`);
 
   return [
     { kind: "title" as const, heading: "Title", items: titleItems },

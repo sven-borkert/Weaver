@@ -1,6 +1,6 @@
-import { diffLines } from "diff";
 import { z } from "zod";
 import type { Prisma } from "@weaver/db/client";
+import { documentPreview } from "../assistant/proposalPreview";
 import { CoreError } from "../errors";
 import {
   examDefinitionInputSchema,
@@ -53,7 +53,7 @@ export type ExamProposalKind = ExamProposalOperation["kind"];
 export const isExamProposalKind = (kind: string): kind is ExamProposalKind =>
   kind === "exam.create" || kind === "exam.update";
 
-const MAX_PREVIEW_LINES = 2_000;
+const QUESTION_HEADING = /^Question \d+ /;
 
 function block(text: string, indent = ""): string[] {
   return text.length ? text.split("\n").map((line) => indent + line) : [];
@@ -90,21 +90,6 @@ export function renderExamDefinition(
   return lines.join("\n") + "\n";
 }
 
-function linePreview(from: string, to: string) {
-  const lines = diffLines(from, to).flatMap((part) => {
-    const type = part.added ? "add" : part.removed ? "del" : "same";
-    return part.value
-      .split("\n")
-      .filter((line, index, all) => index < all.length - 1 || line.length > 0)
-      .map((text) => ({ type, text }));
-  });
-  return {
-    kind: "document" as const,
-    lines: lines.slice(0, MAX_PREVIEW_LINES),
-    truncated: lines.length > MAX_PREVIEW_LINES,
-  };
-}
-
 async function currentExam(
   db: Db,
   operation: Extract<ExamProposalOperation, { kind: "exam.update" }>,
@@ -135,7 +120,7 @@ export async function prepareExamProposal(
     const definition = validateExamDefinition(operation.definition, status);
     return {
       resourceId: null,
-      preview: linePreview("", renderExamDefinition(definition, status)),
+      preview: documentPreview("", renderExamDefinition(definition, status)),
     };
   }
   const old = await currentExam(db, operation);
@@ -159,9 +144,11 @@ export async function prepareExamProposal(
   );
   return {
     resourceId: old.id,
-    preview: linePreview(
+    preview: documentPreview(
       renderExamDefinition(mergeExamDefinition(old), old.status),
       renderExamDefinition(definition, status),
+      [],
+      QUESTION_HEADING,
     ),
   };
 }

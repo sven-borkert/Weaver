@@ -1880,6 +1880,7 @@ describe("lifecycle proposals", () => {
       resourceType: "table",
       from: null,
       to: "tables/cold-storage",
+      title: "Cold Storage",
       affected: { documents: 0, tables: 0 },
     });
   });
@@ -1930,6 +1931,7 @@ describe("lifecycle proposals", () => {
       resourceType: "document",
       from: "archive",
       to: "attic",
+      title: "Attic",
       affected: { documents: 1, tables: 0 },
     });
   });

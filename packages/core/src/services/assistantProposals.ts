@@ -1,5 +1,5 @@
 import { assertLiveAssistantPrincipal } from "../assistant/principal";
-import { diffLines } from "diff";
+import type { JSONContent } from "@tiptap/core";
 import { openProjectRepo } from "@weaver/git-store";
 import type {
   AssistantProposal,
@@ -8,18 +8,28 @@ import type {
 } from "@weaver/db/client";
 import { scopeSnapshotSchema } from "../assistant/scopeSchema";
 import { boundedJson } from "../assistant/events";
+import {
+  documentPreview,
+  MAX_PREVIEW_CHARS,
+  newTablePreview,
+  tableChangePreview,
+  type PreviewTextLine,
+} from "../assistant/proposalPreview";
 import { withoutTitleHeading } from "../documents/importMarkdown";
+import { documentKindOfPath, type DocumentKind } from "../documents/kinds";
 import { applyDocumentPatch } from "../documents/patch";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
 import { CoreError, isCoreError } from "../errors";
 import type { UserSecurityContext } from "../security/context";
 import { applyTableChange } from "../tables/change";
-import { diffTables } from "../tables/diff";
 import {
   assertAssistantUse,
   requireOwnedConversation,
 } from "./assistantConversations";
-import { applyPagePropertiesInput } from "../wiki/properties";
+import {
+  applyPagePropertiesInput,
+  type WikiPageProperties,
+} from "../wiki/properties";
 import {
   applyOperationInRepo,
   applyTableRowChanges,
@@ -53,7 +63,7 @@ import {
   type SchemaChange,
 } from "./contentOperations";
 import { slugify } from "../documents/slug";
-import { TABLES_ROOT } from "../tables/paths";
+import { folderPathOfTableDir, TABLES_ROOT } from "../tables/paths";
 import {
   documentContentText,
   getDocument,
@@ -115,16 +125,6 @@ const AUTO_APPROVABLE_KINDS = new Set<
 ]);
 
 export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const MAX_PREVIEW_LINES = 2_000;
-/**
- * A preview must be able to show a whole change the user is asked to approve,
- * so it is sized against what an operation can actually apply
- * (`MAX_MARKDOWN_CHARS` on each side of a diff, plus per-line JSON overhead) —
- * not against the much smaller SSE event frame budget. `MAX_PREVIEW_LINES` is
- * the intended limiter; char truncation is a backstop, not an ordinary path.
- */
-const MAX_PREVIEW_CHARS = 500_000;
-const MAX_SAMPLE_ROWS = 20;
 
 /**
  * What the proposal is, as the UI reads it: the operation kind, except a
@@ -189,21 +189,6 @@ function toView(
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
     resolvedAt: row.resolvedAt,
-  };
-}
-
-function linePreview(from: string, to: string) {
-  const lines = diffLines(from, to).flatMap((part) => {
-    const type = part.added ? "add" : part.removed ? "del" : "same";
-    return part.value
-      .split("\n")
-      .filter((line, index, all) => index < all.length - 1 || line.length > 0)
-      .map((text) => ({ type, text }));
-  });
-  return {
-    kind: "document" as const,
-    lines: lines.slice(0, MAX_PREVIEW_LINES),
-    truncated: lines.length > MAX_PREVIEW_LINES,
   };
 }
 
@@ -334,72 +319,89 @@ async function assertProposalFolderExists(
   );
 }
 
-/** Explicit metadata is validated at proposal time and shown on the approval
- *  card, so a reviewer sees a backdated or re-attributed document. */
-async function metadataPreviewLines(
+type DocumentOperation = Extract<
+  ProposalOperation,
+  { kind: "document.create" | "document.edit" | "document.patch" }
+>;
+
+const addedLine = (text: string): PreviewTextLine => ({ type: "add", text });
+
+const placeLines = (title: string, folderPath: string[]) => [
+  addedLine(`Title: ${title}`),
+  addedLine(`Folder: ${folderPath.join("/") || "project root"}`),
+];
+
+const titleChangeLines = (
+  from: string,
+  to: string | undefined,
+): PreviewTextLine[] =>
+  to === undefined || to === from
+    ? []
+    : [{ type: "del", text: `Title: ${from}` }, addedLine(`Title: ${to}`)];
+
+function propertyLines(
+  properties: Partial<Record<keyof WikiPageProperties, unknown>>,
+): PreviewTextLine[] {
+  const shown = (value: unknown): string =>
+    value === null
+      ? "(cleared)"
+      : Array.isArray(value)
+        ? value.map(shown).join(", ")
+        : typeof value === "string"
+          ? value
+          : JSON.stringify(value);
+  return Object.entries(properties)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => addedLine(`Property ${key}: ${shown(value)}`));
+}
+
+/** The text as the commit will store it. Only Markdown can hold images. */
+function storedBody(
+  text: string,
+  kind: DocumentKind,
+): { text: string; contentJson: JSONContent | null } {
+  if (kind === "python") return { text, contentJson: null };
+  const contentJson = parseDocumentBody(text);
+  return { text: serializeDocumentBody(contentJson), contentJson };
+}
+
+/** What an operation sets besides the text. Checks it as well, so that the model can correct it. */
+async function headerLines(
   db: PrismaClient,
-  operation: Extract<
-    ProposalOperation,
-    { kind: "document.create" | "document.edit" | "document.patch" }
-  >,
-): Promise<Array<{ type: "add"; text: string }>> {
+  actor: UserSecurityContext,
+  operation: DocumentOperation,
+  contentJson: JSONContent | null,
+  current?: { type?: string },
+): Promise<PreviewTextLine[]> {
   const metadata = await resolveDocumentMetadata(
     db,
     operation.projectId,
     operation.metadata,
   );
-  if (!metadata) return [];
+  if (operation.properties)
+    applyPagePropertiesInput(current, operation.properties);
+  // Checked with the proposer's access; the bytes are copied at acceptance.
+  const images = contentJson
+    ? (
+        await checkImageReferences(db, actor, {
+          projectId: operation.projectId,
+          contentJson,
+        })
+      ).images
+    : 0;
+  const about = [
+    metadata?.created && `Created: ${metadata.created}`,
+    metadata?.createdBy && `Created by: ${metadata.createdBy.name}`,
+    metadata?.updated && `Updated: ${metadata.updated}`,
+    metadata?.updatedBy && `Updated by: ${metadata.updatedBy.name}`,
+  ].filter((text) => typeof text === "string");
   return [
-    metadata.created && `Created: ${metadata.created}`,
-    metadata.createdBy && `Created by: ${metadata.createdBy.name}`,
-    metadata.updated && `Updated: ${metadata.updated}`,
-    metadata.updatedBy && `Updated by: ${metadata.updatedBy.name}`,
-  ]
-    .filter((text): text is string => Boolean(text))
-    .map((text) => ({ type: "add" as const, text }));
-}
-
-/** Lists each named property change; validates against the page's current type. */
-function propertiesPreviewLines(
-  operation: Extract<
-    ProposalOperation,
-    { kind: "document.create" | "document.edit" | "document.patch" }
-  >,
-  current?: { type?: string },
-): Array<{ type: "add"; text: string }> {
-  if (operation.properties === undefined) return [];
-  applyPagePropertiesInput(current, operation.properties);
-  const shown = (value: unknown) =>
-    value === null
-      ? "(cleared)"
-      : Array.isArray(value)
-        ? value
-            .map((v) => (typeof v === "string" ? v : JSON.stringify(v)))
-            .join(", ")
-        : typeof value === "string"
-          ? value
-          : JSON.stringify(value);
-  return Object.entries(operation.properties)
-    .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => ({
-      type: "add" as const,
-      text: `Property ${key}: ${shown(value).slice(0, 300)}`,
-    }));
-}
-
-/** Checks the references with the proposer's access; the bytes are copied at acceptance. */
-async function imagePreviewLines(
-  db: PrismaClient,
-  actor: UserSecurityContext,
-  projectId: string,
-  markdown: string,
-): Promise<Array<{ type: "add"; text: string }>> {
-  const { images } = await checkImageReferences(db, actor, {
-    projectId,
-    contentJson: parseDocumentBody(markdown),
-  });
-  if (!images) return [];
-  return [{ type: "add", text: `Images: ${images} copied into the document` }];
+    ...about.map(addedLine),
+    ...propertyLines(operation.properties ?? {}),
+    ...(images
+      ? [addedLine(`Images: ${images} copied into the document`)]
+      : []),
+  ];
 }
 
 /** Resolves the target's current revision and builds the bounded preview;
@@ -412,75 +414,20 @@ async function prepare(
   switch (operation.kind) {
     case "document.create": {
       await assertProposalFolderExists(db, actor, operation, "document");
-      const markdown = withoutTitleHeading(operation.markdown, operation.title);
-      const body = linePreview("", markdown);
+      const { text, contentJson } = storedBody(
+        withoutTitleHeading(operation.markdown, operation.title),
+        "markdown",
+      );
       return {
         resourceId: null,
         baseCommitSha: null,
-        preview: boundedJson(
-          {
-            ...body,
-            lines: [
-              ...(await metadataPreviewLines(db, operation)),
-              ...propertiesPreviewLines(operation),
-              ...(await imagePreviewLines(
-                db,
-                actor,
-                operation.projectId,
-                markdown,
-              )),
-              ...body.lines,
-            ].slice(0, MAX_PREVIEW_LINES),
-          },
-          MAX_PREVIEW_CHARS,
-        ),
+        preview: documentPreview("", text, [
+          ...placeLines(operation.title, operation.folderPath),
+          ...(await headerLines(db, actor, operation, contentJson)),
+        ]),
       };
     }
-    case "document.edit": {
-      const current = await getDocument(
-        db,
-        { projectId: operation.projectId, documentId: operation.documentId },
-        actor,
-      );
-      if (current.baseCommitSha !== operation.baseCommitSha)
-        throw new CoreError(
-          "BAD_REQUEST",
-          "stale base revision; re-read the document",
-          { field: "baseCommitSha" },
-        );
-      const markdown =
-        current.kind === "python"
-          ? operation.markdown
-          : withoutTitleHeading(
-              operation.markdown,
-              operation.title ?? current.title,
-            );
-      const body = linePreview(documentContentText(current.content), markdown);
-      return {
-        resourceId: current.id,
-        baseCommitSha: current.baseCommitSha,
-        preview: boundedJson(
-          {
-            ...body,
-            lines: [
-              ...(await metadataPreviewLines(db, operation)),
-              ...propertiesPreviewLines(
-                operation,
-                current.properties ?? undefined,
-              ),
-              ...(await imagePreviewLines(
-                db,
-                actor,
-                operation.projectId,
-                markdown,
-              )),
-              ...body.lines,
-            ].slice(0, MAX_PREVIEW_LINES),
-          },
-          MAX_PREVIEW_CHARS,
-        ),
-      };
-    }
+    case "document.edit":
     case "document.patch": {
       assertPatchHasWork(operation);
       const current = await getDocument(
@@ -495,53 +442,34 @@ async function prepare(
           { field: "baseCommitSha", reason: "STALE_BASE" },
         );
       const before = documentContentText(current.content);
-      // Resolving here surfaces an ambiguous selector at proposal time
-      // rather than at acceptance, and the preview shows the real result.
-      const patched = applyDocumentPatch(
-        before,
-        operation.actions,
-        current.kind,
-      );
-      assertPatchedMarkdownFits(patched);
-      // Design §5.5: show the representation the commit will actually store.
-      const after =
-        current.kind === "python"
-          ? patched
-          : serializeDocumentBody(parseDocumentBody(patched));
-      const body = linePreview(before, after);
-      // A title-only patch has no body diff, so the rename would otherwise be
-      // invisible on the approval card.
-      const titleLines =
-        operation.title !== undefined && operation.title !== current.title
-          ? [
-              { type: "del" as const, text: `Title: ${current.title}` },
-              { type: "add" as const, text: `Title: ${operation.title}` },
-            ]
-          : [];
+      let after: string;
+      if (operation.kind === "document.patch") {
+        // Resolving here surfaces an ambiguous selector at proposal time
+        // rather than at acceptance, and the preview shows the real result.
+        after = applyDocumentPatch(before, operation.actions, current.kind);
+        assertPatchedMarkdownFits(after);
+      } else
+        after =
+          current.kind === "python"
+            ? operation.markdown
+            : withoutTitleHeading(
+                operation.markdown,
+                operation.title ?? current.title,
+              );
+      const { text, contentJson } = storedBody(after, current.kind);
       return {
         resourceId: current.id,
         baseCommitSha: current.baseCommitSha,
-        preview: boundedJson(
-          {
-            ...body,
-            lines: [
-              ...titleLines,
-              ...(await metadataPreviewLines(db, operation)),
-              ...propertiesPreviewLines(
-                operation,
-                current.properties ?? undefined,
-              ),
-              ...(await imagePreviewLines(
-                db,
-                actor,
-                operation.projectId,
-                patched,
-              )),
-              ...body.lines,
-            ].slice(0, MAX_PREVIEW_LINES),
-          },
-          MAX_PREVIEW_CHARS,
-        ),
+        preview: documentPreview(before, text, [
+          ...titleChangeLines(current.title, operation.title),
+          ...(await headerLines(
+            db,
+            actor,
+            operation,
+            contentJson,
+            current.properties ?? undefined,
+          )),
+        ]),
       };
     }
     case "table.create": {
@@ -552,14 +480,9 @@ async function prepare(
       return {
         resourceId: null,
         baseCommitSha: null,
-        preview: boundedJson(
-          {
-            kind: "table",
-            columns,
-            rowCount: rows.length,
-            sampleRows: rows.slice(0, MAX_SAMPLE_ROWS),
-          },
-          MAX_PREVIEW_CHARS,
+        preview: newTablePreview(
+          { title: operation.title, columns, rows },
+          operation.folderPath,
         ),
       };
     }
@@ -584,17 +507,10 @@ async function prepare(
           rows: operation.rows,
         },
       );
-      const diff = diffTables(
-        { title: current.title, columns: current.columns, rows: current.rows },
-        next,
-      );
       return {
         resourceId: current.id,
         baseCommitSha: current.baseCommitSha,
-        preview: boundedJson(
-          { kind: "table", diff, columns: next.columns },
-          MAX_PREVIEW_CHARS,
-        ),
+        preview: tableChangePreview(current, next),
       };
     }
     case "table.schema":
@@ -618,17 +534,13 @@ async function prepare(
               operation.changes,
             )
           : applyTableRowChanges(current.columns, current.rows, operation);
-      const diff = diffTables(
-        { title: current.title, columns: current.columns, rows: current.rows },
-        { title: current.title, ...next },
-      );
       return {
         resourceId: current.id,
         baseCommitSha: current.baseCommitSha,
-        preview: boundedJson(
-          { kind: "table", diff, columns: current.columns },
-          MAX_PREVIEW_CHARS,
-        ),
+        preview: tableChangePreview(current, {
+          title: current.title,
+          ...next,
+        }),
       };
     }
     case "content.restore": {
@@ -655,12 +567,10 @@ async function prepare(
           return {
             resourceId: current.id,
             baseCommitSha: current.baseCommitSha,
-            preview: boundedJson(
-              linePreview(
-                documentContentText(current.content),
-                source.markdown,
-              ),
-              MAX_PREVIEW_CHARS,
+            preview: documentPreview(
+              documentContentText(current.content),
+              source.markdown,
+              titleChangeLines(current.title, source.title),
             ),
           };
         }
@@ -678,21 +588,10 @@ async function prepare(
           },
           actor,
         );
-        const diff = diffTables(
-          {
-            title: current.title,
-            columns: current.columns,
-            rows: current.rows,
-          },
-          { title: source.title, columns: source.columns, rows: source.rows },
-        );
         return {
           resourceId: current.id,
           baseCommitSha: current.baseCommitSha,
-          preview: boundedJson(
-            { kind: "table", diff, columns: source.columns },
-            MAX_PREVIEW_CHARS,
-          ),
+          preview: tableChangePreview(current, source),
         };
       }
       // A recovery has no live target, so the preview reads committed content.
@@ -700,25 +599,27 @@ async function prepare(
       const repo = await openProjectRepo(operation.projectId);
       if (!repo) throw new CoreError("NOT_FOUND");
       if (operation.resourceType === "document") {
-        const { file } = await locateDeletedDocument(repo, operation);
+        const { path, file } = await locateDeletedDocument(repo, operation);
         return {
           resourceId: operation.resourceId,
           baseCommitSha: null,
-          preview: boundedJson(linePreview("", file.body), MAX_PREVIEW_CHARS),
+          preview: documentPreview(
+            "",
+            storedBody(file.body, documentKindOfPath(path)).text,
+            [
+              ...placeLines(file.meta.title, path.split("/").slice(0, -1)),
+              ...propertyLines(file.meta.properties ?? {}),
+            ],
+          ),
         };
       }
-      const { schema, rows } = await locateDeletedTable(repo, operation);
+      const { dir, schema, rows } = await locateDeletedTable(repo, operation);
       return {
         resourceId: operation.resourceId,
         baseCommitSha: null,
-        preview: boundedJson(
-          {
-            kind: "table",
-            columns: schema.columns,
-            rowCount: rows.length,
-            sampleRows: rows.slice(0, MAX_SAMPLE_ROWS),
-          },
-          MAX_PREVIEW_CHARS,
+        preview: newTablePreview(
+          { title: schema.title, columns: schema.columns, rows },
+          folderPathOfTableDir(dir),
         ),
       };
     }
@@ -775,7 +676,7 @@ async function prepare(
               resourceType: operation.resourceType,
               from,
               to,
-              title: null,
+              title: operation.name ?? null,
               affected,
             },
             MAX_PREVIEW_CHARS,

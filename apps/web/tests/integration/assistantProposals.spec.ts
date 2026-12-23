@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
 import { MAX_EVENT_PAYLOAD_CHARS } from "@weaver/core/assistant/events";
+import {
+  MAX_PREVIEW_CHARS,
+  type PreviewLine,
+} from "@weaver/core/assistant/proposalPreview";
 import { parseDocumentBody } from "@weaver/core/editor/markdown";
 import { toOrganizationRole } from "@weaver/core/roles";
 import { createConversation } from "@weaver/core/services/assistantConversations";
@@ -10,7 +14,6 @@ import {
   expireProposals,
   getProposal,
   listProposals,
-  MAX_PREVIEW_LINES,
   rejectProposal,
 } from "@weaver/core/services/assistantProposals";
 import {
@@ -19,17 +22,24 @@ import {
 } from "@weaver/core/services/assistantRuns";
 import {
   createDocument,
+  deleteDocument,
   getDocument,
   getHistory,
   saveDocument,
 } from "@weaver/core/services/documents";
+import { listDeletedContent } from "@weaver/core/services/contentRecovery";
 import type { ContentOperation } from "@weaver/core/services/contentOperations";
 import {
   createFolder,
   deleteFolder,
   listContentFolders,
 } from "@weaver/core/services/folders";
-import { createTable, getTable, saveTable } from "@weaver/core/services/tables";
+import {
+  createTable,
+  deleteTable,
+  getTable,
+  saveTable,
+} from "@weaver/core/services/tables";
 import { openProjectRepo, type ProjectRepoWriter } from "@weaver/git-store";
 import * as gitStore from "@weaver/git-store";
 import {
@@ -77,7 +87,6 @@ async function headEntry(projectId: string, path: string) {
   return (await logFor(projectId, path, 1))[0];
 }
 
-type PreviewLine = { type: string; text: string };
 type DocumentPreview = {
   kind: string;
   lines: PreviewLine[];
@@ -618,7 +627,6 @@ describe("assistant proposals", () => {
     const preview = modest.preview as DocumentPreview;
     expect(preview.kind).toBe("document");
     expect(preview.truncated).toBe(false);
-    expect(preview.lines.length).toBeLessThanOrEqual(MAX_PREVIEW_LINES);
     // Every changed line the user approves is visible, first to last.
     expect(preview.lines).toEqual(
       expect.arrayContaining([
@@ -633,7 +641,7 @@ describe("assistant proposals", () => {
       MAX_EVENT_PAYLOAD_CHARS,
     );
 
-    // Past the line cap, truncation is by lines and stays visible.
+    // Past the size limit, the preview counts the lines it leaves out.
     const huge = await createProposal(db, actor, {
       conversationId: conversation.id,
       runId: run.id,
@@ -643,13 +651,21 @@ describe("assistant proposals", () => {
         projectId: project.id,
         documentId: doc.id,
         baseCommitSha: doc.headCommitSha,
-        markdown: paragraphs("huge", 2_500),
+        markdown: paragraphs("huge", 12_000),
       },
     });
     const hugePreview = huge.preview as DocumentPreview;
-    expect(hugePreview.kind).toBe("document");
-    expect(hugePreview.lines).toHaveLength(MAX_PREVIEW_LINES);
+    const shown = hugePreview.lines.filter((line) => line.type === "add");
+    expect(shown.length).toBeGreaterThan(5_000);
+    expect(hugePreview.lines.at(-1)).toEqual({
+      type: "skip",
+      skipped: "add",
+      count: 23_999 - shown.length,
+    });
     expect(hugePreview.truncated).toBe(true);
+    expect(JSON.stringify(hugePreview).length).toBeLessThanOrEqual(
+      MAX_PREVIEW_CHARS,
+    );
   });
 
   it("marks a proposal conflicted when the base revision moved and never overwrites", async () => {
@@ -973,5 +989,296 @@ describe("assistant proposals", () => {
     await expect(
       acceptProposal(db, stranger, proposal.id),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("proposal previews", () => {
+  beforeEach(async () => {
+    await resetDb();
+    setJobQueueForTests(new FakeJobQueue());
+  });
+  afterEach(() => setJobQueueForTests(null));
+
+  async function previews(suffix: string) {
+    const ctx = await setup(suffix);
+    const { db, actor, project, conversation, run } = ctx;
+    const preview = async (operation: ContentOperation) =>
+      (
+        await createProposal(db, actor, {
+          conversationId: conversation.id,
+          runId: run.id,
+          summary: "A summary that leaves everything out",
+          operation,
+        })
+      ).preview;
+    const lines = async (operation: ContentOperation) =>
+      ((await preview(operation)) as DocumentPreview).lines;
+    const markdown = (text: string) => ({
+      kind: "markdown" as const,
+      contentJson: parseDocumentBody(text),
+    });
+    return { db, actor, projectId: project.id, preview, lines, markdown };
+  }
+
+  it("names title and folder of a new document and a new table", async () => {
+    const { db, actor, projectId, preview, lines } = await previews("place");
+    const parentPath: string[] = [];
+    await createFolder(db, { projectId, parentPath, name: "Specs" }, actor);
+    await createFolder(
+      db,
+      { projectId, parentPath, name: "Lists" },
+      actor,
+      "tables",
+    );
+    const document = {
+      kind: "document.create" as const,
+      projectId,
+      title: "Draft",
+      markdown: "*   One\n",
+    };
+    expect(await lines({ ...document, folderPath: ["specs"] })).toEqual([
+      { type: "add", text: "Title: Draft" },
+      { type: "add", text: "Folder: specs" },
+      // The text as the commit will store it.
+      { type: "add", text: "- One" },
+    ]);
+    expect(await lines({ ...document, folderPath: [] })).toContainEqual({
+      type: "add",
+      text: "Folder: project root",
+    });
+
+    const rows = Array.from({ length: 60 }, (_, index) => ({
+      id: crypto.randomUUID(),
+      cells: { [COL_TASK]: `Task ${index}` },
+    }));
+    expect(
+      await preview({
+        kind: "table.create",
+        projectId,
+        folderPath: ["lists"],
+        title: "Tasks",
+        columns: [{ id: COL_TASK, name: "Task", type: "text" }],
+        rows,
+      }),
+    ).toMatchObject({
+      title: "Tasks",
+      folder: "lists",
+      rowCount: 60,
+      sampleRows: rows,
+    });
+  });
+
+  it("shows the new title and the changed lines of a long document", async () => {
+    const { db, actor, projectId, lines, markdown } = await previews("edit");
+    const doc = await createDocument(
+      db,
+      {
+        projectId,
+        folderPath: [],
+        title: "Guide",
+        content: markdown(paragraphs("line", 1_500)),
+      },
+      actor,
+    );
+    expect(
+      await lines({
+        kind: "document.edit",
+        projectId,
+        documentId: doc.id,
+        baseCommitSha: doc.headCommitSha,
+        title: "Handbook",
+        markdown: `${paragraphs("line", 1_499)}\nchanged\n`,
+      }),
+    ).toEqual([
+      { type: "del", text: "Title: Guide" },
+      { type: "add", text: "Title: Handbook" },
+      { type: "skip", skipped: "same", count: 2_995 },
+      { type: "same", text: "" },
+      { type: "same", text: "line-1498" },
+      { type: "same", text: "" },
+      { type: "del", text: "line-1499" },
+      { type: "add", text: "changed" },
+    ]);
+  });
+
+  it("shows the title that an older version brings back", async () => {
+    const { db, actor, projectId, lines, preview, markdown } =
+      await previews("version");
+    const doc = await createDocument(
+      db,
+      { projectId, folderPath: [], title: "Old", content: markdown("same\n") },
+      actor,
+    );
+    const renamed = await saveDocument(
+      db,
+      {
+        projectId,
+        documentId: doc.id,
+        baseCommitSha: doc.headCommitSha,
+        title: "New",
+        content: markdown("same\n"),
+        changeSummary: "",
+      },
+      actor,
+    );
+    expect(
+      await lines({
+        kind: "content.restore",
+        projectId,
+        resourceType: "document",
+        resourceId: doc.id,
+        mode: "version",
+        sourceSha: doc.headCommitSha,
+        expectedHeadCommitSha: renamed.headCommitSha,
+      }),
+    ).toEqual([
+      { type: "del", text: "Title: New" },
+      { type: "add", text: "Title: Old" },
+      { type: "same", text: "same" },
+    ]);
+
+    const columns = [{ id: COL_TASK, name: "Task", type: "text" as const }];
+    const table = await createTable(
+      db,
+      {
+        projectId,
+        folderPath: [],
+        title: "List",
+        columns,
+        rows: [{ id: ROW_ONE, cells: { [COL_TASK]: "Ship" } }],
+      },
+      actor,
+    );
+    const emptied = await saveTable(
+      db,
+      {
+        projectId,
+        tableId: table.id,
+        baseCommitSha: table.headCommitSha,
+        columns,
+        rows: [],
+      },
+      actor,
+    );
+    expect(
+      await preview({
+        kind: "content.restore",
+        projectId,
+        resourceType: "table",
+        resourceId: table.id,
+        mode: "version",
+        sourceSha: table.headCommitSha,
+        expectedHeadCommitSha: emptied.headCommitSha,
+      }),
+    ).toMatchObject({
+      addedRows: [{ id: ROW_ONE, cells: { [COL_TASK]: "Ship" } }],
+    });
+  });
+
+  it("names title and folder of a deleted item that comes back", async () => {
+    const { db, actor, projectId, lines, preview, markdown } =
+      await previews("deleted");
+    const parentPath: string[] = [];
+    await createFolder(db, { projectId, parentPath, name: "Specs" }, actor);
+    const doc = await createDocument(
+      db,
+      {
+        projectId,
+        folderPath: ["specs"],
+        title: "Gone",
+        content: markdown("body\n"),
+      },
+      actor,
+    );
+    const table = await createTable(
+      db,
+      { projectId, folderPath: [], title: "Roster" },
+      actor,
+    );
+    await deleteDocument(db, { projectId, documentId: doc.id }, actor);
+    await deleteTable(
+      db,
+      {
+        projectId,
+        tableId: table.id,
+        expectedHeadCommitSha: table.headCommitSha,
+      },
+      actor,
+    );
+    const deleted = await listDeletedContent(
+      db,
+      { projectId, limit: 5 },
+      actor,
+    );
+    const restore = (id: string, resourceType: "document" | "table") => {
+      const item = deleted.items.find((entry) => entry.id === id)!;
+      return {
+        kind: "content.restore" as const,
+        projectId,
+        resourceType,
+        resourceId: id,
+        mode: "deleted" as const,
+        sourceSha: item.sourceSha,
+        deletedAtSha: item.deletedAtSha,
+      };
+    };
+    expect(await lines(restore(doc.id, "document"))).toEqual([
+      { type: "add", text: "Title: Gone" },
+      { type: "add", text: "Folder: specs" },
+      { type: "add", text: "body" },
+    ]);
+    expect(await preview(restore(table.id, "table"))).toMatchObject({
+      title: "Roster",
+      folder: "",
+    });
+  });
+
+  it("holds the cells of every row that a table change touches", async () => {
+    const { db, actor, projectId, preview } = await previews("cells");
+    const ROW_TWO = "44444444-4444-4444-8444-444444444444";
+    const table = await createTable(
+      db,
+      {
+        projectId,
+        folderPath: [],
+        title: "Tasks",
+        columns: [
+          { id: COL_TASK, name: "Task", type: "text" },
+          { id: COL_DONE, name: "Done", type: "boolean" },
+        ],
+        rows: [
+          { id: ROW_ONE, cells: { [COL_TASK]: "Plan" } },
+          { id: ROW_TWO, cells: { [COL_TASK]: "Ship", [COL_DONE]: true } },
+        ],
+      },
+      actor,
+    );
+    const change = await preview({
+      kind: "table.rows",
+      projectId,
+      tableId: table.id,
+      baseCommitSha: table.headCommitSha,
+      inserts: [{ cells: { [COL_TASK]: "Review" } }],
+      updates: [{ rowId: ROW_ONE, cells: { [COL_DONE]: true } }],
+      deletes: [ROW_TWO],
+    });
+    expect(change).toMatchObject({
+      addedRows: [{ cells: { [COL_TASK]: "Review" } }],
+      removedRows: [
+        { id: ROW_TWO, cells: { [COL_TASK]: "Ship", [COL_DONE]: true } },
+      ],
+      diff: {
+        changedCells: [
+          {
+            rowId: ROW_ONE,
+            columnId: COL_DONE,
+            from: null,
+            to: true,
+            row: "1 · Plan",
+          },
+        ],
+      },
+      truncated: false,
+    });
   });
 });

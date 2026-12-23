@@ -2754,7 +2754,10 @@ projects a document citation's `navigationAnchor` from the cited revision's own
 headings using the same `projectDocumentSectionAnchors` projection the chunker
 indexes with. An accepted `document.create`/`table.create` proposal records the
 id it created as the proposal's `resourceId`, so the panel can link to what was
-just created. The web app
+just created. The approval card shows everything that the operation writes: core
+builds the preview in
+[`proposalPreview.ts`](../packages/core/src/assistant/proposalPreview.ts), and the
+card names what did not fit above its Accept button. The web app
 publishes `assistant.run` jobs; [`@weaver/ai`](../packages/ai/src/runner.ts)
 leases the run in the agent worker, composes a per-request-credential language
 model from the `assistant` route, runs the Vercel AI SDK tool loop over the

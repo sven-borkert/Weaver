@@ -1,44 +1,113 @@
 import { describe, expect, it } from "vitest";
 import {
+  documentPreview,
+  newTablePreview,
+  tableChangePreview,
+} from "@weaver/core/assistant/proposalPreview";
+import type { TableData } from "@weaver/core/tables/types";
+import {
   acceptErrorAction,
-  capDiffSections,
+  hiddenNote,
   isProposalExpired,
+  linkedDocumentIds,
   parsePreview,
   pendingProposalCount,
-  PREVIEW_LINE_LIMIT,
   proposalKindLabel,
-  truncationNote,
 } from "./proposalPreview";
 
-// The literal shapes below are the ones `prepare()` in
-// packages/core/src/services/assistantProposals.ts actually stores:
-// `linePreview` for document.create AND document.edit, `{ kind: "table",
-// columns, rowCount, sampleRows }` for table.create, `{ kind: "table", diff }`
-// for table.schema/table.rows, and boundedJson's `{ truncated: true }`
-// fallback when even a shrunk payload overflows MAX_PREVIEW_CHARS.
 describe("parsePreview", () => {
-  it("recognises linePreview, which backs both document.create and document.edit", () => {
-    const parsed = parsePreview({
-      kind: "document",
-      lines: [
-        { type: "add", text: "Rollback" },
-        { type: "same", text: "" },
-        { type: "bogus", text: "dropped" },
-        { type: "del", text: 7 },
+  it("recognises a document preview and says when it cannot read a line", () => {
+    const lines = [
+      { type: "add", text: "Rollback" },
+      { type: "skip", skipped: "same", count: 12, heading: "## Deploy" },
+      { type: "same", text: "" },
+    ];
+    expect(parsePreview({ kind: "document", lines, truncated: false })).toEqual(
+      { kind: "document", lines, truncated: false },
+    );
+    expect(
+      parsePreview({
+        kind: "document",
+        lines: [
+          ...lines,
+          { type: "bogus", text: "dropped" },
+          { type: "del", text: 7 },
+          { type: "skip", skipped: "all", count: 1 },
+        ],
+        truncated: false,
+      }),
+    ).toEqual({ kind: "document", lines, truncated: true });
+  });
+
+  const COLUMNS: TableData["columns"] = [
+    { id: "c1", name: "Name", type: "text" },
+    {
+      id: "c2",
+      name: "Tags",
+      type: "multiselect",
+      options: [
+        { id: "o1", label: "New" },
+        { id: "o2", label: "Hot" },
       ],
-      truncated: true,
-    });
-    expect(parsed).toEqual({
-      kind: "document",
-      lines: [
-        { type: "add", text: "Rollback" },
-        { type: "same", text: "" },
-      ],
-      truncated: true,
+    },
+  ];
+  const table = (rows: TableData["rows"]): TableData => ({
+    title: "Products",
+    columns: COLUMNS,
+    rows,
+  });
+
+  it("reads everything that core puts into a table change", () => {
+    const added = { id: "r3", cells: { c1: "Chair", c2: ["o1"] } };
+    const removed = { id: "r2", cells: { c1: "Desk", c2: ["o1", "o2"] } };
+    const parsed = parsePreview(
+      tableChangePreview(
+        table([{ id: "r1", cells: { c1: "Lamp", c2: ["o1"] } }, removed]),
+        {
+          ...table([{ id: "r1", cells: { c1: "Lamp", c2: ["o2"] } }, added]),
+          columns: [
+            COLUMNS[0]!,
+            { ...COLUMNS[1]!, options: [{ id: "o2", label: "Hot" }] },
+          ],
+        },
+      ),
+    );
+    expect(parsed).toMatchObject({
+      kind: "table-diff",
+      addedRows: [added],
+      removedRows: [removed],
+      previousColumns: [COLUMNS[1]],
+      diff: {
+        columnChanges: [{ kind: "options", columnId: "c2" }],
+        changedCells: [
+          {
+            rowId: "r1",
+            columnId: "c2",
+            from: ["o1"],
+            to: ["o2"],
+            row: "1 · Lamp",
+          },
+        ],
+      },
+      hidden: { addedRows: 0, removedRows: 0, changedCells: 0 },
+      truncated: false,
     });
   });
 
-  it("recognises the table.schema / table.rows diff preview", () => {
+  it("reads everything that core puts into a new table", () => {
+    const rows = [{ id: "r1", cells: { c1: "Lamp", c2: ["o1"] } }];
+    expect(parsePreview(newTablePreview(table(rows), ["shop"]))).toEqual({
+      kind: "table-create",
+      title: "Products",
+      folder: "shop",
+      columns: COLUMNS,
+      rowCount: 1,
+      sampleRows: rows,
+      truncated: false,
+    });
+  });
+
+  it("recognises a table change stored without the cells of its rows", () => {
     const parsed = parsePreview({
       kind: "table",
       diff: {
@@ -58,6 +127,12 @@ describe("parsePreview", () => {
     expect(parsed.diff.changedCells).toEqual([
       { rowId: "r2", columnId: "c1", from: null, to: "Ada" },
     ]);
+    expect(parsed.addedRows).toEqual([]);
+    expect(parsed.hidden).toEqual({
+      addedRows: 1,
+      removedRows: 0,
+      changedCells: 0,
+    });
     expect(parsed.truncated).toBe(false);
   });
 
@@ -84,6 +159,8 @@ describe("parsePreview", () => {
     expect(parsed.diff.addedRows).toEqual(["r1"]);
     expect(parsed.diff.removedRows).toEqual([]);
     expect(parsed.diff.changedCells).toEqual([]);
+    expect(parsed.hidden.changedCells).toBe(1);
+    expect(parsed.truncated).toBe(true);
   });
 
   it("recognises the table.create sample preview", () => {
@@ -102,13 +179,16 @@ describe("parsePreview", () => {
     });
     expect(parsed).toEqual({
       kind: "table-create",
+      title: null,
+      folder: null,
       columns: [{ id: "c1", name: "Name", type: "text" }],
       rowCount: 42,
       sampleRows: [
         { id: "r1", cells: { c1: "Ada" } },
         { id: "r2", cells: {} },
       ],
-      truncated: false,
+      // A column and a cell could not be read.
+      truncated: true,
     });
   });
 
@@ -256,44 +336,107 @@ describe("pendingProposalCount", () => {
   });
 });
 
-describe("capDiffSections", () => {
-  it("caps each section's items and reports how many it hid", () => {
-    const capped = capDiffSections(
-      [
-        { kind: "columns", heading: "Columns", items: ["a", "b"] },
-        {
-          kind: "cells",
-          heading: "Cells",
-          items: Array.from({ length: 55 }, (_, i) => `cell ${i}`),
-        },
-      ],
-      50,
+describe("hiddenNote", () => {
+  const note = (preview: unknown) => hiddenNote(parsePreview(preview));
+  const lines = (count: number, name: string) =>
+    Array.from({ length: count }, (_, index) => `${name} ${index}\n`).join("");
+  const rows = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `r${index}`,
+      cells: { c1: "x".repeat(1_000) },
+    }));
+  const table = (count: number): TableData => ({
+    title: "Products",
+    columns: [{ id: "c1", name: "Name", type: "text" }],
+    rows: rows(count),
+  });
+
+  it("says nothing when the card shows the whole change", () => {
+    expect(note(documentPreview(lines(3_000, "old"), "new\n"))).toBeNull();
+    expect(note(newTablePreview(table(20), []))).toBeNull();
+    expect(note(tableChangePreview(table(20), table(0)))).toBeNull();
+    expect(note({ truncated: true })).toBeNull();
+  });
+
+  it("names what is missing and how much", () => {
+    expect(
+      note(documentPreview(lines(9_000, "old"), lines(9_000, "new"))),
+    ).toMatch(/^Not shown on this card: [\d,]+ removed lines\.$/);
+    expect(note(newTablePreview(table(1_000), []))).toMatch(
+      /^Not shown on this card: [\d,]+ of 1,000 rows\.$/,
     );
-    expect(capped[0]).toEqual({
-      kind: "columns",
-      heading: "Columns",
-      items: ["a", "b"],
-      hidden: 0,
-    });
-    expect(capped[1]!.items).toHaveLength(50);
-    expect(capped[1]!.hidden).toBe(5);
+    expect(
+      note({
+        kind: "table",
+        diff: {
+          titleChange: null,
+          columnChanges: [],
+          addedRows: ["r1"],
+          removedRows: ["r2", "r3"],
+          changedCells: [],
+        },
+        hidden: { addedRows: 0, removedRows: 1_200, changedCells: 1 },
+      }),
+    ).toBe(
+      "Not shown on this card: 1 added row, 1,202 removed rows and 1 changed cell.",
+    );
+  });
+
+  it("warns about a shortened preview that does not say what is missing", () => {
+    expect(
+      note({
+        kind: "document",
+        lines: [{ type: "add", text: "start" }],
+        truncated: true,
+      }),
+    ).toBe("Part of this change is not shown on this card.");
   });
 });
 
-describe("truncationNote", () => {
-  it("says nothing when the preview is whole", () => {
-    expect(truncationNote(40, false)).toBeNull();
-  });
-  it("names the line limit only when the lines actually reach it", () => {
-    expect(truncationNote(PREVIEW_LINE_LIMIT, true)).toBe(
-      "Preview limited to 2,000 lines",
-    );
-  });
-  it("stays generic when boundedJson's byte budget cut the array short", () => {
-    // linePreview slices to exactly PREVIEW_LINE_LIMIT when it fires, so a
-    // truncated preview holding fewer lines was shrunk for size, not lines —
-    // claiming a 2,000-line limit here would be a false statement.
-    expect(truncationNote(37, true)).toBe("Preview shortened");
+describe("linkedDocumentIds", () => {
+  it("finds the documents that cells link to before or after the change", () => {
+    const id = (digit: number) =>
+      `${String(digit).repeat(8)}-0000-4000-8000-000000000000`;
+    const source = { id: "c1", name: "Source", type: "document" as const };
+    const table = (
+      columns: TableData["columns"],
+      rows: TableData["rows"],
+    ): TableData => ({ title: "Products", columns, rows });
+    const row = (rowId: string, c1: string) => ({
+      id: rowId,
+      cells: { c1, c2: id(9) },
+    });
+    const note = { id: "c2", name: "Note", type: "text" as const };
+    expect(
+      linkedDocumentIds(
+        parsePreview(
+          tableChangePreview(
+            table([source, note], [row("r1", id(1)), row("r2", id(2))]),
+            table([source, note], [row("r1", id(3)), row("r3", id(4))]),
+          ),
+        ),
+      ).sort(),
+    ).toEqual([1, 2, 3, 4].map(id));
+    // The server accepts only IDs, and a retyped column also holds other text.
+    expect(
+      linkedDocumentIds(
+        parsePreview(
+          tableChangePreview(
+            table([source], [{ id: "r1", cells: { c1: id(1) } }]),
+            table(
+              [{ ...source, type: "text" }],
+              [{ id: "r1", cells: { c1: "none" } }],
+            ),
+          ),
+        ),
+      ),
+    ).toEqual([id(1)]);
+    expect(
+      linkedDocumentIds(
+        parsePreview(newTablePreview(table([source], [row("r1", id(5))]), [])),
+      ),
+    ).toEqual([id(5)]);
+    expect(linkedDocumentIds(parsePreview(null))).toEqual([]);
   });
 });
 

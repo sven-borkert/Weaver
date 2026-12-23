@@ -1,5 +1,12 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import {
+  newTablePreview,
+  tableChangePreview,
+} from "@weaver/core/assistant/proposalPreview";
+import type { TableColumn, TableData } from "@weaver/core/tables/types";
+import { parsePreview } from "~/lib/assistant/proposalPreview";
 import { DocumentDiffPreview } from "./DocumentDiffPreview";
 import { LifecyclePreview } from "./LifecyclePreview";
 import { TableCreatePreview } from "./TableCreatePreview";
@@ -14,6 +21,12 @@ const lines = Array.from({ length: 60 }, (_, i) => ({
         : ("same" as const),
   text: `line ${i}`,
 }));
+
+const visibleText = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 describe("DocumentDiffPreview", () => {
   it("collapses beyond 40 lines and offers the full count", () => {
@@ -33,25 +46,31 @@ describe("DocumentDiffPreview", () => {
     expect(html).not.toContain("Show all");
   });
 
-  it("names the line limit only when the diff actually reached it", () => {
-    const atLimit = Array.from({ length: 2_000 }, (_, i) => ({
-      type: "add" as const,
-      text: `line ${i}`,
-    }));
-    expect(
-      renderToStaticMarkup(<DocumentDiffPreview lines={atLimit} truncated />),
-    ).toContain("Preview limited to 2,000 lines");
-  });
-
-  it("stays generic when boundedJson's byte budget cut the array short", () => {
-    // `linePreview` slices to exactly 2,000 lines when the line limit fires,
-    // so a truncated preview holding three lines was shrunk for size — the
-    // 2,000-line copy would be a false statement about what is on screen.
-    const html = renderToStaticMarkup(
-      <DocumentDiffPreview lines={lines.slice(0, 3)} truncated />,
+  it("says what it leaves out, and where", () => {
+    const text = visibleText(
+      renderToStaticMarkup(
+        <DocumentDiffPreview
+          truncated
+          lines={[
+            {
+              type: "skip",
+              skipped: "same",
+              count: 1_200,
+              heading: "## Prices",
+            },
+            { type: "del", text: "10 €" },
+            { type: "skip", skipped: "del", count: 1 },
+            { type: "add", text: "1000 €" },
+            { type: "skip", skipped: "add", count: 2_500 },
+          ]}
+        />,
+      ),
     );
-    expect(html).toContain("Preview shortened");
-    expect(html).not.toContain("2,000 lines");
+    // The box scrolls, so the counts tell that more follows below its edge.
+    expect(text).toMatch(/^2,501 added lines · 2 removed lines /);
+    expect(text).toContain("1,200 unchanged lines · ## Prices");
+    expect(text).toContain("1 more removed line is not shown");
+    expect(text).toContain("2,500 more added lines are not shown");
   });
 
   it("tints added and removed lines with the lifecycle tokens", () => {
@@ -65,135 +84,198 @@ describe("DocumentDiffPreview", () => {
   });
 
   it("renders an empty diff as a stated no-op rather than a blank box", () => {
-    expect(
+    const empty = (truncated: boolean) =>
       renderToStaticMarkup(
-        <DocumentDiffPreview lines={[]} truncated={false} />,
-      ),
-    ).toContain("No text changes");
+        <DocumentDiffPreview lines={[]} truncated={truncated} />,
+      );
+    expect(empty(false)).toContain("No text changes");
+    expect(empty(true)).not.toContain("No text changes");
   });
 });
 
+const COLUMNS: TableColumn[] = [
+  { id: "c1", name: "Name", type: "text" },
+  { id: "c2", name: "Price", type: "number" },
+  {
+    id: "c3",
+    name: "Tags",
+    type: "multiselect",
+    options: [
+      { id: "o1", label: "New" },
+      { id: "o2", label: "Hot" },
+    ],
+  },
+  { id: "c4", name: "Notes", type: "longtext" },
+];
+const table = (
+  rows: TableData["rows"],
+  change: Partial<TableData> = {},
+): TableData => ({ title: "Products", columns: COLUMNS, rows, ...change });
+const numberedRows = (count: number, price: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `r${index}`,
+    cells: { c1: `Item ${index}`, c2: price },
+  }));
+
+function tableDiff(from: TableData, to: TableData) {
+  const preview = parsePreview(tableChangePreview(from, to));
+  if (preview.kind !== "table-diff") throw new Error("unreachable");
+  return <TableDiffPreview preview={preview} />;
+}
+
 describe("TableDiffPreview", () => {
-  it("uses the app's own diff vocabulary and caps long sections", () => {
-    const html = renderToStaticMarkup(
-      <TableDiffPreview
-        truncated={false}
-        columns={[
-          { id: "c1", name: "Owner", type: "text" },
-          { id: "c2", name: "Budget", type: "number" },
-        ]}
-        diff={{
-          titleChange: null,
-          columnChanges: [
+  it("shows every cell of added and removed rows", () => {
+    const text = visibleText(
+      renderToStaticMarkup(
+        tableDiff(
+          table([{ id: "r1", cells: { c1: "Desk", c3: ["o1", "o2"] } }]),
+          table([
             {
-              kind: "added",
-              column: { id: "c1", name: "Owner", type: "text" },
+              id: "r2",
+              cells: { c1: "Chair", c2: 49, c4: "Oak\nSends itself" },
             },
-            { kind: "renamed", columnId: "c2", from: "Cost", to: "Budget" },
-            {
-              kind: "removed",
-              column: { id: "c3", name: "Legacy", type: "number" },
-            },
-          ],
-          columnsReordered: false,
-          rowsReordered: false,
-          addedRows: ["r1", "r2"],
-          removedRows: [],
-          changedCells: Array.from({ length: 55 }, (_, i) => ({
-            rowId: `row${i}`,
-            columnId: "c1",
-            from: null,
-            to: "b",
-          })),
-        }}
-      />,
+          ]),
+        ),
+      ),
     );
-    expect(html).toContain("Added Owner (text)");
-    expect(html).toContain("Renamed Cost → Budget");
-    expect(html).toContain("Removed Legacy (number)");
-    expect(html).toContain("Row row1 ");
-    expect(html).toContain("Empty → b");
-    expect(html).toContain("…and 5 more");
-    // The 51st cell change and beyond are hidden behind the count.
-    expect(html).not.toContain("row50");
+    expect(text).toMatch(/1 added row .*Chair 49 Oak Sends itself/);
+    expect(text).toMatch(/1 removed row .*Desk New, Hot/);
+    expect(text).not.toContain("r1");
   });
 
-  it("states an empty diff instead of rendering nothing", () => {
-    expect(
+  it("shows removed rows with the columns that they had", () => {
+    const text = visibleText(
       renderToStaticMarkup(
-        <TableDiffPreview
-          truncated={false}
-          columns={[]}
-          diff={{
-            titleChange: null,
-            columnChanges: [],
-            columnsReordered: false,
-            rowsReordered: false,
-            addedRows: [],
-            removedRows: [],
-            changedCells: [],
-          }}
-        />,
+        tableDiff(
+          table([{ id: "r1", cells: { c1: "Desk", c3: ["o1"], c4: "Oak" } }]),
+          table([], {
+            columns: [
+              COLUMNS[0]!,
+              { id: "c5", name: "Owner", type: "text" },
+              { ...COLUMNS[2]!, options: [{ id: "o2", label: "Hot" }] },
+            ],
+          }),
+        ),
       ),
-    ).toContain("No table changes");
+    );
+    expect(text).toContain("Added Owner (text)");
+    expect(text).toContain("Removed Notes (longtext)");
+    expect(text).toContain("Options of Tags: removed New");
+    const removed = text.slice(text.indexOf("1 removed row"));
+    expect(removed).toMatch(/Desk New Oak/);
+    expect(removed).not.toContain("Owner");
   });
 
-  it("says when the stored preview itself was shortened", () => {
-    expect(
+  it("shows whole values of changed cells and names their row", () => {
+    const longText = `First line\n${"a".repeat(300)} end`;
+    const text = visibleText(
       renderToStaticMarkup(
-        <TableDiffPreview
-          truncated
-          columns={[]}
-          diff={{
-            titleChange: null,
-            columnChanges: [],
-            columnsReordered: false,
-            rowsReordered: false,
-            addedRows: [],
-            removedRows: [],
-            changedCells: [],
-          }}
-        />,
+        tableDiff(
+          table([
+            { id: "r1", cells: { c1: "Lamp", c2: 10, c4: "Oak" } },
+            { id: "r2", cells: { c1: "Desk", c3: ["o1"] } },
+          ]),
+          table([
+            { id: "r1", cells: { c1: "Lamp", c2: 1_000, c4: longText } },
+            { id: "r2", cells: { c1: "Desk", c3: ["o2"] } },
+          ]),
+        ),
       ),
-    ).toContain("Preview shortened to fit");
+    );
+    expect(text).toMatch(/Row 1 · Lamp · Price: +10 → 1000/);
+    expect(text).toContain(`${"a".repeat(300)} end`);
+    expect(text).toMatch(/Row 2 · Desk · Tags: +New → Hot/);
+  });
+
+  it("offers the rest of long sections instead of only counting it", () => {
+    let mounted!: ReactTestRenderer;
+    act(() => {
+      mounted = create(
+        tableDiff(
+          table(numberedRows(55, 1)),
+          table([
+            ...numberedRows(55, 2),
+            ...numberedRows(30, 3).map((row) => ({ ...row, id: `n${row.id}` })),
+          ]),
+        ),
+      );
+    });
+    const content = () => JSON.stringify(mounted.toJSON());
+    expect(content()).not.toContain("Row 55 · Item 54");
+    for (const label of ["changed cells", "added rows"]) {
+      const button = mounted.root.findAll(
+        ({ type, children: [text] }) =>
+          type === "button" &&
+          typeof text === "string" &&
+          text.startsWith("Show all") &&
+          text.endsWith(label),
+      );
+      expect(button).toHaveLength(1);
+      act(() => (button[0]!.props as { onClick: () => void }).onClick());
+    }
+    expect(content()).toContain("Row 55 · Item 54");
+    expect(content().match(/"data-row-type":"add"/g)).toHaveLength(30);
+    expect(content()).not.toContain("Show all");
+    act(() => mounted.unmount());
+  });
+
+  it("states an empty diff, but not when it only lacks the details", () => {
+    expect(renderToStaticMarkup(tableDiff(table([]), table([])))).toContain(
+      "No table changes",
+    );
+    const old = parsePreview({
+      kind: "table",
+      diff: { addedRows: ["r1"] },
+      columns: COLUMNS,
+    });
+    if (old.kind !== "table-diff") throw new Error("unreachable");
+    expect(
+      renderToStaticMarkup(<TableDiffPreview preview={old} />),
+    ).not.toContain("No table changes");
   });
 });
 
 describe("TableCreatePreview", () => {
-  it("renders the sampled rows and says how many the sample leaves out", () => {
-    const html = renderToStaticMarkup(
-      <TableCreatePreview
-        truncated={false}
-        columns={[
-          { id: "c1", name: "Name", type: "text" },
-          { id: "c2", name: "Done", type: "boolean" },
-        ]}
-        rowCount={42}
-        sampleRows={[
-          { id: "r1", cells: { c1: "Ada", c2: true } },
-          { id: "r2", cells: { c1: "Grace" } },
-        ]}
-      />,
+  const created = (data: TableData, folderPath: string[]) => {
+    const preview = parsePreview(newTablePreview(data, folderPath));
+    if (preview.kind !== "table-create") throw new Error("unreachable");
+    return visibleText(
+      renderToStaticMarkup(<TableCreatePreview preview={preview} />),
     );
-    expect(html).toContain("Name");
-    expect(html).toContain("(text)");
-    expect(html).toContain("Ada");
-    expect(html).toContain("Yes");
-    expect(html).toContain("Grace");
-    expect(html).toContain("Showing 2 of 42 rows");
+  };
+
+  it("shows title, folder, columns with their options, and every cell", () => {
+    const text = created(
+      table([{ id: "r1", cells: { c1: "Lamp", c3: ["o2"], c4: "a\nb" } }]),
+      ["shop", "lighting"],
+    );
+    expect(text).toContain("Title Products Folder shop/lighting");
+    expect(text).toContain("Tags (multiselect: New, Hot)");
+    expect(text).toMatch(/Lamp +Hot a b/);
+    expect(text).toContain("1 row");
+    expect(created(table([]), [])).toContain("Folder project root");
   });
 
-  it("says nothing about sampling when every row is shown", () => {
-    const html = renderToStaticMarkup(
-      <TableCreatePreview
-        truncated={false}
-        columns={[{ id: "c1", name: "Name", type: "text" }]}
-        rowCount={1}
-        sampleRows={[{ id: "r1", cells: { c1: "Ada" } }]}
-      />,
+  it("starts with 20 rows and offers all of them", () => {
+    const text = created(table(numberedRows(45, 1)), []);
+    expect(text).toContain("Item 19");
+    expect(text).not.toContain("Item 20");
+    expect(text).toContain("Show all 45 rows");
+  });
+
+  it("says how many rows the stored preview left out", () => {
+    const preview = parsePreview({
+      kind: "table",
+      columns: [{ id: "c1", name: "Name", type: "text" }],
+      rowCount: 42,
+      sampleRows: [{ id: "r1", cells: { c1: "Ada" } }],
+    });
+    if (preview.kind !== "table-create") throw new Error("unreachable");
+    const text = visibleText(
+      renderToStaticMarkup(<TableCreatePreview preview={preview} />),
     );
-    expect(html).not.toContain("Showing");
-    expect(html).toContain("1 row");
+    expect(text).toContain("Showing 1 of 42 rows");
+    expect(text).not.toContain("Folder");
   });
 });
 

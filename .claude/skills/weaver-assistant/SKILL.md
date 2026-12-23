@@ -455,6 +455,18 @@ poll until the run settles.
 - **Proposal cards** gate Accept/Reject on
   `projectRoleAtLeast(myRole, "Editor")` client-side; the server rechecks
   Editor on accept regardless, so the client check is UX only.
+- **Proposal previews** are the only check before a commit, so a card shows
+  everything that the operation writes. `packages/core/src/assistant/proposalPreview.ts`
+  builds them from the operation and the current content, never from the model's
+  summary: `documentPreview` (header lines for title, folder, dates and
+  properties, then the changes; unchanged stretches become `skip` lines),
+  `newTablePreview` (title, folder, all rows) and `tableChangePreview` (cells of
+  added and removed rows, old column definitions in `previousColumns`). A new
+  field of an operation needs its line there. What exceeds 500,000 characters is
+  counted, and `hiddenNote` (`apps/web/src/lib/assistant/proposalPreview.ts`)
+  names it above the Accept button; `parsePreview` marks what it cannot read as
+  `truncated`. Keep it reading older shapes, because proposals stay open for
+  seven days.
 - **Auto-approve** is limited to the conversation's pinned project, or the run's
   sole scoped project when no project is pinned. Other projects remain pending
   for explicit review. It is an owner-controlled conversation setting, off by default

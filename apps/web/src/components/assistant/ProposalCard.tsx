@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useId, useMemo } from "react";
 import { toast } from "sonner";
 import { projectRoleAtLeast } from "@weaver/core/roles";
 import type { ProposalView } from "@weaver/core/services/assistantProposals";
@@ -10,9 +11,12 @@ import { humanAssistantError } from "~/lib/assistant/conversationErrors";
 import {
   acceptErrorAction,
   clientNow,
+  hiddenNote,
   isProposalExpired,
+  linkedDocumentIds,
   parsePreview,
   proposalKindLabel,
+  type ParsedPreview,
 } from "~/lib/assistant/proposalPreview";
 import { dataUnlessAccessError } from "~/lib/query-presentation";
 import { confirmNavigation } from "~/lib/use-unsaved-changes-guard";
@@ -71,8 +75,25 @@ function targetHref(proposal: {
   return `/projects/${project}/${area}/${encodeURIComponent(proposal.resourceId)}`;
 }
 
-function Preview({ proposal }: { proposal: ProposalView }) {
-  const preview = parsePreview(proposal.preview);
+function Preview({
+  projectId,
+  preview,
+}: {
+  projectId: string;
+  preview: ParsedPreview;
+}) {
+  const ids = useMemo(() => linkedDocumentIds(preview), [preview]);
+  const linked = api.document.resolveRefs.useQuery(
+    { projectId, ids },
+    { enabled: ids.length > 0 },
+  );
+  const documentTitles = new Map(
+    linked.data?.flatMap((target) =>
+      target.exists && target.targetType === "document"
+        ? [[target.id, target.title]]
+        : [],
+    ),
+  );
   switch (preview.kind) {
     case "document":
       return (
@@ -83,20 +104,11 @@ function Preview({ proposal }: { proposal: ProposalView }) {
       );
     case "table-diff":
       return (
-        <TableDiffPreview
-          diff={preview.diff}
-          columns={preview.columns}
-          truncated={preview.truncated}
-        />
+        <TableDiffPreview preview={preview} documentTitles={documentTitles} />
       );
     case "table-create":
       return (
-        <TableCreatePreview
-          columns={preview.columns}
-          rowCount={preview.rowCount}
-          sampleRows={preview.sampleRows}
-          truncated={preview.truncated}
-        />
+        <TableCreatePreview preview={preview} documentTitles={documentTitles} />
       );
     case "lifecycle":
       return (
@@ -132,10 +144,17 @@ export function ProposalCard({
     { proposalId: summary.id },
     { enabled: summary.preview == null },
   );
+  const loading = summary.preview == null && detail.isPending;
   const proposal = {
     ...summary,
     preview: detail.data?.preview ?? summary.preview,
   };
+  const preview = useMemo(
+    () => parsePreview(proposal.preview),
+    [proposal.preview],
+  );
+  const note = hiddenNote(preview);
+  const noteId = useId();
   const utils = api.useUtils();
   const router = useRouter();
   const mounted = useMounted();
@@ -254,10 +273,8 @@ export function ProposalCard({
     },
   });
 
-  const busy =
-    accept.isPending ||
-    reject.isPending ||
-    (summary.preview == null && detail.isPending);
+  const deciding = accept.isPending || reject.isPending;
+  const busy = deciding || loading;
 
   return (
     <article
@@ -292,7 +309,21 @@ export function ProposalCard({
 
       <p className="text-text m-0 text-[13px]">{proposal.summary}</p>
 
-      <Preview proposal={proposal} />
+      {loading ? (
+        <p role="status" className="text-text-muted m-0 text-[12px]">
+          Loading the change…
+        </p>
+      ) : (
+        <Preview projectId={proposal.projectId} preview={preview} />
+      )}
+      {note ? (
+        <p
+          id={noteId}
+          className="border-review-border bg-review-bg text-review m-0 rounded-md border px-2 py-1 text-[12px]"
+        >
+          {note}
+        </p>
+      ) : null}
 
       <footer className="text-text-2 flex flex-wrap items-center gap-2 text-[12px]">
         {pending ? (
@@ -302,6 +333,7 @@ export function ProposalCard({
                 type="button"
                 size="sm"
                 disabled={busy}
+                aria-describedby={note ? noteId : undefined}
                 onClick={() => accept.mutate({ proposalId: proposal.id })}
               >
                 {accepting ? "Retry acceptance" : "Accept"}
@@ -322,7 +354,7 @@ export function ProposalCard({
             >
               Reject
             </Button>
-            {busy ? (
+            {deciding ? (
               // Accepting takes the project lock and commits, so it is not
               // instant — say which decision is in flight.
               <span role="status" className="text-text-muted">

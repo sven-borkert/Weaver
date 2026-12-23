@@ -1,68 +1,35 @@
-import type { TableColumn, TableRow } from "@weaver/core/tables/types";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow as Tr,
-} from "~/components/ui/table";
-import { formatDiffCellValue } from "~/lib/tables/presentation";
+import { counted, type ParsedPreview } from "~/lib/assistant/proposalPreview";
+import { RowsPreview } from "./RowsPreview";
 
-/**
- * `prepare()` stores only `MAX_SAMPLE_ROWS` rows plus the true `rowCount`, so
- * this says what it is showing rather than implying the table is that small.
- */
+/** A new or restored table with everything that gets written. */
 export function TableCreatePreview({
-  columns,
-  rowCount,
-  sampleRows,
-  truncated,
+  preview: { title, folder, columns, rowCount, sampleRows },
+  documentTitles,
 }: {
-  columns: readonly TableColumn[];
-  rowCount: number;
-  sampleRows: readonly TableRow[];
-  truncated: boolean;
+  preview: Extract<ParsedPreview, { kind: "table-create" }>;
+  documentTitles?: ReadonlyMap<string, string>;
 }) {
-  const sampled = sampleRows.length < rowCount;
-
   return (
-    <div className="border-line bg-surface overflow-hidden rounded-md border">
-      <div className="scrollarea max-h-80 overflow-auto">
-        <Table className="text-[12px]">
-          <TableHeader>
-            <Tr>
-              {columns.map((column) => (
-                <TableHead key={column.id} className="h-7 px-2">
-                  {column.name}{" "}
-                  <span className="text-text-muted">({column.type})</span>
-                </TableHead>
-              ))}
-            </Tr>
-          </TableHeader>
-          <TableBody>
-            {sampleRows.map((row) => (
-              <Tr key={row.id}>
-                {columns.map((column) => {
-                  const value = row.cells[column.id];
-                  return (
-                    <TableCell key={column.id} className="px-2 py-1">
-                      {value === undefined
-                        ? ""
-                        : formatDiffCellValue(value, column)}
-                    </TableCell>
-                  );
-                })}
-              </Tr>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+    <div className="border-line bg-surface overflow-hidden rounded-md border text-[12px]">
+      {title === null || folder === null ? null : (
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 px-2 py-1.5">
+          <dt className="text-text-muted">Title</dt>
+          <dd className="m-0 font-medium wrap-anywhere">{title}</dd>
+          <dt className="text-text-muted">Folder</dt>
+          <dd className="m-0 font-mono break-all">
+            {folder || "project root"}
+          </dd>
+        </dl>
+      )}
+      <RowsPreview
+        columns={columns}
+        rows={sampleRows}
+        documentTitles={documentTitles}
+      />
       <p className="text-text-muted border-line m-0 border-t px-2 py-1 text-[11px]">
-        {sampled
+        {sampleRows.length < rowCount
           ? `Showing ${sampleRows.length.toLocaleString("en-US")} of ${rowCount.toLocaleString("en-US")} rows`
-          : `${rowCount.toLocaleString("en-US")} row${rowCount === 1 ? "" : "s"}`}
-        {truncated ? " · preview shortened to fit" : ""}
+          : counted(rowCount, "row")}
       </p>
     </div>
   );

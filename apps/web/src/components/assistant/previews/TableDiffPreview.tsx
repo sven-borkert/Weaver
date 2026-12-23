@@ -1,64 +1,142 @@
-import type { TableDiff } from "@weaver/core/tables/diff";
-import type { TableColumn } from "@weaver/core/tables/types";
-import { capDiffSections } from "~/lib/assistant/proposalPreview";
-import { presentTableDiff } from "~/lib/tables/presentation";
+"use client";
 
-const MAX_ITEMS_PER_SECTION = 50;
+import type { ReactNode } from "react";
+import {
+  counted,
+  hiddenNote,
+  type ParsedPreview,
+} from "~/lib/assistant/proposalPreview";
+import {
+  columnsBefore,
+  presentCellChanges,
+  presentTableDiff,
+} from "~/lib/tables/presentation";
+import { cn } from "~/lib/utils";
+import { RowsPreview } from "./RowsPreview";
+import { useShowAll } from "./ShowAll";
+
+const COLLAPSED_CELLS = 50;
+const MAX_INLINE_CHARS = 80;
+
+function Section({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <section>
+      <h4 className="text-text-2 bg-surface-2 m-0 px-2 py-1 text-[11px] font-semibold">
+        {heading}
+      </h4>
+      {children}
+    </section>
+  );
+}
+
+function CellChanges({
+  changes,
+}: {
+  changes: ReturnType<typeof presentCellChanges>;
+}) {
+  const { shown, showAll } = useShowAll(
+    changes,
+    COLLAPSED_CELLS,
+    "changed cells",
+  );
+  return (
+    <>
+      <ul className="scrollarea m-0 max-h-80 list-none overflow-auto p-0">
+        {shown.map(({ label, from, to }, index) => {
+          const isBlock = [from, to].some(
+            (text) => text.length > MAX_INLINE_CHARS || text.includes("\n"),
+          );
+          const value = cn(
+            "text-text rounded-sm px-1 wrap-anywhere whitespace-pre-wrap no-underline",
+            isBlock && "mt-0.5 block",
+          );
+          return (
+            <li key={index} className="text-text-2 px-2 py-0.5 wrap-anywhere">
+              {label}: <del className={cn(value, "bg-danger-bg")}>{from}</del>
+              {isBlock ? null : " → "}
+              <ins className={cn(value, "bg-approved-bg")}>{to}</ins>
+            </li>
+          );
+        })}
+      </ul>
+      {showAll}
+    </>
+  );
+}
 
 /**
- * Reuses `presentTableDiff` so a proposed table change reads in exactly the
- * same words as the version-comparison view (TableDiff.tsx).
+ * Title, columns and order read in the same words as in the version comparison
+ * (TableDiff.tsx). Rows and cells show everything that gets written.
  */
 export function TableDiffPreview({
-  diff,
-  columns,
-  truncated,
+  preview,
+  documentTitles,
 }: {
-  diff: TableDiff;
-  columns: readonly TableColumn[];
-  truncated: boolean;
+  preview: Extract<ParsedPreview, { kind: "table-diff" }>;
+  documentTitles?: ReadonlyMap<string, string>;
 }) {
-  const sections = capDiffSections(
-    presentTableDiff(diff, columns),
-    MAX_ITEMS_PER_SECTION,
+  const { diff, columns, previousColumns, addedRows, removedRows } = preview;
+  const outline = presentTableDiff(
+    { ...diff, addedRows: [], removedRows: [], changedCells: [] },
+    columns,
+    previousColumns,
   );
+  const cells = presentCellChanges(
+    diff,
+    columns,
+    previousColumns,
+    documentTitles,
+  );
+  const isEmpty =
+    outline.length + addedRows.length + removedRows.length + cells.length === 0;
+  if (isEmpty && hiddenNote(preview)) return null;
 
   return (
-    <div className="border-line bg-surface overflow-hidden rounded-md border">
-      {sections.length === 0 ? (
-        <p className="text-text-muted m-0 px-2 py-1.5 text-[12px]">
-          No table changes
-        </p>
-      ) : (
-        <div className="scrollarea divide-line-faint max-h-80 divide-y overflow-auto">
-          {sections.map((section) => (
-            <section key={section.kind}>
-              <h4 className="text-text-2 bg-surface-2 m-0 px-2 py-1 text-[11px] font-semibold">
-                {section.heading}
-              </h4>
-              <ul className="m-0 flex list-none flex-col p-0">
-                {section.items.map((item, index) => (
-                  <li
-                    key={`${section.kind}:${index}`}
-                    className="text-text-2 px-2 py-0.5 text-[12px] break-words"
-                  >
-                    {item}
-                  </li>
-                ))}
-                {section.hidden > 0 ? (
-                  <li className="text-text-muted px-2 py-0.5 text-[12px]">
-                    …and {section.hidden.toLocaleString("en-US")} more
-                  </li>
-                ) : null}
-              </ul>
-            </section>
-          ))}
-        </div>
-      )}
-      {truncated ? (
-        <p className="text-text-muted border-line m-0 border-t px-2 py-1 text-[11px]">
-          Preview shortened to fit
-        </p>
+    <div className="border-line bg-surface divide-line-faint divide-y overflow-hidden rounded-md border text-[12px]">
+      {isEmpty ? (
+        <p className="text-text-muted m-0 px-2 py-1.5">No table changes</p>
+      ) : null}
+      {outline.map((section) => (
+        <Section key={section.kind} heading={section.heading}>
+          <ul className="scrollarea m-0 max-h-80 list-none overflow-auto p-0">
+            {section.items.map((item, index) => (
+              <li key={index} className="text-text-2 px-2 py-0.5 wrap-anywhere">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ))}
+      {addedRows.length > 0 ? (
+        <Section heading={counted(addedRows.length, "added row")}>
+          <RowsPreview
+            change="add"
+            columns={columns}
+            rows={addedRows}
+            documentTitles={documentTitles}
+          />
+        </Section>
+      ) : null}
+      {removedRows.length > 0 ? (
+        <Section heading={counted(removedRows.length, "removed row")}>
+          <RowsPreview
+            change="del"
+            columns={columnsBefore(diff, columns, previousColumns)}
+            rows={removedRows}
+            documentTitles={documentTitles}
+          />
+        </Section>
+      ) : null}
+      {cells.length > 0 ? (
+        <Section heading={counted(cells.length, "changed cell")}>
+          <CellChanges changes={cells} />
+        </Section>
       ) : null}
     </div>
   );

@@ -6,14 +6,18 @@ type Mocked = {
   role: string | undefined;
   trainingRole: string | null;
   acceptPending: boolean;
+  previewPending: boolean;
   proposals: unknown[];
 };
 const mocked = vi.hoisted((): Mocked => ({
   role: "Editor",
   trainingRole: null,
   acceptPending: false,
+  previewPending: false,
   proposals: [],
 }));
+
+const LINKED = vi.hoisted(() => "55555555-5555-4555-8555-555555555555");
 
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -25,7 +29,12 @@ vi.mock("~/trpc/react", () => ({
       project: { get: { invalidate: vi.fn() } },
     }),
     assistant: {
-      getProposal: { useQuery: () => ({ data: undefined, isPending: false }) },
+      getProposal: {
+        useQuery: () => ({
+          data: undefined,
+          isPending: mocked.previewPending,
+        }),
+      },
       listProposals: { useQuery: () => ({ data: mocked.proposals }) },
       acceptProposal: {
         useMutation: () => ({
@@ -52,7 +61,14 @@ vi.mock("~/trpc/react", () => ({
     },
     document: {
       resolveRefs: {
-        useQuery: () => ({ data: [{ exists: true, title: "Runbook" }] }),
+        useQuery: ({ ids }: { ids: string[] }) => ({
+          data: ids.map((id) => ({
+            id,
+            exists: true,
+            targetType: "document",
+            title: id === LINKED ? "Price list" : "Runbook",
+          })),
+        }),
       },
     },
     table: { get: { useQuery: () => ({ data: undefined }) } },
@@ -90,6 +106,7 @@ describe("ProposalCard", () => {
     mocked.role = "Editor";
     mocked.trainingRole = null;
     mocked.acceptPending = false;
+    mocked.previewPending = false;
     mocked.proposals = [];
   });
 
@@ -296,6 +313,72 @@ describe("ProposalCard", () => {
     expect(html).toContain("Add a rollback note");
     expect(html).toContain(">Accept<");
     expect(html).toContain(">Reject<");
+  });
+
+  it("says next to Accept what the card does not show", () => {
+    const html = renderToStaticMarkup(
+      <ProposalCard
+        proposal={{
+          ...proposal,
+          preview: {
+            kind: "document",
+            lines: [
+              { type: "add", text: "Rollback first" },
+              { type: "skip", skipped: "del", count: 1_200 },
+            ],
+            truncated: true,
+          },
+        }}
+      />,
+    );
+    const note =
+      /<p id="([^"]+)"[^>]*>Not shown on this card: 1,200 removed lines\.<\/p><footer/.exec(
+        html,
+      );
+    expect(note).not.toBeNull();
+    expect(html).toMatch(
+      new RegExp(`<button[^>]*aria-describedby="${note![1]}"[^>]*>Accept<`),
+    );
+    expect(
+      renderToStaticMarkup(<ProposalCard proposal={proposal} />),
+    ).not.toMatch(/Not shown on this card|aria-describedby/);
+  });
+
+  it("does not mistake a loading preview for a missing one or for a decision", () => {
+    mocked.previewPending = true;
+    const html = renderToStaticMarkup(
+      <ProposalCard proposal={{ ...proposal, preview: null }} />,
+    );
+    expect(html).toContain("Loading the change…");
+    expect(html).not.toContain("No preview is available");
+    expect(html).not.toContain("Rejecting…");
+    expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2);
+  });
+
+  it("names the documents that table cells link to", () => {
+    const columns = [{ id: "c1", name: "Source", type: "document" }];
+    const html = (preview: object) =>
+      renderToStaticMarkup(
+        <ProposalCard
+          proposal={{
+            ...proposal,
+            kind: "table.change",
+            preview: { kind: "table", columns, ...preview },
+          }}
+        />,
+      );
+    expect(
+      html({ rowCount: 1, sampleRows: [{ id: "r1", cells: { c1: LINKED } }] }),
+    ).toContain("Price list");
+    expect(
+      html({
+        diff: {
+          changedCells: [
+            { rowId: "r1", columnId: "c1", from: null, to: LINKED },
+          ],
+        },
+      }),
+    ).toContain("Price list");
   });
 
   it("renders a folder move with its source, destination and carried count", () => {
