@@ -22,20 +22,8 @@ export function createSlidingWindowLimiter(options: {
         hits.delete(key);
         while (stamps.length > 0 && stamps[0]! <= floor) stamps.shift();
       } else {
-        if (hits.size >= maxKeys) {
-          const evictable = [...hits].find(
-            ([, values]) => values.at(-1)! <= floor,
-          );
-          if (evictable) hits.delete(evictable[0]);
-          else
-            return {
-              allowed: false,
-              retryAfterSeconds: Math.max(
-                1,
-                Math.ceil(options.windowMs / 1_000),
-              ),
-            };
-        }
+        // Refusing new keys instead would let one client lock out everyone else.
+        if (hits.size >= maxKeys) hits.delete(hits.keys().next().value!);
         stamps = [];
       }
       if (stamps.length >= options.limit) {

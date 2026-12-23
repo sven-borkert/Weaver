@@ -672,6 +672,17 @@ describe("MCP HTTP pipeline (spec §26.2 item 8)", () => {
     await h.close();
   });
 
+  it("counts the addresses of one IPv6 /64 network as one source", async () => {
+    const h = handler();
+    const from = (clientAddress: string) =>
+      h.fetch(post(discover, discoverHeaders), { clientAddress });
+    expect((await from("2001:db8:1:2::1")).status).toBe(401);
+    expect((await from("2001:db8:1:2::2")).status).toBe(401);
+    expect((await from("2001:db8:1:2:ffff::3")).status).toBe(429);
+    expect((await from("2001:db8:1:3::1")).status).toBe(401);
+    await h.close();
+  });
+
   it("admits a new credential after missing-credential traffic exhausts the shared address", async () => {
     const h = handler();
     const context = { clientAddress: "shared" };

@@ -3,6 +3,7 @@ import { createSlidingWindowLimiter } from "@weaver/core/security/rateLimit";
 import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
+import { clientAddressKey } from "@weaver/core/security/clientAddressKey";
 import { isCoreError } from "@weaver/core/errors";
 import { normalizeMimeType } from "@weaver/core/ingestion/mimeTypes";
 import { publishKnowledgeJob } from "@weaver/core/jobs/queue";
@@ -19,6 +20,7 @@ import {
 import type { NextRequest } from "next/server";
 
 import { env } from "~/env";
+import { requestClientAddress } from "~/server/clientAddress";
 import { createUploadBudget } from "~/server/ingestion/uploadBudget";
 import { getBearerVerifiers } from "~/server/auth/bearer";
 import { externalIngestionLimiter } from "~/server/ingestion/externalLimiter";
@@ -51,10 +53,11 @@ function credentialErrorResponse(error: unknown): Response | undefined {
 
 /** Accepts a single external feed file through a personal API key. */
 export async function POST(req: NextRequest): Promise<Response> {
-  const address = env.WEAVER_AUTH_TRUST_PROXY
-    ? (req.headers.get("x-real-ip") ?? "unknown")
-    : "direct";
-  const attempt = attempts.check(address);
+  const attempt = attempts.check(
+    clientAddressKey(
+      requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+    ),
+  );
   if (!attempt.allowed)
     return problem(
       429,

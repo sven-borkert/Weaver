@@ -1,4 +1,5 @@
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
+import { clientAddressKey } from "@weaver/core/security/clientAddressKey";
 import { createSlidingWindowLimiter } from "@weaver/core/security/rateLimit";
 import { env } from "~/env";
 import { requestClientAddress } from "~/server/clientAddress";
@@ -8,7 +9,9 @@ const MAX_REPORT_BYTES = 8192;
 
 export async function POST(req: Request) {
   const decision = reports.check(
-    requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+    clientAddressKey(
+      requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+    ),
   );
   if (!decision.allowed)
     return new Response(null, {

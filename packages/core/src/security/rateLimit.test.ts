@@ -14,7 +14,7 @@ describe("sliding window limiter (spec §26.2 item 9)", () => {
     expect(limiter.check("a", 2_001)).toEqual({ allowed: true });
   });
 
-  it("keeps keys independent and bounds the number of tracked keys", () => {
+  it("admits a new key when full by dropping the least recently used one", () => {
     const limiter = createSlidingWindowLimiter({
       limit: 1,
       windowMs: 1_000,
@@ -22,13 +22,22 @@ describe("sliding window limiter (spec §26.2 item 9)", () => {
     });
     expect(limiter.check("a", 0)).toEqual({ allowed: true });
     expect(limiter.check("b", 1)).toEqual({ allowed: true });
-    expect(limiter.check("c", 2)).toMatchObject({ allowed: false });
-    // New keys cannot evict an exhausted live bucket.
-    expect(limiter.check("a", 3)).toMatchObject({ allowed: false });
-    expect(limiter.check("c", 4)).toEqual({
-      allowed: false,
-      retryAfterSeconds: 1,
+    expect(limiter.check("c", 2)).toEqual({ allowed: true });
+    // "a" was dropped, so it starts again; that drops "b" and keeps "c".
+    expect(limiter.check("a", 3)).toEqual({ allowed: true });
+    expect(limiter.check("c", 4)).toMatchObject({ allowed: false });
+  });
+
+  it("keeps refusing a key over its limit while it stays in use", () => {
+    const limiter = createSlidingWindowLimiter({
+      limit: 1,
+      windowMs: 1_000,
+      maxKeys: 2,
     });
-    expect(limiter.check("c", 1002)).toEqual({ allowed: true });
+    expect(limiter.check("a", 0)).toEqual({ allowed: true });
+    for (let i = 1; i < 20; i++) {
+      expect(limiter.check(`new-${i}`, i)).toEqual({ allowed: true });
+      expect(limiter.check("a", i)).toMatchObject({ allowed: false });
+    }
   });
 });

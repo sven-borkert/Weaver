@@ -24,6 +24,7 @@ import {
   createSlidingWindowLimiter,
   type RateLimitDecision,
 } from "@weaver/core/security/rateLimit";
+import { clientAddressKey } from "@weaver/core/security/clientAddressKey";
 import {
   callInboundExternalTool,
   listInboundExternalTools,
@@ -363,13 +364,13 @@ export function createMcpHttpHandler(deps: McpHttpDeps): McpHttpHandlerLike {
         .update(authorization)
         .digest("hex");
       const known = (knownCredentials.get(credentialHash) ?? 0) > Date.now();
-      const source = context?.clientAddress ?? "direct";
+      const source = clientAddressKey(context?.clientAddress ?? "direct");
       let admission: RateLimitDecision;
       if (known) admission = admissionLimiter.check(credentialHash);
       else {
         admission = sourceLimiter.check(`source:${source}`);
         // An unrecognised header gets no bucket of its own: one key per fake
-        // token would let a flood fill the limiter and deny a real key's first use.
+        // token would let a flood push the real counters out of the limiter.
         if (admission.allowed && !authorization)
           admission = anonLimiter.check(`${source}:missing`);
       }

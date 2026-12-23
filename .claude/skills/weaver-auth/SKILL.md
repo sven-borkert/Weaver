@@ -90,6 +90,10 @@ Project/personal-workspace lifecycle uses `weaver-projects`; project-owned machi
 - The shared auth before hook rejects active bans and deletes existing sessions; expired bans no longer deny access. Web `getSessionUser` is request-memoized with React cache.
 - Forwarded client addresses are ignored by default. `WEAVER_AUTH_TRUST_PROXY` changes sign-in rate limiting from the shared bucket to the proxy-written, single-value `X-Real-IP`; the private deployment proxy must overwrite it. Forwarded-for chains are not trusted by auth.
 - Web source admission and CSP reports use the same trusted `X-Real-IP` policy.
+  Turn an address into a limiter key with `clientAddressKey`
+  (`core/security/clientAddressKey`: IPv6 by /64, mapped IPv4 as IPv4) and keep
+  the full address where it is recorded; Better Auth's own limiter already groups
+  by /64. A full limiter drops the least recently used key.
   These sliding-window and concurrency limits are per process; run one serving
   instance or enforce equivalent shared admission at the proxy before scaling out.
 - OAuth JWTs require EdDSA and `exp`, `jti`, `sub`, and `scope`. Infrastructure failures propagate as server errors; invalid credentials alone produce authentication failures.

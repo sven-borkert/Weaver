@@ -730,12 +730,12 @@ MCP admission for a request whose credential was not recognized in the last
 minute charges a source-address bucket FIRST (`anonRateLimitPerMinute` ×
 `SOURCE_ADMISSION_MULTIPLIER`, keyed on `clientAddress`), before the body is
 read or the credential verified — an unverified header must never choose its
-own bucket, or rotating it bypasses admission and fills the limiter's key
-capacity. That source bucket is the ONLY pre-authentication check for a
+own bucket, or rotating it bypasses admission and pushes real counters out of
+the limiter. That source bucket is the ONLY pre-authentication check for a
 request carrying an unrecognized `Authorization` header: charging a
-per-credential bucket before verification let a distributed flood of distinct
-fake tokens fill the limiter's key map (10,000 keys) and 429 a legitimate key's
-first use. A header-less request is charged the address `:missing` bucket
+per-credential bucket before verification would let a distributed flood of
+distinct fake tokens fill the limiter's key map (10,000 keys). A full map drops
+its least recently used key and admits the new one. A header-less request is charged the address `:missing` bucket
 second; recognized credentials skip the source bucket (per-credential
 `admissionLimiter`, then the authenticated limiter) so clients sharing a proxy
 address keep working. `McpHttpDeps.limiterMaxKeys` lowers every limiter's key

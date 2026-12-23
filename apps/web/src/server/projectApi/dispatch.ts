@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
+import { clientAddressKey } from "@weaver/core/security/clientAddressKey";
 import { CoreError } from "@weaver/core/errors";
 import { resolveProjectMachineContext } from "@weaver/core/security/projectMachine";
 import { admitProjectMachineRequest } from "@weaver/core/projectApi/rateLimit";
@@ -48,7 +49,9 @@ export async function handleProjectApiRequest(
   try {
     admission = projectApiAdmission.check(
       req.headers.get("authorization"),
-      requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+      clientAddressKey(
+        requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+      ),
     );
     checkProjectApiDeclaredSize(req);
     for (const value of Object.values(params))
