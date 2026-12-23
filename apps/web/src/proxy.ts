@@ -17,12 +17,14 @@ export function proxy(request: NextRequest) {
   );
   headers.set("x-nonce", nonce);
   headers.set("Content-Security-Policy", policy);
+  // request.url carries the listen address, which browsers cannot reach.
+  const configured = process.env.AUTH_URL ?? "";
+  const publicUrl = URL.canParse(configured) ? configured : request.url;
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", policy);
   response.headers.set(
     "Reporting-Endpoints",
-    // request.url carries the listen address, which browsers cannot reach.
-    `csp="${new URL(reportUrl, process.env.AUTH_URL || request.url).href}"`,
+    `csp="${new URL(reportUrl, publicUrl).href}"`,
   );
   return response;
 }
