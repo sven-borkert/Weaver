@@ -1,5 +1,6 @@
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware, isAPIError } from "better-auth/api";
+import { isOidcCallback } from "./oidc";
 
 /**
  * Hands over the address Better Auth parsed when the password check refused it.
@@ -32,5 +33,31 @@ export function signInRefusalPlugin(
         },
       ],
     },
+  };
+}
+
+/**
+ * Hands over the account that the provider confirmed. List it before the admin
+ * plugin, which refuses banned accounts in the same hook.
+ */
+export function singleSignOnPlugin(
+  onConfirmed?: (request: Request, userId: string) => void,
+): BetterAuthPlugin {
+  return {
+    id: "weaver-single-sign-on",
+    init: () => ({
+      options: {
+        databaseHooks: {
+          session: {
+            create: {
+              before: async (session, ctx) => {
+                if (ctx?.request && isOidcCallback(ctx))
+                  onConfirmed?.(ctx.request, session.userId);
+              },
+            },
+          },
+        },
+      },
+    }),
   };
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   handler: vi.fn<(request: Request) => Promise<Response>>(),
@@ -14,8 +14,11 @@ vi.mock("@weaver/core/diagnostics/writer", () => ({
   trackDiagnosticTask: mocks.track,
 }));
 
-import { noteRefusedSignIn } from "~/server/auth/signInEvents";
-import { POST } from "./route";
+import {
+  noteRefusedSignIn,
+  noteSingleSignOn,
+} from "~/server/auth/signInEvents";
+import { GET, POST } from "./route";
 
 describe("failed password sign-in", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -77,4 +80,48 @@ describe("failed password sign-in", () => {
       select: { id: true },
     });
   });
+});
+
+describe("failed single sign-on", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["", "/weaver"])(
+    "names the account that the provider confirmed (base path %j)",
+    async (basePath) => {
+      vi.stubEnv("NEXT_PUBLIC_BASE_PATH", basePath);
+      const login = "http://localhost/login";
+      mocks.handler
+        .mockImplementationOnce(async (request) => {
+          noteSingleSignOn(request, "user-1");
+          return Response.redirect(`${login}?error=BANNED_USER`);
+        })
+        .mockResolvedValueOnce(
+          Response.redirect(`${login}?error=access_denied`),
+        );
+      const callback = () =>
+        GET(
+          new Request(
+            "http://localhost/api/auth/callback/oidc?code=c&state=s",
+            {
+              headers: { "x-real-ip": "203.0.113.9" },
+            },
+          ),
+        );
+
+      await callback();
+      await callback();
+
+      const failed = (code: string, userId: string | undefined) =>
+        expect.objectContaining({
+          event: "auth.signin.failed",
+          userId,
+          details: { method: "oidc", address: "203.0.113.9", code },
+        }) as unknown;
+      expect(mocks.emit.mock.calls).toEqual([
+        [failed("BANNED_USER", "user-1")],
+        [failed("access_denied", undefined)],
+      ]);
+    },
+  );
 });

@@ -11,9 +11,10 @@ import {
 const handlers = toNextJsHandler(auth);
 
 export async function GET(request: Request) {
-  const response = await handlers.GET(withAuthRequestBasePath(request));
+  const forwarded = withAuthRequestBasePath(request);
+  const response = await handlers.GET(forwarded);
   if (new URL(request.url).pathname.endsWith(`/callback/${OIDC_PROVIDER_ID}`)) {
-    recordFailedSingleSignOn(request, response);
+    recordFailedSingleSignOn(forwarded, response);
   }
   return response;
 }

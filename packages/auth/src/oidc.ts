@@ -16,6 +16,15 @@ import { createOidcProvider, OIDC_GENERATION_STATE_KEY } from "./oidcProvider";
 import { OIDC_PROVIDER_ID } from "./constants";
 
 export type WeaverOidcOptions = OidcProviderOptions;
+
+type RequestPath = {
+  path?: string;
+  params?: Record<string, string | undefined>;
+};
+
+export const isOidcCallback = (ctx: RequestPath | null | undefined): boolean =>
+  ctx?.path === "/callback/:id" && ctx.params?.id === OIDC_PROVIDER_ID;
+
 function socialBody(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body)
     ? (body as Record<string, unknown>)
@@ -63,8 +72,7 @@ export function oidcPlugin(options: {
           matcher: (ctx) =>
             (ctx.path === "/sign-in/social" &&
               socialBody(ctx.body).provider === OIDC_PROVIDER_ID) ||
-            (ctx.path === "/callback/:id" &&
-              ctx.params?.id === OIDC_PROVIDER_ID),
+            isOidcCallback(ctx),
           handler: createAuthMiddleware(async (ctx) => {
             if (ctx.path === "/sign-in/social" && socialBody(ctx.body).idToken)
               throw new APIError("BAD_REQUEST", {

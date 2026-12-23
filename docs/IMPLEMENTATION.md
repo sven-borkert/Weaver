@@ -538,7 +538,8 @@ mounts it with `nextCookies()` in
 and serves it from `/api/auth/[...all]`.
 [`signInEvents.ts`](../apps/web/src/server/auth/signInEvents.ts) records successful and
 failed sign-ins in diagnostics; [`signInRefusal.ts`](../packages/auth/src/signInRefusal.ts)
-hands it the address a refused password sign-in tried, which is never stored.
+hands it the address a refused password sign-in tried, which is never stored, and
+the account that a single sign-on provider confirmed.
 Every request becomes an immutable
 `SecurityContext`
 ([`packages/core/src/security/context.ts`](../packages/core/src/security/context.ts));

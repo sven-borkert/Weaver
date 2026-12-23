@@ -1,8 +1,8 @@
 import { createPinnedFetch } from "@weaver/config/outboundFetch";
 import type { OidcResolver } from "@weaver/config/oidc";
 import { revokeSelfContainedToken } from "./oauthRevocation";
-import { oidcPlugin, type WeaverOidcOptions } from "./oidc";
-import { signInRefusalPlugin } from "./signInRefusal";
+import { isOidcCallback, oidcPlugin, type WeaverOidcOptions } from "./oidc";
+import { signInRefusalPlugin, singleSignOnPlugin } from "./signInRefusal";
 import {
   isAllowedWhilePasswordChangeRequired,
   isPasswordChangeRequired,
@@ -184,6 +184,8 @@ export type WeaverAuthOptions = {
   onSignIn?: (userId: string, signIn?: SignIn) => Promise<void>;
   /** Runs when the password check refused a sign-in; `email` must never be kept. */
   onSignInRefused?: (request: Request, email: string) => void;
+  /** Runs when the provider confirmed an account, which may still be banned. */
+  onSingleSignOn?: (request: Request, userId: string) => void;
   /** The consumer must summarize before logging: this error is unsanitized. */
   onSignInError?: (error: unknown) => void;
   /** The consumer must summarize before logging: this error is unsanitized. */
@@ -333,8 +335,7 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
             const method =
               ctx?.path === "/sign-in/email"
                 ? "password"
-                : ctx?.path === "/callback/:id" &&
-                    ctx.params?.id === OIDC_PROVIDER_ID
+                : isOidcCallback(ctx)
                   ? "oidc"
                   : undefined;
             try {
@@ -363,6 +364,7 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
       ? {}
       : { rateLimit: { enabled: options.rateLimitEnabled } }),
     plugins: [
+      singleSignOnPlugin(options.onSingleSignOn),
       admin({ adminRoles: ["Admin"], defaultRole: "User" }),
       ...(options.onSignInRefused
         ? [signInRefusalPlugin(options.onSignInRefused)]

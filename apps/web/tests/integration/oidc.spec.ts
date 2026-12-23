@@ -53,7 +53,9 @@ let issuer: string;
 let auth: WeaverAuth;
 let staticAuth: WeaverAuth;
 let tokenRequests = 0;
+let callbackRequest: Request;
 const signInMethods: (string | undefined)[] = [];
+const confirmedAccounts = new Map<Request, string>();
 const tokenAuthentications: string[] = [];
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let wrongKeys: Awaited<ReturnType<typeof generateKeyPair>>;
@@ -212,11 +214,10 @@ async function finish(
     options.state ?? flow.url.searchParams.get("state")!,
   );
   callback.searchParams.set("iss", issuer);
-  return auth.handler(
-    new Request(callback, {
-      headers: { cookie: flow.cookie, accept: "text/html" },
-    }),
-  );
+  callbackRequest = new Request(callback, {
+    headers: { cookie: flow.cookie, accept: "text/html" },
+  });
+  return auth.handler(callbackRequest);
 }
 
 async function session(response: Response) {
@@ -259,6 +260,9 @@ describe("OIDC login", () => {
           data: { lastLoginAt: new Date() },
         });
       },
+      onSingleSignOn: (request, userId) => {
+        confirmedAccounts.set(request, userId);
+      },
     });
   });
   beforeAll(() => {
@@ -268,6 +272,7 @@ describe("OIDC login", () => {
     auth = staticAuth;
     tokenRequests = 0;
     signInMethods.length = 0;
+    confirmedAccounts.clear();
     tokenAuthentications.length = 0;
     codes.clear();
     await resetDb();
@@ -439,6 +444,8 @@ describe("OIDC login", () => {
     expect(
       new URL(response.headers.get("location")!).searchParams.get("error"),
     ).toBe("BANNED_USER");
+    expect(confirmedAccounts.get(callbackRequest)).toBe(user.id);
+    expect(signInMethods).toEqual([]);
   });
 
   it("keeps public password sign-up disabled when OIDC provisioning is enabled", async () => {

@@ -49,6 +49,7 @@ describe("createWeaverAuth", () => {
   it("mounts admin, organization, jwt, and api-key plugins without an MCP resource", () => {
     const auth = createWeaverAuth({ db: {}, secret });
     expect(auth.options.plugins?.map((plugin) => plugin.id)).toEqual([
+      "weaver-single-sign-on",
       "admin",
       "organization",
       "jwt",
@@ -59,6 +60,7 @@ describe("createWeaverAuth", () => {
   it("adds the MCP OAuth provider and CIMD discovery when a resource is configured", () => {
     const auth = createWeaverAuth({ db: {}, secret, mcp });
     expect(auth.options.plugins?.map((plugin) => plugin.id)).toEqual([
+      "weaver-single-sign-on",
       "admin",
       "organization",
       "jwt",

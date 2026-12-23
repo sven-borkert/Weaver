@@ -21,11 +21,16 @@ export function recordSignIn(userId: string, signIn: SignIn): void {
   });
 }
 
-// What Better Auth parsed from a request, held only until its event is written.
+// What Better Auth found out about a request, held only until its event is written.
 const triedAddresses = new WeakMap<Request, string>();
+const confirmedAccounts = new WeakMap<Request, string>();
 
 export function noteRefusedSignIn(request: Request, email: string): void {
   triedAddresses.set(request, email);
+}
+
+export function noteSingleSignOn(request: Request, userId: string): void {
+  confirmedAccounts.set(request, userId);
 }
 
 /** The account that the typed address belongs to; the address itself is never kept. */
@@ -64,6 +69,7 @@ export function recordFailedPasswordSignIn(
   );
 }
 
+/** `request` is the one Better Auth answered. */
 export function recordFailedSingleSignOn(
   request: Request,
   response: Response,
@@ -83,6 +89,7 @@ export function recordFailedSingleSignOn(
     message: "single sign-on failed",
     outcome: "denied",
     statusCode: response.status,
+    userId: confirmedAccounts.get(request),
     details: {
       method: "oidc",
       address: address(request.headers),
