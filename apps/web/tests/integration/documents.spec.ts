@@ -3120,27 +3120,67 @@ describe("document review regressions", () => {
       await getPrisma().document.count({ where: { projectId: project.id } }),
     ).toBe(0);
   });
-  it("keeps NUL-containing bodies rebuildable and excerpts safe for PostgreSQL", async () => {
-    const { project, caller, ownerCaller } = await setupProjectWith(
+  it("refuses null characters in a body and heals a file that holds them", async () => {
+    const { project, caller, ownerCaller, actor } = await setupProjectWith(
       "Editor",
       "review-nul",
     );
+    const target = { projectId: project.id, folderPath: [], title: "Nul body" };
+    await expect(
+      caller.document.create({
+        ...target,
+        contentJson: PARA("before\0after"),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const created = await caller.document.create({
-      projectId: project.id,
-      folderPath: [],
-      title: "Nul body",
-      contentJson: PARA("before\0after"),
+      ...target,
+      contentJson: PARA("before after"),
     });
+    // Git accepts what the database refuses, so a pull can bring such a file.
+    await withProjectRepo(project.id, async (repo) => {
+      const text = await repo.readFileFromWorktree("nul-body.md");
+      await repo.writeFileAtomic(
+        "nul-body.md",
+        text.replace("before after", "before\0after"),
+      );
+      await repo.commitAll("update: nul-body.md", {
+        name: actor.email,
+        email: actor.email,
+        userId: actor.id,
+      });
+    });
+    await expect(
+      ownerCaller.document.rebuildIndex({ projectId: project.id }),
+    ).resolves.toMatchObject({ indexed: 1 });
     expect(
       (
         await getPrisma().document.findUniqueOrThrow({
           where: { id: created.id },
         })
       ).excerpt,
-    ).toBe("beforeafter");
-    await expect(
-      ownerCaller.document.rebuildIndex({ projectId: project.id }),
-    ).resolves.toMatchObject({ indexed: 1 });
+    ).toBe("before\uFFFDafter");
+    const read = await caller.document.get({
+      projectId: project.id,
+      documentId: created.id,
+    });
+    expect(read.content).toMatchObject({
+      kind: "markdown",
+      contentJson: PARA("before\uFFFDafter"),
+    });
+    await caller.document.update({
+      projectId: project.id,
+      documentId: created.id,
+      baseCommitSha: read.baseCommitSha,
+      content: {
+        kind: "markdown",
+        contentJson: PARA("before\uFFFDafter, saved"),
+      },
+    });
+    await withProjectRepo(project.id, async (repo) => {
+      const text = await repo.readFileFromWorktree("nul-body.md");
+      expect(text).toContain("before\uFFFDafter, saved");
+      expect(text).not.toContain("\0");
+    });
   });
   it("returns Git content even when read projection healing fails", async () => {
     const { project, caller } = await setupProjectWith("Editor", "review-heal");
