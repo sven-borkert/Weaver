@@ -15,6 +15,10 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Grouping a table by two multi-select columns stops with an explanation instead of using too much memory.
 - Every way to write a document, including the assistant and MCP, limits its images to 64 MiB in total.
 - Office files whose ZIP structure can be read in two ways are refused.
+- Passwords and other secrets no longer end up in the address if a form is sent before the page has finished loading.
+- One client can no longer lock others out of rate-limited pages. IPv6 clients are counted by network.
+- Successful and failed sign-ins, including single sign-on, are recorded in diagnostics with account and client address.
+- Requests without a valid key can no longer block external feeds or the project API.
 
 ### Changed
 
@@ -42,6 +46,9 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - A failed database migration during an upgrade now says how to recover, and the runbook describes the steps.
 - The example deployment now sets the MCP server's own proxy setting. Operators behind a proxy set `WEAVER_MCP_TRUST_PROXY=true`.
 - Encryption keys can be rotated on a Docker deployment.
+- Browser reports of blocked scripts reach the server.
+- ZIP imports wait while other imports run instead of skipping documents.
+- The Log page and import review warn before you leave with unsaved text.
 
 ## [0.1.256] - 2026-12-16
 

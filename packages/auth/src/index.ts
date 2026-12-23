@@ -24,7 +24,6 @@ import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
 
 import {
-  API_KEY_PREFIX,
   API_KEY_NAME_MAX_LENGTH,
   API_KEY_MAX_EXPIRY_DAYS,
   API_KEY_MAX_RATE_LIMIT_PER_MINUTE,
@@ -35,7 +34,6 @@ import {
   PASSWORD_MIN_LENGTH,
 } from "./constants";
 export {
-  API_KEY_PREFIX,
   GLOBAL_ROLES,
   type GlobalRole,
   API_KEY_NAME_MAX_LENGTH,
@@ -105,6 +103,8 @@ export const DISABLED_ADMIN_PATHS = [
   "/admin/has-permission",
 ] as const;
 
+/** Identifiable prefix for personal API keys (spec §8). */
+export const API_KEY_PREFIX = "wvr_";
 /** Stored prefix of each key shown in the UI (includes `wvr_`). */
 export const API_KEY_START_LENGTH = 8;
 

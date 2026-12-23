@@ -3,8 +3,6 @@ import {
   createSlidingWindowLimiter,
   type RateLimitDecision,
 } from "@weaver/core/security/rateLimit";
-import type { BearerVerifiers } from "@weaver/auth";
-import { API_KEY_PREFIX } from "@weaver/auth/constants";
 import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
@@ -44,20 +42,6 @@ export const dynamic = "force-dynamic";
 // Only failed authentication counts here, so it can never refuse a valid key.
 const failures = createSlidingWindowLimiter({ limit: 120, windowMs: 60_000 });
 
-const PERSONAL_API_KEY = new RegExp(`^${API_KEY_PREFIX}[A-Za-z]{64}$`);
-
-/** Refuses what cannot be a key before the database is asked. */
-function keyVerifiers(): BearerVerifiers {
-  const verifiers = getBearerVerifiers();
-  return {
-    ...verifiers,
-    verifyApiKey: async (key) =>
-      PERSONAL_API_KEY.test(key)
-        ? verifiers.verifyApiKey(key)
-        : { ok: false, reason: "invalid" },
-  };
-}
-
 type Submission = { projectId: string; label?: string; staged: StagedUpload[] };
 
 function credentialErrorResponse(error: unknown): Response | undefined {
@@ -83,7 +67,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     actor = await resolveApiKeySecurityContext(
       db,
-      keyVerifiers(),
+      getBearerVerifiers(),
       req.headers.get("authorization"),
       {
         recordRejection: (reason) => {

@@ -468,10 +468,11 @@ normalize live revocation timestamps independently of the database session timez
 API adapters preserve the original `CoreError` cause while exposing validated
 details through the tRPC formatter. Public project lists cap at 1,000; table
 “All” pages cap at 200 with continuation. [`clientAddress.ts`](../apps/web/src/server/clientAddress.ts)
-trusts proxy client addresses only when explicitly configured and supplies
-source buckets for CSP and machine API admission. Machine API
-[`admission.ts`](../apps/web/src/server/projectApi/admission.ts) runs before DB
-authentication; previously verified token hashes never bypass live key checks.
+trusts proxy client addresses only when explicitly configured; limiters count them
+by [`clientAddressKey`](../packages/core/src/security/clientAddressKey.ts), IPv6 by /64
+network. The machine API and external feeds authenticate first and count only failed
+attempts by source ([`admission.ts`](../apps/web/src/server/projectApi/admission.ts)),
+so requests without a valid key never refuse a valid one.
 
 Table detail screens remount by table ID. Assistant drafts live in the provider;
 [`use-stick-to-bottom.ts`](../apps/web/src/lib/use-stick-to-bottom.ts) preserves
@@ -532,7 +533,11 @@ shared instance factory lives in
 [`packages/auth/src/index.ts`](../packages/auth/src/index.ts); the web app
 mounts it with `nextCookies()` in
 [`apps/web/src/server/auth/index.ts`](../apps/web/src/server/auth/index.ts)
-and serves it from `/api/auth/[...all]`. Every request becomes an immutable
+and serves it from `/api/auth/[...all]`.
+[`signInEvents.ts`](../apps/web/src/server/auth/signInEvents.ts) records successful and
+failed sign-ins in diagnostics; [`signInRefusal.ts`](../packages/auth/src/signInRefusal.ts)
+hands it the address a refused password sign-in tried, which is never stored.
+Every request becomes an immutable
 `SecurityContext`
 ([`packages/core/src/security/context.ts`](../packages/core/src/security/context.ts));
 services intersect capability, credential project restriction, organization

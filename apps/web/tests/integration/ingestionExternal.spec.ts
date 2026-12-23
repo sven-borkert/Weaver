@@ -774,7 +774,7 @@ it("never refuses a valid key because of requests without one", async () => {
       ([event]) => event.event === "auth.bearer.rejected",
     ).length;
 
-  for (const header of [undefined, "Basic d3ZyXzp4", "Bearer wvr_short"])
+  for (const header of [undefined, "Basic d3ZyXzp4", "Bearer junk"])
     expect((await send(header)).status).toBe(401);
   expect(verify).not.toHaveBeenCalled();
 
