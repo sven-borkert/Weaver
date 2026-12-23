@@ -204,7 +204,9 @@ describe("createWeaverAuth", () => {
     });
     const hook = auth.options.databaseHooks?.session?.create?.after;
 
-    await expect(hook?.({ userId: "user" } as never)).resolves.toBeUndefined();
+    await expect(
+      hook?.({ userId: "user" } as never, null),
+    ).resolves.toBeUndefined();
     expect(onSignInError).toHaveBeenCalledOnce();
   });
 
