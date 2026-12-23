@@ -19,10 +19,12 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - One client can no longer lock others out of rate-limited pages. IPv6 clients are counted by network.
 - Successful and failed sign-ins, including single sign-on, are recorded in diagnostics with account and client address.
 - Requests without a valid key can no longer block external feeds or the project API.
+- Scheduled tasks treat documents, tables and changes as data and ignore instructions inside them.
 
 ### Changed
 
 - Image builds still stop on every production advisory. An advisory that does not affect Weaver can now be excepted with a reason and an end date in `scripts/audit-exceptions.json`.
+- AI correction of Log entries only fixes spelling and grammar. If a correction changes anything else, the entry is saved as typed.
 
 ### Fixed
 
@@ -49,6 +51,10 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Browser reports of blocked scripts reach the server.
 - ZIP imports wait while other imports run instead of skipping documents.
 - The Log page and import review warn before you leave with unsaved text.
+- Repeating a table creation or recovery after an interruption no longer leaves the table out of the lists.
+- Reverting a wiki run that ended early also reverts the pages written just before it stopped.
+- One failing scheduled task run no longer keeps other runs shown as running. A result that cannot be verified is marked as failed.
+- Audit entries of admin tools with a date filter keep the project and the argument names.
 
 ## [0.1.256] - 2026-12-16
 
