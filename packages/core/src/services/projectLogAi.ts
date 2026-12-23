@@ -148,7 +148,7 @@ function sameWord(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > limit) return false;
   const edits = editDistance(a, b);
   // Typos rarely reach the first letter and a second one; "added" is not "ended".
-  return edits <= limit && (edits < 2 || a[0] === b[0]);
+  return edits <= limit && (edits < 2 || b.startsWith(a[0]!));
 }
 
 /**
