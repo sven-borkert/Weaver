@@ -1,3 +1,4 @@
+import { markdownTextSchema } from "@weaver/core/documents/text";
 import { isCoreError } from "@weaver/core/errors";
 import type { WikiAgentSecurityContext } from "@weaver/core/security/context";
 import { zUuid } from "@weaver/core/security/uuid";
@@ -102,43 +103,42 @@ const propertiesInput = {
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 };
 const needle = z.string().min(1).max(10_000);
-const markdownText = z.string().max(200_000);
 const section = z.string().min(1).max(200);
 
 const patchAction = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("replace_text"),
     find: needle,
-    replace: markdownText,
+    replace: markdownTextSchema,
     sectionId: section.optional(),
     expectedMatches: z.number().int().min(1).max(100).optional(),
   }),
   z.object({
     action: z.literal("insert_before"),
     anchor: needle,
-    text: markdownText,
+    text: markdownTextSchema,
     sectionId: section.optional(),
   }),
   z.object({
     action: z.literal("insert_after"),
     anchor: needle,
-    text: markdownText,
+    text: markdownTextSchema,
     sectionId: section.optional(),
   }),
   z.object({
     action: z.literal("prepend"),
-    text: markdownText,
+    text: markdownTextSchema,
     sectionId: section.optional(),
   }),
   z.object({
     action: z.literal("append"),
-    text: markdownText,
+    text: markdownTextSchema,
     sectionId: section.optional(),
   }),
   z.object({
     action: z.literal("replace_section_body"),
     sectionId: section,
-    text: markdownText,
+    text: markdownTextSchema,
   }),
   z.object({ action: z.literal("remove_section"), sectionId: section }),
 ]);
@@ -152,7 +152,7 @@ export const wikiCreatePageTool = writeTool({
   inputSchema: z.strictObject({
     folderPath: folderSegments,
     title: z.string().trim().min(1).max(200),
-    markdown: markdownText,
+    markdown: markdownTextSchema,
     properties: z.strictObject(propertiesInput),
   }),
   run: (input, wiki) => wiki.createPage(input),

@@ -95,6 +95,29 @@ describe("validateRows", () => {
   });
 });
 
+describe("null characters", () => {
+  it.each<TableColumn["type"]>(["text", "longtext", "url"])(
+    "refuses them in a cell of type %s",
+    (type) => {
+      const column: TableColumn = { ...TEXT, type };
+      const value = "https://example.com/\0";
+      expect(isValidCellValue(value, column)).toBe(false);
+      expect(
+        validateRows([column], [{ id: ROW, cells: { [TEXT.id]: value } }]),
+      ).toEqual({
+        ok: false,
+        errors: [
+          {
+            rowId: ROW,
+            columnId: TEXT.id,
+            reason: "contains a null character",
+          },
+        ],
+      });
+    },
+  );
+});
+
 describe("convertCellValue", () => {
   it("converts to text from every type", () => {
     expect(convertCellValue(2.5, NUM, TEXT)).toEqual({

@@ -42,6 +42,7 @@ import { collectImageReferences } from "../documents/imageReferences";
 import { applyDocumentPatch } from "../documents/patch";
 import { classifyDeletedPath } from "../documents/recovery";
 import { slugify } from "../documents/slug";
+import { markdownTextSchema } from "../documents/text";
 import { documentTitleSchema } from "../documents/title";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
 import { CoreError } from "../errors";
@@ -179,12 +180,9 @@ export const rowChangesSchema = z.object({
 export type RowChanges = z.infer<typeof rowChangesSchema>;
 
 const patchNeedle = z.string().min(1).max(10_000);
-const patchText = z
-  .string()
-  .max(MAX_MARKDOWN_CHARS)
-  .describe(
-    'Markdown; ![alt](weaver-image:…) references are copied in; <img src="…" alt="…" width="N"> on its own line, blank lines around it, sets an image width.',
-  );
+const patchText = markdownTextSchema.describe(
+  'Markdown; ![alt](weaver-image:…) references are copied in; <img src="…" alt="…" width="N"> on its own line, blank lines around it, sets an image width.',
+);
 const sectionId = z.string().min(1).max(200);
 
 export const patchActionSchema = z.discriminatedUnion("action", [
@@ -309,12 +307,9 @@ export const documentMetadataInputSchema = z
   );
 export type DocumentMetadataInput = z.infer<typeof documentMetadataInputSchema>;
 
-const documentMarkdown = z
-  .string()
-  .max(MAX_MARKDOWN_CHARS)
-  .describe(
-    'Markdown body without the title: Weaver writes the title as the H1 heading. Images: keep the ![alt](weaver-image:…) references the file read tools return (OneNote, Word), or write ![alt](weaver-image:<file id>) for an image file in Files; Weaver copies each image into the document. Write <img src="…" alt="…" width="N"> on its own line, with a blank line before and after, to set an image\'s width in pixels. For a Python document, send the full source text instead; the title heading rule does not apply.',
-  );
+const documentMarkdown = markdownTextSchema.describe(
+  'Markdown body without the title: Weaver writes the title as the H1 heading. Images: keep the ![alt](weaver-image:…) references the file read tools return (OneNote, Word), or write ![alt](weaver-image:<file id>) for an image file in Files; Weaver copies each image into the document. Write <img src="…" alt="…" width="N"> on its own line, with a blank line before and after, to set an image\'s width in pixels. For a Python document, send the full source text instead; the title heading rule does not apply.',
+);
 
 export const contentOperationSchema = z.discriminatedUnion("kind", [
   z.object({

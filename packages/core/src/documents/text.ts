@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { CoreError } from "../errors";
 import { MAX_MARKDOWN_CHARS } from "./limits";
 
@@ -11,6 +12,19 @@ export function normalizeDocumentText(text: string): string {
   const lf = text.replace(/\r\n?/g, "\n");
   return lf.length === 0 || lf.endsWith("\n") ? lf : `${lf}\n`;
 }
+
+/** Markdown reads a null character as U+FFFD, and PostgreSQL cannot store one. */
+export function replaceNull(text: string): string {
+  return text.replaceAll("\0", "\uFFFD");
+}
+
+/** Markdown from a tool, where a null character is a wrongly escaped `\0`. */
+export const markdownTextSchema = z
+  .string()
+  .max(MAX_MARKDOWN_CHARS)
+  .refine((text) => !text.includes("\0"), {
+    message: "Text must not contain a null character",
+  });
 
 export function isPlainText(text: string): boolean {
   return !CONTROL_RE.test(text);

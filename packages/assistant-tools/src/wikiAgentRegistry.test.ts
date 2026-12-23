@@ -39,6 +39,27 @@ describe("wiki agent registry", () => {
     );
   });
 
+  it.each([
+    [
+      "wiki_create_page",
+      { folderPath: [], title: "Notes", markdown: "a\0b" },
+      ["markdown"],
+    ],
+    [
+      "wiki_patch_page",
+      { actions: [{ action: "append", text: "a\0b" }] },
+      ["actions", 0, "text"],
+    ],
+  ])("refuses a null character in the text of %s", (name, input, path) => {
+    const tool = WIKI_AGENT_TOOLS.find((it) => it.name === name)!;
+    expect(tool.inputSchema.safeParse(input).error?.issues).toContainEqual(
+      expect.objectContaining({
+        path,
+        message: "Text must not contain a null character",
+      }),
+    );
+  });
+
   it("pins the loadable reads", () => {
     expect(names(WIKI_AGENT_LOADABLE_TOOLS).sort()).toEqual(
       [

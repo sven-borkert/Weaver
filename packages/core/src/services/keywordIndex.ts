@@ -1,5 +1,5 @@
 import { preserveMovedDocumentKnowledge } from "./knowledgeMoves";
-import { UTC_NOW } from "./sql";
+import { isRefusedData, UTC_NOW } from "./sql";
 import { knowledgeTransaction } from "./knowledgeTargets";
 import { lockLiveKnowledgeProject as projectIsLiveForUpdate } from "./knowledgeTargets";
 import { Prisma, type PrismaClient } from "@weaver/db/client";
@@ -240,11 +240,21 @@ export async function syncDocumentKeywordIndex(
         });
       },
     );
-    if (!result) await recordKeywordFailure(db, payload, "source_missing");
+    if (!result)
+      await recordKeywordFailure(db, payload, {
+        failureKind: "source_missing",
+        failureSummary: "Document source is unavailable or invalid",
+      });
     return result ?? { outcome: "missing" as const };
   } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    await recordKeywordFailure(db, payload, "validation");
+    const isRefused = isRefusedData(error);
+    if (!isRefused && !(error instanceof RangeError)) throw error;
+    await recordKeywordFailure(db, payload, {
+      failureKind: "validation",
+      failureSummary: isRefused
+        ? "The database refused the text of this document"
+        : "Document exceeds keyword indexing limits",
+    });
     return { outcome: "failed" as const };
   }
 }
@@ -252,7 +262,10 @@ export async function syncDocumentKeywordIndex(
 async function recordKeywordFailure(
   db: PrismaClient,
   payload: DocumentSourcePayload,
-  kind: "validation" | "source_missing",
+  reason: {
+    failureKind: "validation" | "source_missing";
+    failureSummary: string;
+  },
 ) {
   await knowledgeTransaction(db, async (tx) => {
     if (!(await projectIsLiveForUpdate(tx, payload.projectId))) return;
@@ -271,11 +284,7 @@ async function recordKeywordFailure(
     const failure = {
       targetSha: payload.sourceCommitSha,
       status: "failed" as const,
-      failureKind: kind,
-      failureSummary:
-        kind === "validation"
-          ? "Document exceeds keyword indexing limits"
-          : "Document source is unavailable or invalid",
+      ...reason,
       completedAt: now,
       lastAttemptAt: now,
     };

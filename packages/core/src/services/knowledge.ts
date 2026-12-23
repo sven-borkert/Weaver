@@ -211,6 +211,14 @@ export async function getKnowledgeStatus(
         (left.documentId ?? "").localeCompare(right.documentId ?? ""),
     )
     .slice(0, FAILURE_LIMIT);
+  const failedDocuments = await db.document.findMany({
+    where: {
+      projectId: input.projectId,
+      id: { in: failures.flatMap((failure) => failure.documentId ?? []) },
+    },
+    select: { id: true, title: true },
+  });
+  const titles = new Map(failedDocuments.map((it) => [it.id, it.title]));
 
   const lastCompletedAt = latestDate([
     keywordCompletion?.completedAt,
@@ -233,7 +241,10 @@ export async function getKnowledgeStatus(
     liveDocuments,
     outdatedExtraction,
     lastCompletedAt,
-    failures,
+    failures: failures.map((failure) => ({
+      ...failure,
+      documentTitle: titles.get(failure.documentId ?? "") ?? null,
+    })),
     queue,
   };
 }

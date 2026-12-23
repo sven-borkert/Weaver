@@ -1,11 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
+  columnShapeIssue,
   dateTimeInstant,
   isRoundTrippingNumber,
   isValidDateTimeCell,
   isValidUrlCell,
   normalizeDateTimeCell,
 } from "./validation";
+
+describe("columnShapeIssue", () => {
+  const column = { id: "c", name: "State", type: "text" as const };
+  const select = { ...column, type: "select" as const };
+
+  it("refuses null characters in names and options", () => {
+    expect(columnShapeIssue(column)).toBeNull();
+    expect(
+      columnShapeIssue({ ...select, options: [{ id: "o", label: "Open" }] }),
+    ).toBeNull();
+    for (const bad of [
+      { ...column, name: "Sta\0te" },
+      { ...select, options: [{ id: "o", label: "Op\0en" }] },
+    ])
+      expect(columnShapeIssue(bad)).toBe("null character in column c");
+  });
+});
 
 describe("datetime cells", () => {
   it("requires a zone designator and a real calendar date", () => {

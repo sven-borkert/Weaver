@@ -92,10 +92,10 @@ export const BOUNDED_JSON_SLACK_CHARS = 64;
 /** The final, guaranteed-small payload when even a shrunk value overflows the budget. */
 const BOUNDED_JSON_FALLBACK = { truncated: true } as const;
 
-/** JSON.stringify writes a surrogate pair as-is and escapes only an unpaired
- * one, which PostgreSQL jsonb rejects. An even run of backslashes before it
+/** JSON.stringify writes a surrogate pair as-is and escapes an unpaired one and
+ * NUL, which PostgreSQL jsonb rejects. An even run of backslashes before it
  * means the text holds a literal backslash rather than an escape. */
-const LONE_SURROGATE_ESCAPE = /(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/g;
+const REFUSED_ESCAPE = /(?<!\\)((?:\\\\)*)\\u(?:0000|d[89a-f][0-9a-f]{2})/g;
 
 function tryStringify(value: unknown): string | undefined {
   try {
@@ -146,8 +146,8 @@ function shrink(input: unknown, remaining: { chars: number }): unknown {
  * the budget runs out; if the shrunk-and-marked value still overflows (e.g.
  * structural overhead outran the estimate), the content is dropped entirely
  * in favor of a small fixed marker — never an unbounded payload. Strings are
- * cut on whole code points, and an unpaired surrogate that arrived in the
- * value becomes U+FFFD, so the result always fits a jsonb column.
+ * cut on whole code points, and an unpaired surrogate or NUL that arrived in
+ * the value becomes U+FFFD, so the result always fits a jsonb column.
  */
 export function boundedJson(
   value: unknown,
@@ -155,7 +155,7 @@ export function boundedJson(
 ): unknown {
   let serialized = tryStringify(value);
   if (serialized !== undefined) {
-    const wellFormed = serialized.replace(LONE_SURROGATE_ESCAPE, "$1\\ufffd");
+    const wellFormed = serialized.replace(REFUSED_ESCAPE, "$1\\ufffd");
     if (wellFormed !== serialized) {
       serialized = wellFormed;
       value = JSON.parse(wellFormed);

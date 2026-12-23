@@ -1,4 +1,5 @@
 import { normalizeAppearance } from "../appearance/metadata";
+import { replaceNull } from "../documents/text";
 import {
   COLUMN_TYPES,
   hasOptions,
@@ -94,7 +95,7 @@ export function parseRows(text: string): TableRow[] {
           `${at}: cell must be a string, finite number, boolean, or array of strings`,
         );
       }
-      out[key] = value;
+      out[key] = typeof value === "string" ? replaceNull(value) : value;
     }
     rows.push({ id, cells: out });
   }
@@ -111,13 +112,20 @@ function parseColumn(raw: unknown, at: string): TableColumn {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new TableFileError(`${at}: column must be an object`);
   }
-  const { id, name, type, options, ...rest } = raw as Record<string, unknown>;
+  const {
+    id,
+    name: rawName,
+    type,
+    options,
+    ...rest
+  } = raw as Record<string, unknown>;
   if (typeof id !== "string" || !CANONICAL_UUID_RE.test(id)) {
     throw new TableFileError(`${at}: invalid column id`);
   }
-  if (typeof name !== "string" || name.length === 0) {
+  if (typeof rawName !== "string" || rawName.length === 0) {
     throw new TableFileError(`${at}: column name must be a non-empty string`);
   }
+  const name = replaceNull(rawName);
   if (
     typeof type !== "string" ||
     !(COLUMN_TYPES as readonly string[]).includes(type)
@@ -158,7 +166,7 @@ function parseColumn(raw: unknown, at: string): TableColumn {
       ) {
         throw new TableFileError(`${at}: invalid option`);
       }
-      return { id: optionId, label };
+      return { id: optionId, label: replaceNull(label) };
     });
     return { id, name, type: type as TableColumn["type"], options: parsed };
   }
@@ -227,7 +235,7 @@ export function parseSchemaFile(text: string): SchemaFile {
   const appearance = normalizeAppearance(rawAppearance);
   return {
     id,
-    title,
+    title: replaceNull(title),
     sourceOfTruth,
     columns: parsedColumns,
     created,

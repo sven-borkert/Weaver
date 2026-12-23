@@ -169,6 +169,31 @@ const lifecycle = (
     ...extra,
   }) as ContentOperation;
 
+describe("Markdown in an operation", () => {
+  const edit = { projectId: PROJECT, documentId: RESOURCE, baseCommitSha: SHA };
+  it.each([
+    {
+      kind: "document.create",
+      projectId: PROJECT,
+      folderPath: [],
+      title: "Notes",
+      markdown: "a\0b",
+    },
+    { kind: "document.edit", ...edit, markdown: "a\0b" },
+    {
+      kind: "document.patch",
+      ...edit,
+      actions: [{ action: "append", text: "a\0b" }],
+    },
+  ])("refuses a null character in $kind", (operation) => {
+    expect(contentOperationSchema.safeParse(operation).error?.issues).toEqual([
+      expect.objectContaining({
+        message: "Text must not contain a null character",
+      }),
+    ]);
+  });
+});
+
 describe("content.lifecycle schema", () => {
   it("sits at index 8 in the union, so persisted operations keep parsing", () => {
     const kinds = contentOperationSchema.options.map(

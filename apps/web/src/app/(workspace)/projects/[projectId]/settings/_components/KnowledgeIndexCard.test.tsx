@@ -39,14 +39,51 @@ vi.mock("~/trpc/react", () => ({
 
 import { KnowledgeIndexCard } from "./KnowledgeIndexCard";
 
-it("shows the embedding model and dimensions of the active and building generations", () => {
-  status.data = {
+function knowledgeStatus(overrides: Record<string, unknown>) {
+  return {
     readiness: {
       keyword: "ready",
       semantic: "building",
       graph: "ready",
       aiConfigured: true,
     },
+    activeGeneration: null,
+    buildingGeneration: null,
+    liveDocuments: 3,
+    outdatedExtraction: 0,
+    lastCompletedAt: null,
+    failures: [],
+    queue: { queued: 0, active: 0 },
+    ...overrides,
+  };
+}
+
+it("names the document of a failure", () => {
+  const failure = {
+    generationId: "keyword",
+    status: "failed",
+    kind: "validation",
+    summary: "The database refused the text of this document",
+    completedAt: null,
+    occurredAt: new Date("2026-12-23T08:00:00.000Z"),
+  };
+  status.data = knowledgeStatus({
+    failures: [
+      { ...failure, documentId: "document-1", documentTitle: "Release notes" },
+      { ...failure, documentId: "document-2", documentTitle: null },
+      { ...failure, documentId: null, documentTitle: null },
+    ],
+  });
+
+  const html = renderToStaticMarkup(<KnowledgeIndexCard projectId="project" />);
+
+  expect(html).toContain("Release notes · Failed · Validation");
+  expect(html).toContain("Document · Failed · Validation");
+  expect(html).toContain("Generation · Failed · Validation");
+});
+
+it("shows the embedding model and dimensions of the active and building generations", () => {
+  status.data = knowledgeStatus({
     activeGeneration: generation("active", {
       model: "text-embedding-3-large",
       dimensions: 3072,
@@ -59,12 +96,7 @@ it("shows the embedding model and dimensions of the active and building generati
       dimensionMode: "native",
       vectorType: "vector",
     }),
-    liveDocuments: 3,
-    outdatedExtraction: 0,
-    lastCompletedAt: null,
-    failures: [],
-    queue: { queued: 0, active: 0 },
-  };
+  });
 
   const html = renderToStaticMarkup(<KnowledgeIndexCard projectId="project" />);
 

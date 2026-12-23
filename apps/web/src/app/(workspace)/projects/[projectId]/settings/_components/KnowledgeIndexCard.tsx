@@ -376,8 +376,9 @@ function KnowledgeStatusSnapshot({
                 className="border-line-faint flex flex-col gap-1 border-b px-3 py-2 last:border-b-0"
               >
                 <span className="text-text text-[12px] font-medium">
-                  {failure.documentId ? "Document" : "Generation"} ·{" "}
-                  {humanize(failure.status)} · {humanize(failure.kind)}
+                  {failure.documentTitle ??
+                    (failure.documentId ? "Document" : "Generation")}{" "}
+                  · {humanize(failure.status)} · {humanize(failure.kind)}
                 </span>
                 <span className="text-text-2 text-[12px] break-words">
                   {failure.summary}

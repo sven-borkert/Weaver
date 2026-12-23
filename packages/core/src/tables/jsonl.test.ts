@@ -116,6 +116,39 @@ describe("jsonl rows", () => {
   });
 });
 
+describe("null characters in a file", () => {
+  it("reads them as a replacement character", () => {
+    expect(
+      parseRows(
+        serializeRows(
+          [COL_TEXT],
+          [{ id: ROW_A.id, cells: { [COL_TEXT.id]: "mi\0lk" } }],
+        ),
+      ),
+    ).toEqual([{ id: ROW_A.id, cells: { [COL_TEXT.id]: "mi\uFFFDlk" } }]);
+    const schema = parseSchemaFile(
+      serializeSchemaFile({
+        id: "55555555-5555-4555-8555-555555555555",
+        title: "Gro\0ceries",
+        sourceOfTruth: "git",
+        columns: [
+          {
+            ...COL_SEL,
+            name: "St\0te",
+            options: [{ ...COL_SEL.options![0]!, label: "Op\0n" }],
+          },
+        ],
+        created: "2026-08-28T10:00:00.000Z",
+        updated: "2026-08-28T10:00:00.000Z",
+      }),
+    );
+    expect(schema).toMatchObject({
+      title: "Gro\uFFFDceries",
+      columns: [{ name: "St\uFFFDte", options: [{ label: "Op\uFFFDn" }] }],
+    });
+  });
+});
+
 describe("schema file", () => {
   const SCHEMA: SchemaFile = {
     id: "55555555-5555-4555-8555-555555555555",

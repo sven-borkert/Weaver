@@ -13,6 +13,7 @@ import {
   type DocumentReview,
   type ReviewerRef,
 } from "./review";
+import { replaceNull } from "./text";
 import { withoutClosingHashes } from "./textEnds";
 
 /** `id` is null for an author outside Weaver; `name` is the name at write time. */
@@ -410,13 +411,14 @@ function parsePythonFile(text: string): {
 
 /** Reads the current format of `kind`; for Markdown also, as `legacy`, the YAML frontmatter of files before version 2. */
 export function parseDocumentFile(
-  text: string,
+  source: string,
   kind: DocumentKind,
 ): {
   meta: DocumentMeta;
   body: string;
   legacy: boolean;
 } {
+  const text = replaceNull(source);
   if (kind === "python") return parsePythonFile(text);
   const comment = COMMENT_RE.exec(text);
   if (comment?.groups) {

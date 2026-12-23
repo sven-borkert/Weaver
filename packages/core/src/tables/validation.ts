@@ -15,6 +15,9 @@ export const MAX_MULTISELECT_VALUES = 200;
  * cannot approve a shape that acceptance would then reject.
  */
 export function columnShapeIssue(column: TableColumn): string | null {
+  const labels = (column.options ?? []).map((option) => option.label);
+  if ([column.name, ...labels].some((text) => text.includes("\0")))
+    return `null character in column ${column.id}`;
   if (hasOptions(column.type)) {
     return !column.options ||
       column.options.length === 0 ||

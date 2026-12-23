@@ -481,7 +481,7 @@ describe("knowledge index operations", () => {
       status.failures.every(
         (failure) =>
           Object.keys(failure).sort().join(",") ===
-            "completedAt,documentId,generationId,kind,occurredAt,status,summary" &&
+            "completedAt,documentId,documentTitle,generationId,kind,occurredAt,status,summary" &&
           failure.summary.length <= 300 &&
           failure.occurredAt.getTime() === failureCompletedAt.getTime(),
       ),

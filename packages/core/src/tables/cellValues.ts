@@ -11,10 +11,14 @@ import {
 
 export type CellError = { rowId: string; columnId: string; reason: string };
 
+const hasNull = (value: CellValue) =>
+  typeof value === "string" && value.includes("\0");
+
 export function isValidCellValue(
   value: CellValue,
   column: TableColumn,
 ): boolean {
+  if (hasNull(value)) return false;
   switch (column.type) {
     case "text":
       return typeof value === "string";
@@ -94,7 +98,9 @@ export function validateRows(
         errors.push({
           rowId: row.id,
           columnId,
-          reason: `invalid value for type ${column.type}`,
+          reason: hasNull(value)
+            ? "contains a null character"
+            : `invalid value for type ${column.type}`,
         });
     }
   }

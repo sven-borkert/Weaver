@@ -5,6 +5,10 @@ import { lockLiveKnowledgeProject } from "@weaver/core/services/knowledgeTargets
 import type { AiProvider } from "@weaver/core/ai/types";
 import { parseDocumentBody } from "@weaver/core/editor/markdown";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
+import { registerKnowledgeJobHandlers } from "@weaver/core/jobs/runtime";
+import { parseKnowledgeConfig } from "@weaver/core/knowledge/config";
+import { withProjectRepo } from "@weaver/core/services/projectRepo";
+import type { PrismaClient } from "@weaver/db/client";
 import { knowledgeSystemContextForTests } from "@weaver/core/jobs/systemContext";
 import { syncDocumentKeywordIndex } from "@weaver/core/services/keywordIndex";
 import {
@@ -21,7 +25,9 @@ import {
   makeProject,
   makeUser,
   resetDb,
+  seedTestLlmRouting,
 } from "./_harness";
+import { drain, sizedRoutingSource } from "./_knowledgePipeline";
 
 const context = knowledgeSystemContextForTests();
 const usage = {
@@ -577,5 +583,120 @@ describe("knowledge processing delivery ownership", () => {
     expect(
       await cleanupSupersededGenerations(context, db, input.projectId),
     ).toBe(5);
+  });
+});
+
+describe("a build with one damaged document", () => {
+  /** Builds the index of three documents; `damage` changes the file of the second. */
+  async function build(input: {
+    damage?: (file: string) => string;
+    refuse?: boolean;
+  }) {
+    let refusedId: string | null = null;
+    // A character that PostgreSQL refuses, in the sections of one document.
+    const db = getPrisma().$extends({
+      query: {
+        documentSearchChunk: {
+          upsert: ({ args, query }) =>
+            query(
+              args.create.documentId === refusedId
+                ? { ...args, create: { ...args.create, content: "\0" } }
+                : args,
+            ),
+        },
+      },
+    }) as unknown as PrismaClient;
+    const queue = new FakeJobQueue();
+    setJobQueueForTests(queue);
+    await seedTestLlmRouting();
+    await registerKnowledgeJobHandlers({
+      queue,
+      context,
+      db,
+      config: parseKnowledgeConfig({ WEAVER_JOBS_ENABLED: "true" }),
+      routing: sizedRoutingSource({ extract: [], embed: [] }),
+    });
+    const maintainer = await makeUser("User", `build-${randomUUID()}`);
+    const project = await makeProject("Build");
+    await addMembership(project.id, maintainer.id, "Maintainer");
+    const caller = callerFor(maintainer);
+    const documents = [];
+    for (const title of ["Alpha", "Beta", "Gamma"])
+      documents.push(
+        await caller.document.create({
+          projectId: project.id,
+          folderPath: [],
+          title,
+          contentJson: parseDocumentBody(`${title} is part of Weaver.`),
+        }),
+      );
+    const damaged = documents[1]!;
+    if (input.refuse) refusedId = damaged.id;
+    if (input.damage)
+      await withProjectRepo(project.id, async (repo) => {
+        const file = await repo.readFileFromWorktree(damaged.path);
+        await repo.writeFileAtomic(damaged.path, input.damage!(file));
+        await repo.commitAll("change from a remote", {
+          name: "Remote",
+          email: "remote@example.com",
+          userId: maintainer.id,
+        });
+      });
+    await caller.document.rebuildIndex({ projectId: project.id });
+    await queue.run("project.reconcile", { projectId: project.id });
+    const jobs = await drain(queue);
+    return { queue, caller, project, damaged, jobs };
+  }
+
+  beforeEach(async () => {
+    await resetDb();
+    vi.stubEnv("WEAVER_JOBS_ENABLED", "true");
+  });
+  afterEach(() => {
+    setJobQueueForTests(null);
+    vi.unstubAllEnvs();
+  });
+
+  it("indexes a file that holds a null character", async () => {
+    const { caller, project, damaged } = await build({
+      damage: (file) => file.replace("part", "p\0rt"),
+    });
+    expect(
+      await caller.knowledge.status({ projectId: project.id }),
+    ).toMatchObject({
+      activeGeneration: { status: "active" },
+      buildingGeneration: null,
+      failures: [],
+    });
+    expect(
+      await getPrisma().documentSearchChunk.findMany({
+        where: { documentId: damaged.id },
+        select: { content: true },
+      }),
+    ).toEqual([{ content: expect.stringContaining("p\uFFFDrt of Weaver") }]);
+  });
+
+  it("ends without a document whose text the database refuses", async () => {
+    const { queue, caller, project, damaged, jobs } = await build({
+      refuse: true,
+    });
+    const status = await caller.knowledge.status({ projectId: project.id });
+    expect(status).toMatchObject({
+      activeGeneration: { status: "active" },
+      buildingGeneration: null,
+    });
+    expect(status.failures).toContainEqual(
+      expect.objectContaining({
+        documentId: damaged.id,
+        documentTitle: "Beta",
+        kind: "validation",
+        summary: "The database refused the text of this document",
+      }),
+    );
+
+    await queue.run("project.reconcile", { projectId: project.id });
+    expect(
+      queue.jobs.slice(jobs).filter((job) => job.name !== "project.reconcile"),
+    ).toEqual([]);
   });
 });

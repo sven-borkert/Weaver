@@ -371,6 +371,21 @@ it.each(["\u2028", "\u2029"])(
   },
 );
 
+describe("null characters in a file", () => {
+  it.each(["markdown", "python"] as const)(
+    "reads them from a %s file as a replacement character",
+    (kind) => {
+      const file = composeDocumentFile(meta, "one\ntwo\n", kind)
+        .replace("two", "t\0o")
+        .replace("said", "s\0id");
+      expect(parseDocumentFile(file, kind)).toMatchObject({
+        body: "one\nt\uFFFDo\n",
+        meta: { title: 'He s\uFFFDid: "42" — ok' },
+      });
+    },
+  );
+});
+
 describe("authorForUser", () => {
   const id = "6f1f39d4-3f6a-4b7e-9a80-0a4c3a3f1b2c";
 

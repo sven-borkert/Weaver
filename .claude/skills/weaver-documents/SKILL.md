@@ -1249,7 +1249,9 @@ for the peer OAuth client and `weaver-admin` for the registry.
 `validateDocumentContent` bounds JSON before ProseMirror construction: 2 MB,
 100 levels of JSON nesting and 25,000 typed nodes. Crossrefs require canonical
 lowercase UUIDs and valid target/label attributes. Serializer failures are
-BAD_REQUEST. Restore requires the viewed `expectedHeadCommitSha` and compares
+BAD_REQUEST. A NUL character is refused in content JSON and tool input
+(`markdownTextSchema`) and read as U+FFFD from files and Markdown (`replaceNull`),
+because PostgreSQL cannot store it. Restore requires the viewed `expectedHeadCommitSha` and compares
 it under the Git lock. Git commits strip ASCII controls from caller message
 and author fields; local Git subprocesses have a 60-second timeout. Remote
 settings display the persisted host-key SHA256 fingerprint separately from

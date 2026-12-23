@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "sonner";
+import { replaceNull } from "@weaver/core/documents/text";
 import { documentExtensions } from "@weaver/core/editor/extensions";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -109,6 +110,7 @@ export function DocumentEditor(props: DocumentEditorProps) {
           "aria-multiline": "true",
           role: "textbox",
         },
+        transformPastedText: replaceNull,
         handlePaste: (_view, event) => {
           const files = Array.from(event.clipboardData?.files ?? []).filter(
             isDocumentImageFile,

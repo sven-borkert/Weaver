@@ -724,6 +724,62 @@ describe("table router — core", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("refuses null characters and heals a file that holds them", async () => {
+    const { project, caller, actor } = await setupProjectWith("Editor", "null");
+    const create = (column: string, cell: string) =>
+      caller.table.create({
+        projectId: project.id,
+        folderPath: [],
+        title: "Stock",
+        columns: [{ ...TEXT_COL, name: column }],
+        rows: [{ id: ROW_1, cells: { [TEXT_COL.id]: cell } }],
+      });
+    await expect(create("It\0em", "milk")).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: `null character in column ${TEXT_COL.id}`,
+    });
+    await expect(create("Item", "mi\0lk")).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("contains a null character"),
+    });
+
+    const table = await create("Item", "milk");
+    await withProjectRepo(project.id, async (repo) => {
+      for (const [name, from, to] of [
+        ["schema.json", '"Item"', '"It\\u0000em"'],
+        ["data.jsonl", '"milk"', '"mi\\u0000lk"'],
+      ] as const) {
+        const path = `${table.path}/${name}`;
+        const text = await repo.readFileFromWorktree(path);
+        expect(text).toContain(from);
+        await repo.writeFileAtomic(path, text.replace(from, to));
+      }
+      await repo.commitAll("change from a remote", {
+        name: "Remote",
+        email: actor.email,
+        userId: actor.id,
+      });
+    });
+    const ref = { projectId: project.id, tableId: table.id };
+    const opened = await caller.table.get(ref);
+    expect(opened.columns).toEqual([{ ...TEXT_COL, name: "It\uFFFDem" }]);
+    expect(opened.rows).toEqual([
+      { id: ROW_1, cells: { [TEXT_COL.id]: "mi\uFFFDlk" } },
+    ]);
+    await caller.table.save({
+      ...ref,
+      baseCommitSha: opened.baseCommitSha,
+      columns: opened.columns,
+      rows: [...opened.rows, { id: ROW_2, cells: { [TEXT_COL.id]: "eggs" } }],
+    });
+    await withProjectRepo(project.id, async (repo) => {
+      for (const name of ["schema.json", "data.jsonl"])
+        expect(
+          await repo.readFileFromWorktree(`${table.path}/${name}`),
+        ).not.toContain("u0000");
+    });
+  });
+
   it("enforces row, column, select-option, and string caps", async () => {
     const { project, caller } = await setupProjectWith("Editor", "tc6b");
     await expect(

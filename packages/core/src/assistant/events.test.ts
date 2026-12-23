@@ -79,9 +79,18 @@ describe("boundedJson keeps payloads storable in jsonb", () => {
     ).toEqual({ text: "cut \uFFFD", "\uFFFD": ["\uFFFDx", "ok 😀"] });
   });
 
+  it("replaces a null character in keys and values with U+FFFD", () => {
+    expect(boundedJson({ text: "a\0b", "\0": ["\0\0"] })).toEqual({
+      text: "a\uFFFDb",
+      "\uFFFD": ["\uFFFD\uFFFD"],
+    });
+  });
+
   it("leaves a literal backslash-u sequence alone", () => {
-    const value = { text: "C:\\ud83d and \\\uD83D" };
-    expect(boundedJson(value)).toEqual({ text: "C:\\ud83d and \\\uFFFD" });
+    const value = { text: "C:\\ud83d, C:\\u0000 and \\\uD83D" };
+    expect(boundedJson(value)).toEqual({
+      text: "C:\\ud83d, C:\\u0000 and \\\uFFFD",
+    });
   });
 });
 

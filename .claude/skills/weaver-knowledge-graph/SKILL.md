@@ -146,6 +146,8 @@ metadata only—never rows, embeddings, entities, or relations.
   semantic ready and matches its per-document index lights.
 - Keyword sync records terminal validation/source failures, exposes them in status,
   and skips their automatic redelivery until the SHA changes or a Maintainer retries.
+  A `RangeError` and data that PostgreSQL refuses (`isRefusedData` in `services/sql.ts`)
+  are terminal; any other error is thrown and retried, and keeps a build open.
   The retry cursor reserves `00000000-0000-4000-8000-000000000000` for keyword pages
   before generation pages, sharing the 200-item budget. Same-SHA repair deletes
   obsolete chunk identities before upsert. Enrichment alone may skip an already-ready

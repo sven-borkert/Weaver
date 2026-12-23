@@ -676,6 +676,26 @@ describe("validateDocumentContent image rules", () => {
   });
 });
 
+describe("null characters", () => {
+  it("reads them from Markdown as a replacement character", () => {
+    const read = parseDocumentBody("a\0b\n\n```js\nc\0\n```\n");
+    expect(read.content).toMatchObject([
+      { type: "paragraph", content: [{ text: "a\uFFFDb" }] },
+      { type: "codeBlock", content: [{ text: "c\uFFFD" }] },
+    ]);
+    expect(() => validateDocumentContent(read)).not.toThrow();
+  });
+
+  it.each<[string, JSONContent]>([
+    ["text", { type: "paragraph", content: [{ type: "text", text: "a\0b" }] }],
+    ["an attribute", { type: "image", attrs: { src: "a.png", alt: "\0" } }],
+  ])("refuses them in %s", (_, block) => {
+    expect(() =>
+      validateDocumentContent({ type: "doc", content: [block] }),
+    ).toThrow("The text contains a null character");
+  });
+});
+
 describe("markdown escaping round-trip", () => {
   const doc = (...content: JSONContent[]): JSONContent => ({
     type: "doc",

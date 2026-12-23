@@ -6,6 +6,7 @@ import {
   decodeUtf8Strict,
   isPlainText,
   normalizeDocumentText,
+  replaceNull,
 } from "./text";
 
 describe("normalizeDocumentText", () => {
@@ -14,6 +15,13 @@ describe("normalizeDocumentText", () => {
     expect(normalizeDocumentText("a\n")).toBe("a\n");
     expect(normalizeDocumentText("")).toBe("");
     expect(normalizeDocumentText("a\n\n")).toBe("a\n\n");
+  });
+});
+
+describe("replaceNull", () => {
+  it("replaces each null character with the sign Markdown gives it", () => {
+    expect(replaceNull("a\0b\0\0")).toBe("a\uFFFDb\uFFFD\uFFFD");
+    expect(replaceNull("a\tb\n")).toBe("a\tb\n");
   });
 });
 

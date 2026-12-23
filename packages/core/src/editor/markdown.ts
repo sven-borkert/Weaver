@@ -2,6 +2,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import type { MarkdownToken } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import { classifyImageSrc } from "../documents/images";
+import { replaceNull } from "../documents/text";
 import { withoutEnd } from "../documents/textEnds";
 import { CANONICAL_UUID_RE } from "../tables/validation";
 import { documentExtensions } from "./extensions";
@@ -56,6 +57,10 @@ function validateContentBounds(json: unknown): void {
     if (typeof value === "string") {
       if (value.length > MAX_CONTENT_BYTES)
         throw new Error("document too large");
+      if (value.includes("\0"))
+        throw new Error(
+          "The text contains a null character. Remove it and try again.",
+        );
       bytes += encoder.encode(value).byteLength;
       if (bytes > MAX_CONTENT_BYTES) throw new Error("document too large");
     } else if (value && typeof value === "object") {
@@ -445,7 +450,8 @@ function withItemParagraphs(node: JSONContent): JSONContent {
 }
 
 /** A line with the form of a link definition stays text unless something links to it. */
-export function parseDocumentBody(markdown: string): JSONContent {
+export function parseDocumentBody(source: string): JSONContent {
+  const markdown = replaceNull(source);
   const manager = getManager();
   return liftInlineImages(
     withItemParagraphs(

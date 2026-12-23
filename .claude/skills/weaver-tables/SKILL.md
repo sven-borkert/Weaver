@@ -414,3 +414,6 @@ Git state so later edits or deletions are preserved.
 ## Review hardening invariants
 
 Every historical table lookup requires ancestry of a pinned HEAD, including diff, restore and stale-save bases.
+
+A NUL character in a title, column name, option or cell is refused on write and read as U+FFFD by `parseSchemaFile`/`parseRows`.
+Reads run the write checks too (`tableDataIssue`), so a new write rule needs the same tolerance on read, or old tables no longer open.
