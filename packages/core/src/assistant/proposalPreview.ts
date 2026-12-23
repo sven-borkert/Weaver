@@ -23,6 +23,7 @@ const CONTEXT_LINES = 3;
 // The time to compare grows with the square of the changed lines.
 const MAX_COMPARED_CHANGES = 4_000;
 const SPARE_CHARS = 500;
+const MAX_COLUMN_CHARS = MAX_PREVIEW_CHARS / 2;
 const MAX_ROW_NAME_CHARS = 40;
 const MAX_HEADING_CHARS = 100;
 const MARKDOWN_HEADING = /^#{1,6} /;
@@ -171,26 +172,64 @@ function fitLists(sizes: number[][], space: number): number[] {
   return fitting;
 }
 
+/** Tables with very many options show only those that the shown values name. */
+function optionsShown(columns: TableColumn[]) {
+  const options = columns.flatMap((column) => column.options ?? []);
+  const sizes = new Map<unknown, number>(
+    sizeOf(columns) > MAX_COLUMN_CHARS
+      ? options.map((option) => [option.id, sizeOf(option)])
+      : [],
+  );
+  const named = (values: unknown[]) =>
+    values.flat().filter((value) => sizes.has(value));
+  return {
+    areCut: sizes.size > 0,
+    /** The space that the options of these values take. */
+    size: (values: unknown[]) =>
+      named(values).reduce<number>((sum, id) => sum + sizes.get(id)!, 0),
+    /** Columns with the options of these values, and a sign for the others. */
+    within: (values: unknown[]) => {
+      const used = new Set(named(values));
+      return (column: TableColumn): TableColumn =>
+        sizes.size === 0 || !column.options
+          ? column
+          : {
+              ...column,
+              options: [
+                ...column.options.filter(({ id }) => used.has(id)),
+                { id: "", label: "…" },
+              ],
+            };
+    },
+  };
+}
+
+const valuesOf = (rows: TableRow[]) =>
+  rows.flatMap((row) => Object.values(row.cells));
+
 export function newTablePreview(
   { title, columns, rows }: TableData,
   folderPath: string[],
 ): unknown {
+  const options = optionsShown(columns);
   const frame = {
     kind: "table",
     title,
     folder: folderPath.join("/"),
-    columns,
+    columns: columns.map(options.within([])),
     rowCount: rows.length,
   };
   const [shown] = fitLists(
-    [rows.map(sizeOf)],
+    [rows.map((row) => sizeOf(row) + options.size(valuesOf([row])))],
     MAX_PREVIEW_CHARS - SPARE_CHARS - sizeOf(frame),
   );
+  const sampleRows = rows.slice(0, shown);
   return boundedJson(
     {
       ...frame,
-      sampleRows: rows.slice(0, shown),
-      truncated: shown! < rows.length,
+      columns: columns.map(options.within(valuesOf(sampleRows))),
+      sampleRows,
+      truncated: shown! < rows.length || options.areCut,
     },
     MAX_PREVIEW_CHARS,
   );
@@ -211,12 +250,17 @@ function rowName(row: TableRow, index: number, columns: TableColumn[]): string {
 
 export function tableChangePreview(from: TableData, to: TableData): unknown {
   const diff = diffTables(from, to);
-  const removedColumns = new Set<string>();
+  const removedColumns = new Map<string, TableColumn>();
   const redefinedColumns = new Set<string>();
+  // Their options are part of the change, so the card shows all of them.
+  const withNewOptions = new Set<string>();
   for (const change of diff.columnChanges) {
-    if (change.kind === "removed") removedColumns.add(change.column.id);
+    if (change.kind === "removed")
+      removedColumns.set(change.column.id, change.column);
     if (change.kind === "retyped" || change.kind === "options")
       redefinedColumns.add(change.columnId);
+    if (change.kind === "options") withNewOptions.add(change.columnId);
+    if (change.kind === "added") withNewOptions.add(change.column.id);
   }
   const names = new Map(
     from.rows.map((row, index) => [row.id, rowName(row, index, from.columns)]),
@@ -231,24 +275,54 @@ export function tableChangePreview(from: TableData, to: TableData): unknown {
   const removedIds = new Set(diff.removedRows);
   const addedRows = to.rows.filter((row) => addedIds.has(row.id));
   const removedRows = from.rows.filter((row) => removedIds.has(row.id));
-  const frame = {
-    kind: "table",
-    columns: to.columns,
-    previousColumns: from.columns.filter((column) =>
-      redefinedColumns.has(column.id),
-    ),
+  const previousColumns = from.columns.filter((column) =>
+    redefinedColumns.has(column.id),
+  );
+  const options = optionsShown([
+    ...to.columns,
+    ...previousColumns,
+    ...removedColumns.values(),
+  ]);
+  const frameFor = (values: unknown[]) => {
+    const within = options.within(values);
+    const cut = (column: TableColumn) =>
+      withNewOptions.has(column.id) ? column : within(column);
+    return {
+      columns: to.columns.map(cut),
+      previousColumns: previousColumns.map(cut),
+      columnChanges: diff.columnChanges.map((change) =>
+        change.kind === "removed"
+          ? { ...change, column: cut(change.column) }
+          : change,
+      ),
+    };
   };
   const outline = { ...diff, addedRows: [], removedRows: [], changedCells: [] };
   // Each row also takes the space of its ID in `diff`.
-  const rowSize = (row: TableRow) => sizeOf(row) + sizeOf(row.id);
+  const rowSize = (row: TableRow) =>
+    sizeOf(row) + sizeOf(row.id) + options.size(valuesOf([row]));
   const [added, removed, changed] = fitLists(
     [
       addedRows.map(rowSize),
       removedRows.map(rowSize),
-      changedCells.map(sizeOf),
+      changedCells.map(
+        (cell) => sizeOf(cell) + options.size([cell.from, cell.to]),
+      ),
     ],
-    MAX_PREVIEW_CHARS - SPARE_CHARS - sizeOf(frame) - sizeOf(outline),
+    MAX_PREVIEW_CHARS -
+      SPARE_CHARS -
+      sizeOf(frameFor([])) -
+      sizeOf({ ...outline, columnChanges: [] }),
   ) as [number, number, number];
+  const shown = {
+    addedRows: addedRows.slice(0, added),
+    removedRows: removedRows.slice(0, removed),
+    changedCells: changedCells.slice(0, changed),
+  };
+  const { columnChanges, ...columns } = frameFor([
+    ...valuesOf([...shown.addedRows, ...shown.removedRows]),
+    ...shown.changedCells.flatMap((cell) => [cell.from, cell.to]),
+  ]);
   const hidden = {
     addedRows: addedRows.length - added,
     removedRows: removedRows.length - removed,
@@ -256,15 +330,18 @@ export function tableChangePreview(from: TableData, to: TableData): unknown {
   };
   return boundedJson(
     {
-      ...frame,
+      kind: "table",
+      // First, because a preview that is still too large is cut at its end.
       diff: {
         ...diff,
+        columnChanges,
         addedRows: diff.addedRows.slice(0, added),
         removedRows: diff.removedRows.slice(0, removed),
-        changedCells: changedCells.slice(0, changed),
+        changedCells: shown.changedCells,
       },
-      addedRows: addedRows.slice(0, added),
-      removedRows: removedRows.slice(0, removed),
+      addedRows: shown.addedRows,
+      removedRows: shown.removedRows,
+      ...columns,
       hidden,
       truncated: Object.values(hidden).some((count) => count > 0),
     },

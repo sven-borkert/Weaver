@@ -287,6 +287,115 @@ describe("tableChangePreview", () => {
   });
 });
 
+describe("the preview of a table with very many select options", () => {
+  const option = (column: number, index: number) => ({
+    id: `00000000-0000-4000-8000-${String(column * 1_000 + index).padStart(12, "0")}`,
+    label: `Option ${index} of column ${column}`,
+  });
+  const columns = Array.from({ length: 100 }, (_, column): TableColumn => ({
+    id: `c${column}`,
+    name: `Column ${column}`,
+    type: column === 0 ? "text" : "multiselect",
+    ...(column > 0 && {
+      options: Array.from({ length: 200 }, (_, index) => option(column, index)),
+    }),
+  }));
+  const rows = [
+    row("r1", { c0: "Lamp", c1: [option(1, 7).id] }),
+    row("r2", { c0: "Desk", c2: [option(2, 3).id] }),
+  ];
+  const table: TableData = { title: "Products", columns, rows };
+  const more = { id: "", label: "…" };
+
+  it("holds a change and the options that it names", () => {
+    const added = row("r3", { c0: "Chair", c3: [option(3, 9).id] });
+    const preview = change(table, {
+      ...table,
+      rows: [row("r1", { c0: "Lamp", c1: [option(1, 8).id] }), added],
+    });
+    expect(preview.diff.changedCells).toMatchObject([
+      { row: "1 · Lamp", from: [option(1, 7).id], to: [option(1, 8).id] },
+    ]);
+    expect(preview.addedRows).toEqual([added]);
+    expect(preview.removedRows).toEqual([rows[1]]);
+    expect(preview.truncated).toBe(false);
+    expect(preview.columns.slice(0, 5)).toEqual([
+      columns[0],
+      { ...columns[1], options: [option(1, 7), option(1, 8), more] },
+      { ...columns[2], options: [option(2, 3), more] },
+      { ...columns[3], options: [option(3, 9), more] },
+      { ...columns[4], options: [more] },
+    ]);
+  });
+
+  it("holds all options of a column whose options change or that is new", () => {
+    const changed = { ...columns[1]!, options: columns[1]!.options!.slice(1) };
+    const added = { ...columns[2]!, id: "new", name: "New" };
+    const preview = change(table, {
+      ...table,
+      columns: [columns[0]!, changed, ...columns.slice(3), added],
+      rows: [rows[0]!, row("r2", { c0: "Desk" })],
+    });
+    expect(preview.columns[1]).toEqual(changed);
+    expect(preview.previousColumns).toEqual([columns[1]]);
+    expect(preview.columns.at(-1)).toEqual(added);
+    expect(preview.diff).toMatchObject({
+      columnChanges: [
+        { kind: "options", columnId: "c1" },
+        { kind: "added", column: added },
+        {
+          kind: "removed",
+          column: { ...columns[2], options: [option(2, 3), more] },
+        },
+      ],
+    });
+    expect(preview.truncated).toBe(false);
+  });
+
+  it("holds the rows of a new table and tells that options are missing", () => {
+    expect(newTablePreview(table, [])).toMatchObject({
+      title: "Products",
+      rowCount: 2,
+      sampleRows: rows,
+      truncated: true,
+      columns: [
+        columns[0],
+        { ...columns[1], options: [option(1, 7), more] },
+        { ...columns[2], options: [option(2, 3), more] },
+        ...columns.slice(3).map((column) => ({ ...column, options: [more] })),
+      ],
+    });
+  });
+
+  it("stays within the size limit when many rows name many options", () => {
+    const many = Array.from({ length: 200 }, (_, index) =>
+      row(
+        `new-${index}`,
+        Object.fromEntries(
+          columns
+            .slice(1)
+            .map(({ id }, column) => [id, [option(column + 1, index).id]]),
+        ),
+      ),
+    );
+    const preview = change(table, { ...table, rows: [...rows, ...many] });
+    expect(preview.addedRows.length).toBeGreaterThan(20);
+    expect(preview.hidden.addedRows).toBe(200 - preview.addedRows.length);
+    expect(JSON.stringify(preview).length).toBeLessThanOrEqual(
+      MAX_PREVIEW_CHARS,
+    );
+    const labels = new Set(
+      preview.columns
+        .flatMap(({ options }) => options ?? [])
+        .map(({ id }) => id),
+    );
+    const named = preview.addedRows.flatMap(({ cells }) =>
+      Object.values(cells).flat(),
+    );
+    expect(named.every((id) => labels.has(String(id)))).toBe(true);
+  });
+});
+
 describe("newTablePreview", () => {
   it("holds title, folder and every row", () => {
     const rows = Array.from({ length: 900 }, (_, index) =>

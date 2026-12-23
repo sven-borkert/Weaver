@@ -89,10 +89,10 @@ export function localDateTimeInputToCell(
 /** Formats a datetime cell for display in the viewer's own locale/zone. */
 export function formatDateTimeCell(cell: string, locale?: string): string {
   const ms = Date.parse(cell);
-  return Number.isFinite(ms)
-    ? new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(ms)
-    : cell;
+  if (!Number.isFinite(ms)) return cell;
+  const hasSeconds = ms % 60_000 !== 0;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: hasSeconds ? "medium" : "short",
+  }).format(ms);
 }

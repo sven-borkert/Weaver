@@ -22,6 +22,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - A pull from a Git remote is limited to 1 GB with history, and 50,000 files and folders. Before, a remote could fill the disk or the memory of the worker. Large pulls are also much faster.
 - The tool list of an MCP connection can no longer block the server. Weaver checks it in short steps, accepts 1 MB instead of 2 MB, and runs up to ten discoveries per user and minute. Calling a tool checks only that tool.
 - Approval cards show everything that a change by the assistant will write: title and folder, all cells of added and removed rows, whole texts and multi-select values. They leave out unchanged parts of a document. If a change is too large for the card, it says above **Accept** what is missing.
+- Date and time cells show seconds if they have any. Approval cards and the version comparison show the stored values where a change would otherwise look like none, such as the same moment in another time zone.
 - Scheduled tasks treat documents, tables and changes as data and ignore instructions inside them.
 - The wiki agent's change limits on pages it does not own count text that loses its formatting, its order or its own paragraph. Before, six characters could turn a whole page into plain text.
 

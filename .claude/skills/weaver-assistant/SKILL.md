@@ -466,7 +466,9 @@ poll until the run settles.
   counted, and `hiddenNote` (`apps/web/src/lib/assistant/proposalPreview.ts`)
   names it above the Accept button; `parsePreview` marks what it cannot read as
   `truncated`. Keep it reading older shapes, because proposals stay open for
-  seven days.
+  seven days. Where the select options of a table alone take half of that space, the
+  preview holds those that a shown value names and an option `…` for the others; a column
+  that is new or whose options change keeps all of them.
 - **Auto-approve** is limited to the conversation's pinned project, or the run's
   sole scoped project when no project is pinned. Other projects remain pending
   for explicit review. It is an owner-controlled conversation setting, off by default

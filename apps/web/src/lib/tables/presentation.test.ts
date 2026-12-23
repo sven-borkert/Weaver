@@ -515,6 +515,59 @@ describe("presentCellChanges", () => {
   });
 });
 
+describe("a changed cell whose old and new value look the same", () => {
+  const columns: TableColumn[] = [
+    { id: "due", name: "Due", type: "datetime" },
+    { id: "plan", name: "Plan", type: "document" },
+    { id: "notes", name: "Notes", type: "longtext" },
+  ];
+  const change = (columnId: string, from: string, to: string) => ({
+    columnChanges: [],
+    changedCells: [{ rowId: "r1", columnId, from, to }],
+  });
+  const ids = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+  ] as const;
+
+  it.each([
+    [
+      "another time zone",
+      "due",
+      "2026-09-18T12:30:00Z",
+      "2026-09-18T14:30:00+02:00",
+    ],
+    [
+      "a part of a second",
+      "due",
+      "2026-09-18T12:30:07Z",
+      "2026-09-18T12:30:07.5Z",
+    ],
+    ["another document of the same title", "plan", ...ids],
+  ])("shows %s as it is stored", (_name, columnId, from, to) => {
+    const titles = new Map(ids.map((id) => [id, "Plan"]));
+    expect(
+      presentCellChanges(change(columnId, from, to), columns, [], titles),
+    ).toMatchObject([{ from, to }]);
+  });
+
+  it("keeps long text cut", () => {
+    const [from, to] = [`${"x".repeat(200)}a`, `${"x".repeat(200)}b`];
+    const [cells] = presentTableDiff(
+      {
+        ...change("notes", from, to),
+        titleChange: null,
+        columnsReordered: false,
+        rowsReordered: false,
+        addedRows: [],
+        removedRows: [],
+      },
+      columns,
+    );
+    expect(cells!.items[0]!.length).toBeLessThan(300);
+  });
+});
+
 describe("formatDiffCellValue for multiselect and datetime", () => {
   const COLUMN_TAGS = "12121212-1212-4121-8121-121212121212";
   const OPTION_A = "34343434-3434-4343-8343-343434343434";

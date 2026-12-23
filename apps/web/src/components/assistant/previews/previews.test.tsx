@@ -256,6 +256,19 @@ describe("TableCreatePreview", () => {
     expect(created(table([]), [])).toContain("Folder project root");
   });
 
+  it("names the options in use and marks the others of a table with very many", () => {
+    const options = Array.from({ length: 5_000 }, (_, index) => ({
+      id: `option-${index}`,
+      label: `${index} ${"x".repeat(50)}`,
+    }));
+    const [name] = COLUMNS;
+    const tags = { ...COLUMNS[2]!, options };
+    const row = { id: "r1", cells: { c1: "Lamp", c3: ["option-7"] } };
+    const text = created(table([row], { columns: [name!, tags] }), []);
+    expect(text).toContain(`Tags (multiselect: ${options[7]!.label}, …)`);
+    expect(text).toContain(`Lamp ${options[7]!.label}`);
+  });
+
   it("starts with 20 rows and offers all of them", () => {
     const text = created(table(numberedRows(45, 1)), []);
     expect(text).toContain("Item 19");

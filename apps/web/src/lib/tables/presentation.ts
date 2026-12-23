@@ -178,15 +178,16 @@ export function formatCellValue(
   }
 }
 
+const isCutInLists = (column: ColumnFormat | undefined) =>
+  column?.type === "longtext" || column?.type === "url";
+
 /** The value for a list of many changes, where long text is cut. */
 export function formatDiffCellValue(
   value: CellValue | null,
   column: ColumnFormat | undefined,
 ): string {
   const text = formatCellValue(value, column);
-  return column?.type === "longtext" || column?.type === "url"
-    ? truncateDiffText(text)
-    : text;
+  return isCutInLists(column) ? truncateDiffText(text) : text;
 }
 
 const byId = <T extends { id: string }>(items: readonly T[]) =>
@@ -239,10 +240,17 @@ function describeCellChanges(
     const oldColumn = before.get(columnId) ?? newColumn;
     const name =
       (newColumn ?? oldColumn)?.name ?? `Column ${shortId(columnId)}`;
+    const texts = { from: format(from, oldColumn), to: format(to, newColumn) };
+    // One moment in two time zones, or two documents of one title.
+    const looksTheSame =
+      texts.from === texts.to &&
+      typeof from === "string" &&
+      typeof to === "string" &&
+      oldColumn?.type === newColumn?.type &&
+      !isCutInLists(newColumn);
     return {
       label: `Row ${row ?? shortId(rowId)} · ${name}`,
-      from: format(from, oldColumn),
-      to: format(to, newColumn),
+      ...(looksTheSame ? { from, to } : texts),
     };
   });
 }

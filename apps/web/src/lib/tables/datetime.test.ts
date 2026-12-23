@@ -130,6 +130,12 @@ describe("formatDateTimeCell", () => {
     expect(formatted).not.toBe("2026-09-18T12:30:00Z");
   });
 
+  it("shows seconds only where the cell has some", () => {
+    const time = (cell: string) => formatDateTimeCell(cell, "en-US");
+    expect(time("2026-09-18T12:30:00Z")).toMatch(/:30\s[AP]M$/);
+    expect(time("2026-09-18T12:30:07Z")).toMatch(/:30:07\s[AP]M$/);
+  });
+
   it("returns the raw cell for an unparsable value", () => {
     expect(formatDateTimeCell("not-a-date", "en-US")).toBe("not-a-date");
   });
