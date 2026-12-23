@@ -335,6 +335,10 @@ in `packages/external-mcp/src/result.ts`; truncation preserves whole code points
   in strict mode, so a `format` value outside the registered set (`date`,
   `time`, `date-time`, `uuid`, `email`, `uri`) marks the tool unsupported;
   add only fixed `ajv-formats` full-mode formats.
+- Combine abort signals with `anySignal` (`@weaver/config/abortSignals`, a lint
+  rule enforces it). Node never frees a signal that `AbortSignal.any` makes from
+  a timeout, nor what its abort reason refers to: for a discovery, the whole
+  tool list.
 
 `services/externalMcp.ts` exports connection CRUD, discovery and review with
 `assertConnectionManager` (the owner) inside every management entry. Runtime

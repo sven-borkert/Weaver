@@ -14,6 +14,7 @@ import {
   type AnyToolContract,
   type ToolContext,
 } from "@weaver/assistant-tools/contract";
+import { anySignal } from "@weaver/config/abortSignals";
 import type { SourceLocator } from "@weaver/core/assistant/citations";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
 import { z } from "zod";
@@ -213,7 +214,7 @@ export async function executeContract(
   const started = Date.now();
   // Parsing again would refuse converted values, such as a date made from a string.
   const metadata = acceptedToolMetadata(args);
-  const signal = AbortSignal.any([
+  const signal = anySignal([
     requestSignal,
     AbortSignal.timeout(deps.toolTimeoutMs),
   ]);

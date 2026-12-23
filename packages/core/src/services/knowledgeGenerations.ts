@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { anySignal } from "@weaver/config/abortSignals";
 import { isAiExempt } from "../knowledge/aiExempt";
 import { carryForwardGraph } from "./knowledgeCarryForward";
 import { knowledgeTransaction } from "./knowledgeTargets";
@@ -740,9 +741,7 @@ export async function processGenerationDocument(
     options?.deadlineMs ?? KNOWLEDGE_ENRICHMENT_DEADLINE_MS,
   );
   const callOptions: AiCallOptions = {
-    signal: options?.signal
-      ? AbortSignal.any([options.signal, deadline])
-      : deadline,
+    signal: options?.signal ? anySignal([options.signal, deadline]) : deadline,
   };
   const prepared = await prepareGenerationDocument(
     context,

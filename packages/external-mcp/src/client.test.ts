@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { startMcpFixture } from "./testing/server";
 import { createExternalMcpTransport } from "./client";
@@ -52,6 +54,40 @@ async function connect(
     throw error;
   }
 }
+
+it("keeps nothing of a closed session in memory", async () => {
+  setFlagsFromString("--expose-gc");
+  const collectGarbage = runInNewContext("gc") as () => void;
+  const server = await startMcpFixture({ toolCount: 5 });
+  const useSession = async () => {
+    const token = async () => null;
+    const session = await createExternalMcpTransport({ fetchImpl: fetch }).open(
+      {
+        endpoint: server.url,
+        token,
+        signal: AbortSignal.timeout(60_000),
+        timeoutMs: 5000,
+      },
+    );
+    await session.discover();
+    await session.call({ name: "read_counter", arguments: {} });
+    await session.close();
+    return new WeakRef(token);
+  };
+  try {
+    const held = await useSession();
+    await vi.waitFor(
+      () => {
+        collectGarbage();
+        // A failed comparison with the object itself would keep it in its error.
+        expect(held.deref() === undefined).toBe(true);
+      },
+      { timeout: 3000, interval: 50 },
+    );
+  } finally {
+    await server.close();
+  }
+});
 
 it("releases each stateful session after catalog and tool operations", async () => {
   const server = await startMcpFixture({ requireSession: true });

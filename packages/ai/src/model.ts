@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { createPinnedFetch } from "@weaver/config/outboundFetch";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -54,7 +55,7 @@ export function credentialFetch(options: {
       options.requestTimeoutMs,
     );
     const signal = init?.signal
-      ? AbortSignal.any([init.signal, controller.signal])
+      ? anySignal([init.signal, controller.signal])
       : controller.signal;
     try {
       // The timeout guards time-to-headers; the streamed body stays bound to the caller's signal.

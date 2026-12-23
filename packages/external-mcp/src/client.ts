@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { createPinnedFetch } from "@weaver/config/outboundFetch";
 import {
   Client,
@@ -37,7 +38,7 @@ export function createExternalMcpTransport({
       )
         throw new ExternalMcpError("INVALID_ARGUMENTS");
       const controller = new AbortController();
-      const signal = AbortSignal.any([options.signal, controller.signal]);
+      const signal = anySignal([options.signal, controller.signal]);
       const guardedFetch = createPinnedFetch(fetchImpl, {
         rejectUnauthorized: !options.insecureTls,
       });
@@ -130,7 +131,7 @@ export function createExternalMcpTransport({
         if (closing) throw new ExternalMcpError("CLOSED");
         if (busy) throw new ExternalMcpError("BUSY");
         busy = true;
-        const requestSignal = AbortSignal.any([
+        const requestSignal = anySignal([
           signal,
           AbortSignal.timeout(timeoutMs),
         ]);

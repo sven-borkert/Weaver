@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import busboy from "busboy";
+import { anySignal } from "@weaver/config/abortSignals";
 import { isIconAssetPath } from "@weaver/core/appearance/icons";
 import {
   parseFolderMetadata,
@@ -189,7 +190,7 @@ export async function parseArchiveImportForm(
       ),
       parser,
       {
-        signal: AbortSignal.any([req.signal, AbortSignal.timeout(120_000)]),
+        signal: anySignal([req.signal, AbortSignal.timeout(120_000)]),
       },
     );
   } catch (error) {

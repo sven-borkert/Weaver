@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { monitorProcessMemory } from "@weaver/core/process/memoryMonitor";
 import { fork } from "node:child_process";
 import {
@@ -39,7 +40,7 @@ export function createIsolatedNativeParser(
           },
         });
         const lifetime = new AbortController();
-        const providerSignal = AbortSignal.any([signal, lifetime.signal]);
+        const providerSignal = anySignal([signal, lifetime.signal]);
         let outcome: ParseOutcome | undefined;
         let failure: Error | undefined;
         let route: OcrRoute | undefined;

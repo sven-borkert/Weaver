@@ -1,5 +1,6 @@
 export { sweepStaleGitRemoteKeys } from "@weaver/git-store/remote";
 import { randomUUID } from "node:crypto";
+import { anySignal } from "@weaver/config/abortSignals";
 import type { Prisma, PrismaClient } from "@weaver/db/client";
 import type { CommitAuthor } from "@weaver/git-store";
 import {
@@ -315,7 +316,7 @@ export async function pushProjectGitRemote(input: {
     }
     const deadline = AbortSignal.timeout(120_000);
     const signal = input.signal
-      ? AbortSignal.any([input.signal, deadline])
+      ? anySignal([input.signal, deadline])
       : deadline;
     try {
       const result = await (input.transport ?? pushProjectToRemote)({
@@ -434,7 +435,7 @@ export async function pullProjectGitRemote(input: {
     // Only the fetch is bounded — the merge itself performs no network I/O.
     const deadline = AbortSignal.timeout(60_000);
     const signal = input.signal
-      ? AbortSignal.any([input.signal, deadline])
+      ? anySignal([input.signal, deadline])
       : deadline;
     let fetched: Awaited<ReturnType<typeof fetchRemoteBranch>>;
     try {

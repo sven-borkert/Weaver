@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
+import { anySignal } from "@weaver/config/abortSignals";
 import { parseServerEnv } from "@weaver/config/server";
 import type { Prisma, PrismaClient } from "@weaver/db/client";
 import {
@@ -198,7 +199,7 @@ export function createArtifactNotebookRunner(options: {
       },
     );
     if (!claimed) return;
-    const signal = AbortSignal.any([
+    const signal = anySignal([
       execution.signal,
       AbortSignal.timeout(NOTEBOOK_TIMEOUT_MS),
     ]);

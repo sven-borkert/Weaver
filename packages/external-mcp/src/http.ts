@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { ExternalMcpError } from "./errors";
 
 export function endpointUrl(value: string | URL) {
@@ -48,7 +49,7 @@ export function createBoundedFetch(options: {
   const boundedFetch: typeof fetch = async (input, init) => {
     let url = endpointUrl(input instanceof Request ? input.url : String(input));
     if (url.origin !== origin) throw new ExternalMcpError("REDIRECT_REJECTED");
-    const signal = AbortSignal.any([
+    const signal = anySignal([
       options.signal,
       operationSignal,
       ...(init?.signal ? [init.signal] : []),

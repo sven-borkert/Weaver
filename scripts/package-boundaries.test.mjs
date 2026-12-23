@@ -242,7 +242,7 @@ test("outbound MCP isolates the SDK and synthetic fixture from browser/runtime c
   assert.ok(runtime.length > 0);
   assert.deepEqual(
     runtime.filter((file) =>
-      /from ["'](?:.*testing|node:http|@modelcontextprotocol\/server|@weaver\/(?!config\/outboundFetch["\'])|next|react)/.test(
+      /from ["'](?:.*testing|node:http|@modelcontextprotocol\/server|@weaver\/(?!config\/(?:abortSignals|outboundFetch)["\'])|next|react)/.test(
         readFileSync(file, "utf8"),
       ),
     ),

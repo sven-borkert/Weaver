@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import ipaddr from "ipaddr.js";
+import { anySignal } from "./abortSignals";
 
 function denied(): never {
   throw new Error("SSH target is not allowed");
@@ -39,7 +40,7 @@ export async function resolveSshTargetAddress(
     }),
   );
   const signal = options.signal
-    ? AbortSignal.any([options.signal, AbortSignal.timeout(10_000)])
+    ? anySignal([options.signal, AbortSignal.timeout(10_000)])
     : AbortSignal.timeout(10_000);
   signal.throwIfAborted();
   const resolve =

@@ -11,6 +11,7 @@
     "./testEnvironment": "./src/testEnvironment.ts",
     "./jobs": "./src/jobs.ts",
     "./workerRoles": "./src/workerRoles.ts",
+    "./abortSignals": "./src/abortSignals.ts",
     "./outboundFetch": "./src/outboundFetch.ts",
     "./outboundSsh": "./src/outboundSsh.ts"
   },

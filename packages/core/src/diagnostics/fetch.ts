@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { currentDiagnosticContext, providerBodiesSuppressed } from "./context";
 import { redactSecrets } from "../security/redactSecrets";
 import { peekDiagnosticsSettings } from "@weaver/core/services/diagnosticsSettings";
@@ -425,7 +426,7 @@ export function diagnosticFetch(
     const fetchSignal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const captureSignal = fetchSignal
-      ? AbortSignal.any([captureController.signal, fetchSignal])
+      ? anySignal([captureController.signal, fetchSignal])
       : captureController.signal;
     const started = Date.now();
     const href = hrefOf(input);

@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import {
   MAX_EXTRACTION_ISSUE_SUMMARIES,
   describeExtractionIssues,
@@ -76,7 +77,7 @@ export async function boundedJsonRequest(
   if (request.signal?.aborted) throw cancellationError();
   const timeoutSignal = AbortSignal.timeout(request.timeoutMs);
   const requestSignal = request.signal
-    ? AbortSignal.any([request.signal, timeoutSignal])
+    ? anySignal([request.signal, timeoutSignal])
     : timeoutSignal;
 
   let response: Response;

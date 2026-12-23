@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { createPinnedFetch } from "@weaver/config/outboundFetch";
 import {
   ProviderResponseLimitError,
@@ -82,10 +83,7 @@ export function createDoclingParser(options: {
             method: "POST",
             body: form,
             headers: { accept: "application/json" },
-            signal: AbortSignal.any([
-              signal,
-              AbortSignal.timeout(options.timeoutMs),
-            ]),
+            signal: anySignal([signal, AbortSignal.timeout(options.timeoutMs)]),
           },
         );
       } catch (error) {

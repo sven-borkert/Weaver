@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import type { LlmModelCapability } from "@weaver/db/client";
 
 import type {
@@ -74,7 +75,7 @@ export function createOllamaAdapter(
       const deadline = AbortSignal.timeout(60_000);
       options = {
         signal: options?.signal
-          ? AbortSignal.any([options.signal, deadline])
+          ? anySignal([options.signal, deadline])
           : deadline,
       };
       try {

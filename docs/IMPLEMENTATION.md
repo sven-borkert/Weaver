@@ -3521,6 +3521,9 @@ The main runtime boundaries now include:
   answers and per-request address pinning; public HTTPS by default, explicit
   trusted origins for private/HTTP LLM, Docling and external MCP services.
   Connection destination changes require credential re-entry.
+- [Combined abort signals](../packages/config/src/abortSignals.ts): `anySignal`
+  replaces `AbortSignal.any`, whose signals Node never frees if a timeout is
+  among their sources. A lint rule enforces it.
 - Admin membership rescue uses the ordinary membership transaction lock and
   last-Owner guard. Global role and ban writes share the roster transaction.
   Consent display verifies the OAuth signature; SSE periodically verifies its

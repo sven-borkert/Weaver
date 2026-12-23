@@ -120,7 +120,11 @@ export default tseslint.config(
   },
   {
     files: ["apps/*/src/**", "packages/*/src/**"],
-    ignores: ["packages/core/src/security/uuid.ts", "**/*.test.*"],
+    ignores: [
+      "packages/core/src/security/uuid.ts",
+      "packages/config/src/abortSignals.ts",
+      "**/*.test.*",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -129,6 +133,12 @@ export default tseslint.config(
             "CallExpression[callee.property.name='uuid']:not([callee.object.property.name='regexes'])",
           message:
             "Use zUuid() from @weaver/core/security/uuid: it lowercases the ID, so checks in code and lock keys agree with PostgreSQL.",
+        },
+        {
+          selector:
+            "MemberExpression[object.name='AbortSignal'][property.name='any']",
+          message:
+            "Use anySignal() from @weaver/config/abortSignals: Node never frees a signal that AbortSignal.any() makes from a timeout.",
         },
       ],
     },

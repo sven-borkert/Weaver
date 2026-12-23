@@ -1,3 +1,4 @@
+import { anySignal } from "@weaver/config/abortSignals";
 import { externalTransaction, recordExternalCall } from "./diagnostics";
 import {
   externalError,
@@ -174,7 +175,7 @@ export async function executeExternalCall(
       Math.min(claim.call.deadline!.getTime(), invocation.deadline.getTime()) -
       deps.now().getTime();
     if (remaining <= 0) throw new ExternalMcpError("CANCELLED");
-    requestSignal = AbortSignal.any([signal, AbortSignal.timeout(remaining)]);
+    requestSignal = anySignal([signal, AbortSignal.timeout(remaining)]);
     requestSignal.throwIfAborted();
     session = await deps.transport.open({
       endpoint: claim.connection.endpoint,
