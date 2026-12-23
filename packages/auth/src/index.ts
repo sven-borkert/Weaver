@@ -170,6 +170,8 @@ export type WeaverMcpOptions = {
   consentPage: string;
 };
 
+export type SignIn = { method: "password" | "oidc"; headers: Headers };
+
 export type WeaverAuthOptions = {
   /** Prisma client; typed opaquely so this package never imports @weaver/db. */
   db: object;
@@ -177,8 +179,8 @@ export type WeaverAuthOptions = {
   baseURL?: string;
   /** Route mount path as seen by the server after Next strips any app base path. */
   basePath?: string;
-  /** Runs after every successful sign-in (session creation). */
-  onSignIn?: (userId: string) => Promise<void>;
+  /** Runs after every session creation; `signIn` is set only when a sign-in created it. */
+  onSignIn?: (userId: string, signIn?: SignIn) => Promise<void>;
   /** The consumer must summarize before logging: this error is unsanitized. */
   onSignInError?: (error: unknown) => void;
   /** The consumer must summarize before logging: this error is unsanitized. */
@@ -323,9 +325,20 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
       },
       session: {
         create: {
-          after: async (session) => {
+          after: async (session, ctx) => {
+            // Other endpoints, such as a password change, only replace a session.
+            const method =
+              ctx?.path === "/sign-in/email"
+                ? "password"
+                : ctx?.path === "/callback/:id" &&
+                    ctx.params?.id === OIDC_PROVIDER_ID
+                  ? "oidc"
+                  : undefined;
             try {
-              await options.onSignIn?.(session.userId);
+              await options.onSignIn?.(
+                session.userId,
+                method && { method, headers: ctx?.headers ?? new Headers() },
+              );
             } catch (error) {
               try {
                 options.onSignInError?.(error);

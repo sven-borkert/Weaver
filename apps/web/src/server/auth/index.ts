@@ -10,6 +10,7 @@ import { nextCookies } from "better-auth/next-js";
 import { env } from "~/env";
 import { normalizeBasePath, withBasePath } from "~/lib/basePath";
 import { captureError } from "@weaver/core/diagnostics/writer";
+import { recordSignIn } from "./signInEvents";
 
 export const MCP_RESOURCE_URL = mcpResourceUrl(env);
 /** Public auth mount, base path included: the JWT `iss` and advertised endpoints (spec §26.6). */
@@ -35,7 +36,8 @@ export const auth = createWeaverAuth({
     loginPage: withBasePath("/login"),
     consentPage: withBasePath("/consent"),
   },
-  onSignIn: async (userId) => {
+  onSignIn: async (userId, signIn) => {
+    if (signIn) recordSignIn(userId, signIn);
     await db.user.update({
       where: { id: userId },
       data: { lastLoginAt: new Date() },

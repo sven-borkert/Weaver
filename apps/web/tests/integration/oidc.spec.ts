@@ -53,6 +53,7 @@ let issuer: string;
 let auth: WeaverAuth;
 let staticAuth: WeaverAuth;
 let tokenRequests = 0;
+const signInMethods: (string | undefined)[] = [];
 const tokenAuthentications: string[] = [];
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;
 let wrongKeys: Awaited<ReturnType<typeof generateKeyPair>>;
@@ -251,7 +252,8 @@ describe("OIDC login", () => {
         loginPage: `${basePath}/login`,
         consentPage: `${basePath}/consent`,
       },
-      onSignIn: async (userId) => {
+      onSignIn: async (userId, signIn) => {
+        signInMethods.push(signIn?.method);
         await getPrisma().user.update({
           where: { id: userId },
           data: { lastLoginAt: new Date() },
@@ -265,6 +267,7 @@ describe("OIDC login", () => {
   beforeEach(async () => {
     auth = staticAuth;
     tokenRequests = 0;
+    signInMethods.length = 0;
     tokenAuthentications.length = 0;
     codes.clear();
     await resetDb();
@@ -283,6 +286,7 @@ describe("OIDC login", () => {
       `${origin}${basePath}/projects`,
     );
     expect(response.headers.get("set-cookie")).toContain("Path=/weaver");
+    expect(signInMethods).toEqual(["oidc"]);
     const signedIn = await session(response);
     expect(signedIn?.user).toMatchObject({
       email: "new@oidc.test",

@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  flushDiagnostics,
+  startDiagnosticWriter,
+  stopDiagnosticWriter,
+  waitForDiagnosticWriterReady,
+} from "@weaver/core/diagnostics/writer";
+import { invalidateDiagnosticsSettingsCache } from "@weaver/core/services/diagnosticsSettings";
+
+import { getPrisma, makeUser, resetDb, TEST_PASSWORD } from "./_harness";
+import { POST, GET } from "~/app/api/auth/[...all]/route";
+import { auth } from "~/server/auth";
+import { createPasswordChanger } from "@weaver/auth";
+
+// The real web instance, so the wiring of both events is what runs here.
+vi.unmock("~/server/auth");
+
+const AUTH_URL = `${new URL(process.env.AUTH_URL ?? "http://localhost:3000").origin}/api/auth`;
+
+function signIn(email: string, password: string, address = "203.0.113.9") {
+  return POST(
+    new Request(`${AUTH_URL}/sign-in/email`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: new URL(AUTH_URL).origin,
+        "x-real-ip": address,
+      },
+      body: JSON.stringify({ email, password }),
+    }),
+  );
+}
+
+async function events(event: string) {
+  await flushDiagnostics(true);
+  return getPrisma().diagnosticEvent.findMany({ where: { event } });
+}
+
+describe("sign-in audit events", () => {
+  beforeEach(async () => {
+    await resetDb();
+    invalidateDiagnosticsSettingsCache();
+    startDiagnosticWriter({
+      db: getPrisma(),
+      runtime: "web",
+      flushIntervalMs: 60_000,
+    });
+    await waitForDiagnosticWriterReady();
+  });
+
+  afterEach(async () => {
+    await stopDiagnosticWriter();
+    invalidateDiagnosticsSettingsCache();
+  });
+
+  it("records who signed in, how and from where", async () => {
+    const user = await makeUser("User", "audit-ok");
+
+    expect((await signIn(user.email, TEST_PASSWORD)).status).toBe(200);
+
+    expect(await events("auth.signin.succeeded")).toEqual([
+      expect.objectContaining({
+        category: "auth",
+        severity: "info",
+        outcome: "ok",
+        userId: user.id,
+        // No proxy is trusted in this environment, so the header is ignored.
+        details: { method: "password", address: "direct" },
+      }),
+    ]);
+  });
+
+  it("does not count a password change as a sign-in", async () => {
+    const user = await makeUser("User", "audit-change");
+    const login = await signIn(user.email, TEST_PASSWORD);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    await flushDiagnostics(true);
+    await getPrisma().diagnosticEvent.deleteMany();
+
+    await createPasswordChanger(auth).change({
+      headers: new Headers({ cookie }),
+      currentPassword: TEST_PASSWORD,
+      newPassword: `${TEST_PASSWORD}-next`,
+    });
+
+    expect(await events("auth.signin.succeeded")).toEqual([]);
+  });
+
+  it("names the account of a failed password sign-in, never the typed address", async () => {
+    const user = await makeUser("User", "audit-wrong");
+    const typed = "hunter2-typed-in-the-wrong-field@example.test";
+
+    const known = await signIn(user.email.toUpperCase(), "wrong-password-123");
+    const unknown = await signIn(typed, "wrong-password-123");
+
+    expect(known.status).toBe(401);
+    expect(unknown.status).toBe(401);
+    expect(await unknown.text()).toBe(await known.text());
+    await vi.waitFor(async () =>
+      expect(await events("auth.signin.failed")).toHaveLength(2),
+    );
+    const rows = await events("auth.signin.failed");
+    for (const row of rows)
+      expect(row).toMatchObject({
+        severity: "warn",
+        outcome: "denied",
+        statusCode: 401,
+        details: { method: "password", address: "direct" },
+      });
+    expect(rows.map((row) => row.userId).sort()).toEqual(
+      [user.id, null].sort(),
+    );
+    const stored = JSON.stringify(rows);
+    expect(stored).not.toContain(typed);
+    expect(stored).not.toContain(user.email);
+    expect(stored).not.toContain("wrong-password-123");
+  });
+
+  it("records a failed single sign-on with its error code", async () => {
+    const response = await GET(
+      new Request(`${AUTH_URL}/callback/oidc?error=access_denied`, {
+        headers: { accept: "text/html" },
+      }),
+    );
+
+    expect(response.status).toBe(302);
+    const code = new URL(
+      response.headers.get("location")!,
+      AUTH_URL,
+    ).searchParams.get("error");
+    expect(await events("auth.signin.failed")).toEqual([
+      expect.objectContaining({
+        outcome: "denied",
+        userId: null,
+        details: { method: "oidc", address: "direct", code },
+      }),
+    ]);
+  });
+});

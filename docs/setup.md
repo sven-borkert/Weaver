@@ -1097,6 +1097,13 @@ Project Owners and Maintainers add registered accounts directly, without an
 invitation/acceptance flow. Their membership management can reveal whether an
 email belongs to a registered account. Editors may rename and re-describe projects.
 
+The diagnostic log records every sign-in (`auth.signin.succeeded` and
+`auth.signin.failed`) with the method, the account and the client address. A
+failed attempt names the account only when the typed address belongs to one; the
+typed address itself is never stored. The address is `direct` unless
+`WEAVER_AUTH_TRUST_PROXY=true`. These events are kept as long as other diagnostic
+events (Administration › Diagnostics, 7 days by default).
+
 Weaver requires an origin shared only with equally trusted applications. A cookie
 path and a distinct cookie name avoid collisions; they do not isolate another
 application's scripts on the same origin. Use a dedicated hostname to isolate

@@ -106,6 +106,7 @@ export const DIAGNOSTIC_CATEGORY_OF = {
   "mcp.records.pruned": "mcp",
   "auth.bearer.rejected": "auth",
   "auth.signin.failed": "auth",
+  "auth.signin.succeeded": "auth",
   "settings.changed": "settings",
   "log.settings.changed": "settings",
   "trpc.mutation": "trpc",
