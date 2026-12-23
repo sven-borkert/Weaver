@@ -14,6 +14,7 @@ import {
   folderPathOfDocPath,
 } from "@weaver/core/documents/paths";
 import {
+  ASSETS_SUFFIX,
   assetsDirForDocPath,
   hasAssetsSegment,
   rewriteOwnAssetsPrefix,
@@ -58,12 +59,13 @@ import {
 export function hasCaseCollidingPaths(paths: Iterable<string>): boolean {
   const seen = new Map<string, string>();
   for (const file of paths) {
-    const segments = file.split("/");
-    for (let end = 1; end <= segments.length; end++) {
-      const prefix = segments.slice(0, end).join("/");
+    for (let end = file.length; end > 0; end = file.lastIndexOf("/", end - 1)) {
+      const prefix = file.slice(0, end);
       const folded = prefix.normalize("NFC").toLowerCase();
       const previous = seen.get(folded);
-      if (previous !== undefined && previous !== prefix) return true;
+      // Its parent folders were checked with it.
+      if (previous === prefix) break;
+      if (previous !== undefined) return true;
       seen.set(folded, prefix);
     }
   }
@@ -114,6 +116,10 @@ function tableDirFor(p: string): string | null {
   return null;
 }
 
+function parentDir(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+}
+
 /** Every proper ancestor directory of every path, e.g. "a/b/c" contributes
  * "a" and "a/b". `listTrackedFiles` (ls-tree) never lists a bare directory
  * entry, so a taken-set built only from file paths can never notice that a
@@ -122,12 +128,80 @@ function tableDirFor(p: string): string | null {
 function collectDirPrefixes(paths: Iterable<string>): Set<string> {
   const dirs = new Set<string>();
   for (const p of paths) {
-    const segments = p.split("/");
-    for (let i = 1; i < segments.length; i++) {
-      dirs.add(segments.slice(0, i).join("/"));
+    for (let dir = parentDir(p); dir && !dirs.has(dir); dir = parentDir(dir)) {
+      dirs.add(dir);
     }
   }
   return dirs;
+}
+
+type Blobs = ReadonlyMap<string, { sha: string; size: number }>;
+type Trees = { base: Blobs; local: Blobs; remote: Blobs };
+
+async function blobsAt(
+  repo: ProjectRepoWriter,
+  commitish: string,
+): Promise<Blobs> {
+  return new Map(
+    (await repo.listTrackedBlobs(commitish)).map((blob) => [blob.path, blob]),
+  );
+}
+
+/** Files by the `<slug>.assets` or `<slug>.table` directory they lie in, so
+ * that one item's files are found without a scan of the whole tree. */
+function groupByItemDir(paths: Iterable<string>): Map<string, string[]> {
+  const items = new Map<string, string[]>();
+  for (const p of paths) {
+    const suffix = p.startsWith(`${TABLES_ROOT}/`)
+      ? TABLE_DIR_SUFFIX
+      : ASSETS_SUFFIX;
+    const end = p.indexOf(`${suffix}/`);
+    if (end === -1) continue;
+    const dir = p.slice(0, end + suffix.length);
+    const files = items.get(dir);
+    if (files) files.push(p);
+    else items.set(dir, [p]);
+  }
+  return items;
+}
+
+const READ_BATCH_BYTES = 16 * 1024 * 1024;
+const READ_BATCH_FILES = 500;
+
+/** Weaver ids of document and table schema files by path. The text is read in
+ * batches: a whole tree of it would not fit in memory. */
+async function readIdentities(
+  repo: ProjectRepoWriter,
+  commitish: string,
+  files: readonly string[],
+  blobs: Blobs,
+): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  let batch: string[] = [];
+  let bytes = 0;
+  const readBatch = async () => {
+    for (const [file, text] of await repo.readBlobsAt(commitish, batch)) {
+      const id =
+        documentKindFromPath(file) !== null
+          ? documentIdentity(file, text)
+          : tableIdentity(text);
+      if (id !== null) ids.set(file, id);
+    }
+    batch = [];
+    bytes = 0;
+  };
+  for (const file of files) {
+    const size = blobs.get(file)?.size ?? 0;
+    if (
+      batch.length > 0 &&
+      (batch.length === READ_BATCH_FILES || bytes + size > READ_BATCH_BYTES)
+    )
+      await readBatch();
+    batch.push(file);
+    bytes += size;
+  }
+  if (batch.length > 0) await readBatch();
+  return ids;
 }
 
 /** A candidate path is taken when it — or anything under it — already
@@ -183,19 +257,16 @@ function reslugTargetPaths(
   reslugged: MergeOutcome["reslugged"],
   baseFiles: readonly string[],
 ): string[] {
-  const result: string[] = [];
-  for (const r of reslugged) {
-    if (r.kind === "table") {
-      const prefix = `${r.to}/`;
-      result.push(...baseFiles.filter((p) => p.startsWith(prefix)));
-    } else {
-      const assetsPrefix = `${assetsDirForDocPath(r.to)}/`;
-      result.push(
-        ...baseFiles.filter((p) => p === r.to || p.startsWith(assetsPrefix)),
-      );
-    }
-  }
-  return result;
+  const files = new Set(baseFiles);
+  const itemFiles = groupByItemDir(baseFiles);
+  return reslugged.flatMap((r) =>
+    r.kind === "table"
+      ? (itemFiles.get(r.to) ?? [])
+      : [
+          ...(files.has(r.to) ? [r.to] : []),
+          ...(itemFiles.get(assetsDirForDocPath(r.to)) ?? []),
+        ],
+  );
 }
 
 async function writeMetadata(
@@ -310,32 +381,23 @@ async function prepareLocalContent(
    * re-slug nor a new id, which would duplicate that id in the merged tree. */
   remoteContainsLocal: boolean,
   ancestor: string | null,
+  { base, local, remote }: Trees,
 ): Promise<PreparedContent> {
   const remoteFiles = new Set(await repo.listTrackedFiles(PULL_REF));
   const localFiles = (await repo.listTrackedFiles(localHead)).filter(
     (p) => p !== PROJECT_METADATA_PATH,
   );
   const localFileSet = new Set(localFiles);
-  const baseBlobs = new Map(
-    (ancestor ? await repo.listTrackedBlobs(ancestor) : []).map((blob) => [
-      blob.path,
-      blob.sha,
-    ]),
+  const unchanged = (paths: string[], blobs: Blobs) =>
+    paths.every((p) => blobs.get(p)?.sha === base.get(p)?.sha);
+  const itemFiles = groupByItemDir(
+    new Set([...base.keys(), ...local.keys(), ...remote.keys()]),
   );
-  const localBlobs = new Map(
-    (await repo.listTrackedBlobs(localHead)).map((blob) => [
-      blob.path,
-      blob.sha,
-    ]),
-  );
-  const remoteBlobs = new Map(
-    (await repo.listTrackedBlobs(PULL_REF)).map((blob) => [
-      blob.path,
-      blob.sha,
-    ]),
-  );
-  const unchanged = (paths: string[], blobs: Map<string, string>) =>
-    paths.every((p) => blobs.get(p) === baseBlobs.get(p));
+  /** A document and its assets, wherever any of the three trees holds them. */
+  const documentFiles = (p: string) => [
+    p,
+    ...(itemFiles.get(assetsDirForDocPath(p)) ?? []),
+  ];
 
   // Documents: decide per document file outside tables/ and outside *.assets/.
   const documentPaths = localFiles.filter(
@@ -361,36 +423,40 @@ async function prepareLocalContent(
       isTableDirName(dir.split("/").at(-1)!)
     );
   });
-  // One batched read per tree: a per-file `git show` over a few thousand
-  // documents can outlast the caller's lease (I2).
-  const remoteText = await repo.readBlobsAt(PULL_REF, remoteContentPaths);
-  const localText = await repo.readBlobsAt(localHead, [
-    ...documentPaths,
-    ...[...tableDirs].map((dir) => `${dir}/schema.json`),
-  ]);
+  // Batched reads: a per-file `git show` over a few thousand documents can
+  // outlast the caller's lease (I2).
+  const remoteIds = await readIdentities(
+    repo,
+    PULL_REF,
+    remoteContentPaths,
+    remote,
+  );
+  const localIds = await readIdentities(
+    repo,
+    localHead,
+    [...documentPaths, ...[...tableDirs].map((dir) => `${dir}/schema.json`)],
+    local,
+  );
 
   // I3: the remote may hold a local id at another path (a rename pushed from
   // elsewhere). Keeping both copies with one id makes rebuild drop one as a
   // duplicate, so the whole remote tree is indexed by id, not only the
   // colliding paths.
-  const baseText = ancestor
-    ? await repo.readBlobsAt(
+  const baseIds = ancestor
+    ? await readIdentities(
+        repo,
         ancestor,
-        [...baseBlobs.keys()].filter(
+        [...base.keys()].filter(
           (p) => documentKindFromPath(p) !== null || p.endsWith("/schema.json"),
         ),
+        base,
       )
     : new Map<string, string>();
   const baseDocumentIds = new Map<string, string>();
   const baseTableIds = new Map<string, string>();
-  for (const [file, text] of baseText) {
-    const isDocument = documentKindFromPath(file) !== null;
-    const id = isDocument ? documentIdentity(file, text) : tableIdentity(text);
-    if (id)
-      (isDocument ? baseDocumentIds : baseTableIds).set(
-        id,
-        isDocument ? file : tableDirFor(file)!,
-      );
+  for (const [file, id] of baseIds) {
+    if (documentKindFromPath(file) !== null) baseDocumentIds.set(id, file);
+    else baseTableIds.set(id, tableDirFor(file)!);
   }
   const remoteDocumentIds = new Map<string, string>();
   const remoteTableIds = new Map<string, string>();
@@ -400,26 +466,19 @@ async function prepareLocalContent(
   const remoteDocumentSlugHolder = new Map<string, string>();
   const remoteTableSlugHolder = new Map<string, string>();
   for (const p of remoteContentPaths) {
-    const text = remoteText.get(p);
-    if (text === undefined) continue;
+    const id = remoteIds.get(p);
+    if (id === undefined) continue;
     if (documentKindFromPath(p) !== null) {
-      const id = documentIdentity(p, text);
-      if (id !== null && !remoteDocumentIds.has(id))
-        remoteDocumentIds.set(id, p);
-      if (id !== null) {
-        const slug = plainDocumentSlug(p);
-        if (!remoteDocumentSlugHolder.has(slug))
-          remoteDocumentSlugHolder.set(slug, id);
-      }
+      if (!remoteDocumentIds.has(id)) remoteDocumentIds.set(id, p);
+      const slug = plainDocumentSlug(p);
+      if (!remoteDocumentSlugHolder.has(slug))
+        remoteDocumentSlugHolder.set(slug, id);
       continue;
     }
-    const id = tableIdentity(text);
     const dir = tableDirFor(p)!;
-    if (id !== null && !remoteTableIds.has(id)) remoteTableIds.set(id, dir);
-    if (id !== null) {
-      const slug = plainTableSlug(dir);
-      if (!remoteTableSlugHolder.has(slug)) remoteTableSlugHolder.set(slug, id);
-    }
+    if (!remoteTableIds.has(id)) remoteTableIds.set(id, dir);
+    const slug = plainTableSlug(dir);
+    if (!remoteTableSlugHolder.has(slug)) remoteTableSlugHolder.set(slug, id);
   }
   const slugHeldByOther = (
     holders: ReadonlyMap<string, string>,
@@ -438,43 +497,26 @@ async function prepareLocalContent(
   const keepLocal: string[] = [];
 
   for (const p of documentPaths) {
-    const text = localText.get(p);
-    if (text === undefined) continue; // Unreadable: treated as non-Weaver (R2).
-    const localId = documentIdentity(p, text);
-    if (localId === null) continue; // R2: not Weaver content, never re-slug.
+    const localId = localIds.get(p);
+    if (localId === undefined) continue; // R2: not Weaver content, never re-slug.
     const remoteIdPath = remoteDocumentIds.get(localId);
     const idMovedRemotely = remoteIdPath !== undefined && remoteIdPath !== p;
     // R3: the local head is already contained in remote history, so a moved
     // id is the remote's own rename of this very content — the remote wins
     // the path and re-slugging would only duplicate that id.
     if (remoteContainsLocal && idMovedRemotely) continue;
-    const ownPaths = [
-      ...new Set([
-        ...baseBlobs.keys(),
-        ...localBlobs.keys(),
-        ...remoteBlobs.keys(),
-      ]),
-    ].filter(
-      (file) => file === p || file.startsWith(`${assetsDirForDocPath(p)}/`),
-    );
-    if (ancestor && unchanged(ownPaths, localBlobs)) continue;
+    const ownPaths = documentFiles(p);
+    if (ancestor && unchanged(ownPaths, local)) continue;
     const basePath = baseDocumentIds.get(localId);
-    const remotePaths = basePath
-      ? [...new Set([...baseBlobs.keys(), ...remoteBlobs.keys()])].filter(
-          (file) =>
-            file === basePath ||
-            file.startsWith(`${assetsDirForDocPath(basePath)}/`),
-        )
-      : [];
     const remoteUnchanged =
       basePath !== undefined &&
       remoteIdPath === basePath &&
-      unchanged(remotePaths, remoteBlobs);
+      unchanged(documentFiles(basePath), remote);
     const sameIdConflict =
       remoteIdPath !== undefined &&
       !remoteUnchanged &&
       !remoteContainsLocal &&
-      ownPaths.some((file) => localBlobs.get(file) !== remoteBlobs.get(file));
+      ownPaths.some((file) => local.get(file)?.sha !== remote.get(file)?.sha);
     const reassignId = (idMovedRemotely && !remoteUnchanged) || sameIdConflict;
     // An uncontested local path still needs a new slug when an unrelated
     // remote item holds that slug elsewhere; under R3 the remote tree is
@@ -486,18 +528,22 @@ async function prepareLocalContent(
     if (!remoteFiles.has(p) && !reassignId && !slugCollides) continue;
 
     const assetsDir = assetsDirForDocPath(p);
-    const assetPaths = localFiles.filter((f) => f.startsWith(`${assetsDir}/`));
+    const assetPaths = (itemFiles.get(assetsDir) ?? []).filter((f) =>
+      localFileSet.has(f),
+    );
     if (remoteFiles.has(p) && !reassignId) {
-      const remoteId = documentIdentity(p, remoteText.get(p) ?? "");
-      if (localId === remoteId) {
+      if (localId === remoteIds.get(p)) {
         keepLocal.push(p, ...assetPaths);
         continue;
       }
     }
 
-    // Known to parse: documentIdentity(text) !== null above.
+    // Known to parse: it has an id.
     const kind = documentKindOfPath(p);
-    const localParsed = parseDocumentFile(text, kind);
+    const localParsed = parseDocumentFile(
+      (await repo.readBlobsAt(localHead, [p])).get(p)!,
+      kind,
+    );
     // I6/R2: a parseable Weaver document at a non-canonical path (e.g. a
     // remote-authored `Docs/Notes.md`) must never abort the whole merge —
     // a path-shape failure here falls back to "remote wins, no re-slug"
@@ -564,37 +610,24 @@ async function prepareLocalContent(
   for (const dir of tableDirs) {
     const schemaPath = `${dir}/schema.json`;
     if (!localFileSet.has(schemaPath)) continue; // No local schema to compare.
-    const localSchemaText = localText.get(schemaPath);
-    if (localSchemaText === undefined) continue;
-    const localId = tableIdentity(localSchemaText);
-    if (localId === null) continue; // R2: not Weaver content, never re-slug.
+    const localId = localIds.get(schemaPath);
+    if (localId === undefined) continue; // R2: not Weaver content, never re-slug.
     const remoteIdDir = remoteTableIds.get(localId);
     const idMovedRemotely = remoteIdDir !== undefined && remoteIdDir !== dir;
     // R3: same containment reasoning as for documents above.
     if (remoteContainsLocal && idMovedRemotely) continue;
-    const ownPaths = [
-      ...new Set([
-        ...baseBlobs.keys(),
-        ...localBlobs.keys(),
-        ...remoteBlobs.keys(),
-      ]),
-    ].filter((file) => file.startsWith(`${dir}/`));
-    if (ancestor && unchanged(ownPaths, localBlobs)) continue;
+    const ownPaths = itemFiles.get(dir) ?? [];
+    if (ancestor && unchanged(ownPaths, local)) continue;
     const baseDir = baseTableIds.get(localId);
-    const remotePaths = baseDir
-      ? [...new Set([...baseBlobs.keys(), ...remoteBlobs.keys()])].filter(
-          (file) => file.startsWith(`${baseDir}/`),
-        )
-      : [];
     const remoteUnchanged =
       baseDir !== undefined &&
       remoteIdDir === baseDir &&
-      unchanged(remotePaths, remoteBlobs);
+      unchanged(itemFiles.get(baseDir) ?? [], remote);
     const sameIdConflict =
       remoteIdDir !== undefined &&
       !remoteUnchanged &&
       !remoteContainsLocal &&
-      ownPaths.some((file) => localBlobs.get(file) !== remoteBlobs.get(file));
+      ownPaths.some((file) => local.get(file)?.sha !== remote.get(file)?.sha);
     const reassignId = (idMovedRemotely && !remoteUnchanged) || sameIdConflict;
     const slugCollides =
       !remoteContainsLocal &&
@@ -602,13 +635,13 @@ async function prepareLocalContent(
     // Remote lacks the dir entirely: phase B restores it untouched.
     if (!remoteFiles.has(schemaPath) && !reassignId && !slugCollides) continue;
 
-    const filesInDir = localFiles.filter((f) => f.startsWith(`${dir}/`));
-    if (remoteFiles.has(schemaPath) && !reassignId) {
-      const remoteId = tableIdentity(remoteText.get(schemaPath) ?? "");
-      if (localId === remoteId) {
-        keepLocal.push(...filesInDir);
-        continue;
-      }
+    if (
+      remoteFiles.has(schemaPath) &&
+      !reassignId &&
+      localId === remoteIds.get(schemaPath)
+    ) {
+      keepLocal.push(...ownPaths.filter((f) => localFileSet.has(f)));
+      continue;
     }
 
     // I6/R2: same fallback as documents — a non-canonical remote-authored
@@ -637,8 +670,10 @@ async function prepareLocalContent(
     takenDirs.add(newDir);
     await repo.mv(dir, newDir); // M3: move the whole directory, not just the two known files.
     if (reassignId) {
-      // Known to parse: tableIdentity(localSchemaText) !== null above.
-      const schema = parseSchemaFile(localSchemaText);
+      // Known to parse: it has an id.
+      const schema = parseSchemaFile(
+        (await repo.readBlobsAt(localHead, [schemaPath])).get(schemaPath)!,
+      );
       await repo.writeFileAtomic(
         `${newDir}/schema.json`,
         serializeSchemaFile({ ...schema, id: randomUUID() }),
@@ -661,10 +696,6 @@ async function prepareLocalContent(
     [localHead],
   );
   return { preparedHead, baseHead: preparedHead, reslugged, keepLocal };
-}
-
-function parentDir(dir: string): string {
-  return dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
 }
 
 /** A sibling of `dir` that neither tree nor the untracked store uses yet. */
@@ -1025,6 +1056,11 @@ export async function mergeFetchedBranch(
       input.remoteHead,
     );
     const ancestor = await repo.mergeBase(localHead, input.remoteHead);
+    const trees: Trees = {
+      base: ancestor ? await blobsAt(repo, ancestor) : new Map(),
+      local: await blobsAt(repo, localHead),
+      remote: await blobsAt(repo, PULL_REF),
+    };
     const prepared = await prepareLocalContent(
       db,
       repo,
@@ -1034,6 +1070,7 @@ export async function mergeFetchedBranch(
       input.author,
       isFastForwardCandidate,
       ancestor,
+      trees,
     );
 
     if (isFastForwardCandidate && prepared.reslugged.length === 0) {
@@ -1057,30 +1094,12 @@ export async function mergeFetchedBranch(
     const baseFiles = (await repo.listTrackedFiles(prepared.baseHead)).filter(
       (p) => p !== PROJECT_METADATA_PATH,
     );
-    const ancestorBlobs = new Map(
-      (ancestor ? await repo.listTrackedBlobs(ancestor) : []).map((blob) => [
-        blob.path,
-        blob.sha,
-      ]),
-    );
-    const localBlobs = new Map(
-      (await repo.listTrackedBlobs(localHead)).map((blob) => [
-        blob.path,
-        blob.sha,
-      ]),
-    );
-    const remoteBlobs = new Map(
-      (await repo.listTrackedBlobs(PULL_REF)).map((blob) => [
-        blob.path,
-        blob.sha,
-      ]),
-    );
     await repo.resetWorktreeTo(PULL_REF);
-    for (const [file, sha] of ancestorBlobs) {
+    for (const [file, { sha }] of trees.base) {
       if (
         file !== PROJECT_METADATA_PATH &&
-        !localBlobs.has(file) &&
-        remoteBlobs.get(file) === sha
+        !trees.local.has(file) &&
+        trees.remote.get(file)?.sha === sha
       )
         await repo.rm(file);
     }
@@ -1088,11 +1107,11 @@ export async function mergeFetchedBranch(
     // The remote has no version of its own to win with: it lacks the path, or
     // still holds the state both sides started from.
     const onlyLocalChanged = (p: string): boolean => {
-      const before = ancestorBlobs.get(p);
-      const remote = remoteBlobs.get(p);
+      const before = trees.base.get(p)?.sha;
+      const remote = trees.remote.get(p)?.sha;
       if (before === undefined) return remote === undefined;
       return (
-        localBlobs.get(p) !== before &&
+        trees.local.get(p)?.sha !== before &&
         (remote === undefined || remote === before)
       );
     };

@@ -1,3 +1,5 @@
+import type { GitRemoteErrorCode } from "@weaver/git-store/remote";
+
 /** Project-member copy for a stored push error code; the operator-only cause lives in the diagnostics log. */
 export const GIT_PUSH_ERROR_MESSAGES: Record<string, string> = {
   INVALID_REMOTE_URL: "Check the SSH remote URL.",
@@ -29,7 +31,9 @@ export const GIT_PUSH_ERROR_MESSAGES: Record<string, string> = {
     "Merging the remote branch failed. Resolve the conflict manually, then try again.",
   UNSUPPORTED_REMOTE_CONTENT:
     "The pull contains symbolic links, submodules, or paths that collide by letter case or Unicode spelling. Remove unsupported entries and normalize paths, then pull again.",
-};
+  REMOTE_TOO_LARGE:
+    "The remote branch is too large to pull. Weaver pulls up to 1 GB with history, and 50,000 files and folders.",
+} satisfies Record<GitRemoteErrorCode, string> & Record<string, string>;
 // A pull is always Owner-initiated, so its copy never promises a retry the
 // pull scheduler would not perform.
 export const GIT_PULL_ERROR_MESSAGES: Record<string, string> = {

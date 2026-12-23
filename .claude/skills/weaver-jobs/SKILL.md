@@ -327,9 +327,9 @@ job, so it captures `git.remote.push_failed`/`git.remote.pull_failed` (error,
 `details.code` and operator-only `details.cause`) besides the stored error code. `lastPushedSha` is cleared only when the pull
 actually changed HEAD. A follow-up push is dispatched only after the pull's
 own lease-release `finally` has run, to avoid self-deadlocking against that
-still-held lease. Errors record `GitRemoteError.code`, the 60-second fetch
-deadline (the merge itself is unbounded) as `TIMEOUT`, or `MERGE_FAILED`
-otherwise; test coverage is
+still-held lease. Errors record `GitRemoteError.code` (`REMOTE_TOO_LARGE` above
+`PULL_LIMITS`), the 60-second fetch deadline (the merge itself has none) as
+`TIMEOUT`, or `MERGE_FAILED` otherwise; test coverage is
 `projectGitRemotePull.spec.ts`. `pullQueueToken` expires like a push
 `queueToken` after `PROJECT_GIT_QUEUE_TTL_MS`, so a job that never admits
 (push holds the lease, the key was deleted, the worker shut down) cannot

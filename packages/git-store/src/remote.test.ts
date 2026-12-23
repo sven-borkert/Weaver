@@ -1,13 +1,23 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { deflateSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createGitRemoteTransport,
   inspectSshPrivateKey,
   validateGitRemoteTarget,
+  type GitPullLimits,
   type GitRemoteCommand,
 } from "./remote";
 
@@ -440,6 +450,9 @@ describe("fetchRemoteBranch", () => {
           ]);
           temporaryDirectoryPath = command.cwd;
           await writeFile(path.join(command.cwd, "known_hosts"), pinnedHost);
+          await mkdir(path.join(command.cwd, "fetched.git/objects/pack"), {
+            recursive: true,
+          });
           return { code: 0, stdout: "", stderr: "" };
         }
         if (command.args.includes("rev-parse")) {
@@ -492,33 +505,30 @@ describe("fetchRemoteBranch", () => {
     });
   });
 
-  it("fetches real committed history from a local bare source", async () => {
+  /** A repository, and a transport that fetches it through the real Git protocol. */
+  async function servedRepository(limits?: Partial<GitPullLimits>) {
     const { runGitRemoteCommand } = await import("./remoteCommand");
-    const source = path.join(directory, "fetch-source.git");
-    await exec("git", ["init", "--bare", "-b", "main", source]);
-    const worktree = path.join(directory, "fetch-worktree");
-    await exec("git", ["clone", source, worktree]);
+    const source = await mkdtemp(path.join(directory, "fetch-source-"));
+    await exec("git", ["init", "-q", "-b", "main", source]);
     const git = async (...args: string[]) =>
-      (await exec("git", ["-C", worktree, ...args])).stdout.trim();
+      (await exec("git", ["-C", source, ...args])).stdout.trim();
     await git("config", "user.name", "Fetch Test");
     await git("config", "user.email", "fetch@example.test");
-    await writeFile(path.join(worktree, "guide.md"), "committed\n");
-    await git("add", ".");
-    await git("commit", "-m", "first");
-    await git("push", "origin", "HEAD:main");
-    const head = await git("rev-parse", "HEAD");
-
-    const shim = path.join(directory, "local-upload-ssh");
+    // Like SSH, it does not hand the client's environment to the server.
+    const shim = path.join(source, "upload-ssh");
     await writeFile(
       shim,
-      '#!/bin/sh\nexec git-upload-pack "$WEAVER_TEST_REMOTE"\n',
+      '#!/bin/sh\nexec env -i PATH="$PATH" git-upload-pack "$WEAVER_TEST_REMOTE"\n',
       { mode: 0o700 },
     );
+    const used = { directory: "" };
     const transport = createGitRemoteTransport({
       resolveAddress: async () => "93.184.216.34",
+      pullLimits: limits,
       runCommand: async (command) => {
         if (!command.args.includes("fetch"))
           return runGitRemoteCommand(command);
+        used.directory = command.cwd;
         await writeFile(path.join(command.cwd, "known_hosts"), pinnedHost);
         return runGitRemoteCommand({
           ...command,
@@ -530,9 +540,23 @@ describe("fetchRemoteBranch", () => {
         });
       },
     });
+    return { source, git, transport, used };
+  }
+  /** One tree object from "<mode> <type> <sha>\t<name>" lines. */
+  async function writeTree(source: string, lines: string[]) {
+    const tree = exec("git", ["-C", source, "mktree"]);
+    tree.child.stdin!.end(lines.join("\n"));
+    return (await tree).stdout.trim();
+  }
+
+  it("fetches real committed history from a local source", async () => {
+    const { source, git, transport } = await servedRepository();
+    await writeFile(path.join(source, "guide.md"), "committed\n");
+    await git("add", "guide.md");
+    await git("commit", "-m", "first");
     const fetched = await transport.fetchRemoteBranch(fetchInput());
     try {
-      expect(fetched.remoteHead).toBe(head);
+      expect(fetched.remoteHead).toBe(await git("rev-parse", "HEAD"));
       expect(fetched.knownHosts).toBe(pinnedHost);
       expect(
         (
@@ -551,7 +575,125 @@ describe("fetchRemoteBranch", () => {
       code: "ENOENT",
     });
   });
+
+  // Two files in two folders with one commit: 6 objects and 4 entries.
+  it.each([
+    ["packBytes", 100],
+    ["objects", 5],
+    ["entries", 3],
+    ["pathBytes", 20],
+    ["treeBytes", 9],
+  ] as const)(
+    "refuses a branch above the limit for %s and removes the download",
+    async (limit, value) => {
+      const { source, git, transport, used } = await servedRepository({
+        [limit]: value,
+      });
+      await mkdir(path.join(source, "first"));
+      await mkdir(path.join(source, "second"));
+      await writeFile(path.join(source, "first/guide.md"), "guide\n");
+      await writeFile(path.join(source, "second/notes.md"), "notes\n");
+      await git("add", "first", "second");
+      await git("commit", "-m", "first");
+      await expect(
+        transport.fetchRemoteBranch(fetchInput()),
+      ).rejects.toMatchObject({
+        code: "REMOTE_TOO_LARGE",
+        knownHosts: pinnedHost,
+      });
+      expect(used.directory).not.toBe("");
+      await expect(stat(used.directory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
+  it("stops reading a tree whose folders repeat each other", async () => {
+    const { source, git, transport } = await servedRepository();
+    await writeFile(path.join(source, "guide.md"), "x\n");
+    let object = `100644 blob ${await git("hash-object", "-w", "guide.md")}`;
+    // Eleven small objects stand for a billion files.
+    for (let level = 0; level < 9; level++) {
+      const lines = Array.from({ length: 10 }, (_, i) => `${object}\t${i}`);
+      object = `040000 tree ${await writeTree(source, lines)}`;
+    }
+    const commit = await git("commit-tree", "-m", "x", object.split(" ")[2]!);
+    await git("update-ref", "refs/heads/main", commit);
+    await expect(
+      transport.fetchRemoteBranch(fetchInput()),
+    ).rejects.toMatchObject({ code: "REMOTE_TOO_LARGE" });
+  });
+
+  it("streams a large file, and refuses a small download that expands in memory", async () => {
+    const { source, git, transport } = await servedRepository({
+      allocationBytes: 16 * 1024 * 1024,
+    });
+    await writeFile(path.join(source, "large.bin"), Buffer.alloc(24_000_000));
+    await git("add", "large.bin");
+    await git("commit", "-m", "large file");
+    await (await transport.fetchRemoteBranch(fetchInput())).dispose();
+
+    const { pack, names } = expandingPack(1_000_000, 24);
+    const indexed = exec("git", ["-C", source, "index-pack", "--stdin"]);
+    indexed.child.stdin!.end(pack);
+    await indexed;
+    const tree = await writeTree(
+      source,
+      names.map((name, i) => `100644 blob ${name}\t${i}.bin`),
+    );
+    const commit = await git("commit-tree", "-m", "expanding", tree);
+    await git("update-ref", "refs/heads/main", commit);
+    await expect(
+      transport.fetchRemoteBranch(fetchInput()),
+    ).rejects.toMatchObject({ code: "REMOTE_TOO_LARGE" });
+  });
 });
+
+/** A pack of a few hundred bytes: a block of zeros, and a delta that copies it `copies` times. */
+function expandingPack(blockBytes: number, copies: number) {
+  const varint = (value: number, first = 7, tag = 0) => {
+    const bytes: number[] = [];
+    let bits = first;
+    let head = tag;
+    do {
+      const low = value % 2 ** bits;
+      value = Math.floor(value / 2 ** bits);
+      bytes.push((value > 0 ? 0x80 : 0) | head | low);
+      bits = 7;
+      head = 0;
+    } while (value > 0);
+    return Buffer.from(bytes);
+  };
+  const sha1 = (...parts: Array<string | Buffer>) => {
+    const hash = createHash("sha1");
+    for (const part of parts) hash.update(part);
+    return hash.digest();
+  };
+  const name = (size: number) => sha1(`blob ${size}\0`, Buffer.alloc(size));
+  const block = Buffer.alloc(blockBytes);
+  const copy = Buffer.from([0xf0, 0, 0, 0]);
+  copy.writeUIntLE(blockBytes, 1, 3);
+  const delta = Buffer.concat([
+    varint(blockBytes),
+    varint(blockBytes * copies),
+    ...Array.from({ length: copies }, () => copy),
+  ]);
+  const header = Buffer.from("PACK\0\0\0\x02\0\0\0\x02", "latin1");
+  const body = Buffer.concat([
+    header,
+    varint(blockBytes, 4, 3 << 4),
+    deflateSync(block),
+    varint(delta.length, 4, 7 << 4),
+    name(blockBytes),
+    deflateSync(delta),
+  ]);
+  return {
+    pack: Buffer.concat([body, sha1(body)]),
+    names: [blockBytes, blockBytes * copies].map((size) =>
+      name(size).toString("hex"),
+    ),
+  };
+}
 
 it("exposes the SHA256 fingerprint of the pinned SSH host key", async () => {
   const { pinnedHostFingerprints } = await import("./remote");

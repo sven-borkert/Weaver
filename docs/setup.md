@@ -352,8 +352,9 @@ The first SSH host key is trusted and pinned; later changes are rejected.
 Verify the server independently before reconnecting after a host-key change.
 A new remote address clears the pin; replacing a private key does not. Use an
 empty destination branch or one sharing Weaver's existing history. Diverging
-remote commits and branch protection can reject a push; Weaver never force-pushes
-or pulls remote content into the project.
+remote commits and branch protection can reject a push; Weaver never force-pushes.
+Remote content enters the project only when an Owner chooses Pull existing content.
+A pull takes up to 1 GB with history, and 50,000 files and folders.
 
 ### Rotate encryption keys
 

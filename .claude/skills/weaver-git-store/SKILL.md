@@ -54,6 +54,9 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
   under the paired `WEAVER_DATA_DIR` Git root. Use containment checks for every
   path; writes and worktree reads refuse symlinked components. Remote trees
   must not import symlinks or gitlinks.
+- Commands that read a fetched pack run with `core.bigFileThreshold=8m`, and the
+  fetch itself with `GIT_ALLOC_LIMIT`: a pack of 16 KB can otherwise expand to
+  gigabytes of memory.
 - PostgreSQL session advisory locks protect the entire recovery/write/commit
   lifetime across processes. Preserve the per-project admission queue and
   shared/exclusive distinction. Lock waits use server-side `lock_timeout` and

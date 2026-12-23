@@ -7,13 +7,19 @@ export type GitRemoteCommand = {
   env: NodeJS.ProcessEnv;
   signal?: AbortSignal;
   timeoutMs: number;
+  /** Reads stdout in place of the result; false stops the command as too large. */
+  onStdout?: (chunk: string) => boolean;
+  /** Asked several times a second; false stops the command as too large. */
+  withinLimits?: () => Promise<boolean>;
 };
 export type GitRemoteCommandResult = {
   code: number;
   stdout: string;
   stderr: string;
-  stopped?: "TIMEOUT" | "CANCELLED" | "PUSH_FAILED";
+  stopped?: "TIMEOUT" | "CANCELLED" | "PUSH_FAILED" | "REMOTE_TOO_LARGE";
 };
+
+const LIMIT_CHECK_MS = 200;
 
 export function runGitRemoteCommand(
   command: GitRemoteCommand,
@@ -45,12 +51,31 @@ export function runGitRemoteCommand(
       }
     };
     const timer = setTimeout(() => stop("TIMEOUT"), command.timeoutMs);
+    let checking = false;
+    const watch = setInterval(() => {
+      if (!command.withinLimits || checking) return;
+      checking = true;
+      command
+        .withinLimits()
+        .then((within) => {
+          if (!within) stop("REMOTE_TOO_LARGE");
+        })
+        // Git renames its files while it runs; the next check sees them again.
+        .catch(() => undefined)
+        .finally(() => {
+          checking = false;
+        });
+    }, LIMIT_CHECK_MS);
     const abort = () => stop("CANCELLED");
     command.signal?.addEventListener("abort", abort, { once: true });
     if (command.signal?.aborted) abort();
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
+      if (command.onStdout) {
+        if (!stopped && !command.onStdout(chunk)) stop("REMOTE_TOO_LARGE");
+        return;
+      }
       stdout += chunk;
       if (stdout.length > 65_536) {
         stdout = stdout.slice(0, 65_536);
@@ -69,6 +94,7 @@ export function runGitRemoteCommand(
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      clearInterval(watch);
       command.signal?.removeEventListener("abort", abort);
       resolve({ code: code ?? -1, stdout, stderr, stopped });
     });

@@ -233,7 +233,9 @@ project through the "Pull existing content" button on the Git remote card,
 which queues `project.git-pull` (payload `{ projectId, pullToken }`,
 `retryLimit: 0`, re-runnable, Owner-only, independent of the automatic-push
 toggle). `fetchRemoteBranch` fetches the branch into a temporary bare
-repository outside the project lock; the merge itself
+repository outside the project lock and refuses one above `PULL_LIMITS`
+(download, objects, files and folders, content) with `REMOTE_TOO_LARGE`; the
+merge itself
 ([`projectGitRemoteMerge.ts`](../packages/core/src/services/projectGitRemoteMerge.ts),
 `mergeFetchedBranch`) runs inside `withExistingProjectRepo`, fetching that
 bare repository locally into the transient `refs/weaver/pull` ref (always

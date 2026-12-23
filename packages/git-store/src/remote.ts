@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   chmod,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rm,
@@ -45,6 +46,8 @@ const messages = {
     "The fetched remote branch could not be merged into the project repository.",
   UNSUPPORTED_REMOTE_CONTENT:
     "The pull contains symbolic links, submodules, or paths that collide by letter case or Unicode spelling. Normalize those paths before pulling.",
+  REMOTE_TOO_LARGE:
+    "The remote branch is too large to pull. Weaver pulls up to 1 GB with history, and 50,000 files and folders.",
 } as const;
 export type GitRemoteErrorCode = keyof typeof messages;
 
@@ -58,6 +61,72 @@ export class GitRemoteError extends Error {
     super(messages[code]);
     this.name = "GitRemoteError";
   }
+}
+
+/** What one pull may bring. More would outlast its lease, or fill the disk or memory of the worker. */
+export type GitPullLimits = {
+  /** The download, with the whole history of the branch. */
+  packBytes: number;
+  /** Objects of that history; Git keeps a record of each in memory. */
+  objects: number;
+  /** One memory block of Git: a tiny download can describe gigabytes. */
+  allocationBytes: number;
+  /** Files and folders of the branch, the length of their list, and their content. */
+  entries: number;
+  pathBytes: number;
+  treeBytes: number;
+};
+const MIB = 1024 * 1024;
+const PULL_LIMITS: GitPullLimits = {
+  packBytes: 1024 * MIB,
+  objects: 2_000_000,
+  allocationBytes: 256 * MIB,
+  entries: 50_000,
+  pathBytes: 16 * MIB,
+  treeBytes: 1024 * MIB,
+};
+
+/** Checks the packs that a running or finished fetch has written. */
+async function packsWithinLimits(
+  gitDirectory: string,
+  limits: GitPullLimits,
+): Promise<boolean> {
+  const directory = path.join(gitDirectory, "objects", "pack");
+  let bytes = 0;
+  let objects = 0;
+  for (const name of await readdir(directory)) {
+    const file = await open(path.join(directory, name));
+    try {
+      bytes += (await file.stat()).size;
+      const { bytesRead, buffer } = await file.read(Buffer.alloc(12), 0, 12, 0);
+      if (bytesRead === 12 && buffer.toString("latin1", 0, 4) === "PACK")
+        objects += buffer.readUInt32BE(8);
+    } finally {
+      await file.close();
+    }
+  }
+  return bytes <= limits.packBytes && objects <= limits.objects;
+}
+
+/** Adds up an `ls-tree` listing of "<size> <path>" entries; false once it exceeds a limit. */
+function treeWithinLimits(limits: GitPullLimits): (chunk: string) => boolean {
+  let entries = 0;
+  let listed = 0;
+  let content = 0;
+  let rest = "";
+  return (chunk) => {
+    listed += chunk.length;
+    const lines = (rest + chunk).split("\0");
+    rest = lines.pop()!;
+    entries += lines.length;
+    // A folder has "-" in place of a size.
+    for (const line of lines) content += Number.parseInt(line, 10) || 0;
+    return (
+      entries <= limits.entries &&
+      listed <= limits.pathBytes &&
+      content <= limits.treeBytes
+    );
+  };
 }
 
 export function pinnedHostFingerprints(knownHosts: string | null): string[] {
@@ -215,6 +284,8 @@ function commandError(result: GitRemoteCommandResult): GitRemoteErrorCode {
 
 function fetchCommandError(result: GitRemoteCommandResult): GitRemoteErrorCode {
   if (result.stopped) return result.stopped;
+  if (/attempting to allocate \d+ over limit/i.test(result.stderr))
+    return "REMOTE_TOO_LARGE";
   if (
     /couldn't find remote ref|Remote branch .* not found/i.test(
       `${result.stdout}\n${result.stderr}`,
@@ -327,8 +398,10 @@ export function createGitRemoteTransport(
     captureHead?: (projectId: string) => Promise<string | null>;
     repositoryDirectory?: (projectId: string) => string;
     resolveAddress?: typeof resolveSshTargetAddress;
+    pullLimits?: Partial<GitPullLimits>;
   } = {},
 ) {
+  const limits = { ...PULL_LIMITS, ...dependencies.pullLimits };
   const run = dependencies.runCommand ?? runGitRemoteCommand;
   const captureHead =
     dependencies.captureHead ??
@@ -538,6 +611,12 @@ export function createGitRemoteTransport(
             bareDirectory,
             "-c",
             "core.hooksPath=/dev/null",
+            // Everything goes into one pack, whose size and object count show.
+            "-c",
+            "fetch.unpackLimit=1",
+            // Larger files are streamed to disk, not expanded in memory.
+            "-c",
+            "core.bigFileThreshold=8m",
             "fetch",
             "--no-tags",
             "--",
@@ -545,9 +624,10 @@ export function createGitRemoteTransport(
             `+refs/heads/${target.branch}:refs/heads/${target.branch}`,
           ],
           cwd: directory,
-          env,
+          env: { ...env, GIT_ALLOC_LIMIT: String(limits.allocationBytes) },
           signal: input.signal,
           timeoutMs: 60_000,
+          withinLimits: () => packsWithinLimits(bareDirectory, limits),
         });
       } finally {
         await rm(path.join(directory, "identity"), { force: true });
@@ -559,6 +639,32 @@ export function createGitRemoteTransport(
           fetchCommandError(result),
           null,
           commandDetail(result),
+        );
+      if (!(await packsWithinLimits(bareDirectory, limits)))
+        throw new GitRemoteError("REMOTE_TOO_LARGE");
+      const listed = await run({
+        executable: "git",
+        args: [
+          "--git-dir",
+          bareDirectory,
+          "ls-tree",
+          "-r",
+          "-t",
+          "-z",
+          "--format=%(objectsize) %(path)",
+          `refs/heads/${target.branch}`,
+        ],
+        cwd: directory,
+        env,
+        signal: input.signal,
+        timeoutMs: 30_000,
+        onStdout: treeWithinLimits(limits),
+      });
+      if (listed.code !== 0 || listed.stopped)
+        throw new GitRemoteError(
+          commandError(listed),
+          null,
+          commandDetail(listed),
         );
       const revParse = await run({
         executable: "git",

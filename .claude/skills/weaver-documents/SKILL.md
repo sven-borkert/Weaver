@@ -1192,6 +1192,11 @@ Owners can also pull the remote branch's existing content in
 - Never hold the project repository lock over networking: `fetchRemoteBranch`
   fetches into a temporary bare repository outside the lock; only the local
   `fetchLocalRef` → merge → commit sequence runs inside `withExistingProjectRepo`.
+- `PULL_LIMITS` (`git-store/src/remote.ts`) bounds a pull before the lock is taken:
+  the download is watched while it runs, and the tree is counted from a streamed
+  `ls-tree`, because a few objects can stand for billions of files. The merge must stay
+  linear in the number of files: find the files of one item with `groupByItemDir`, never
+  by filtering the whole tree for each item.
 - Compare local and remote content against their merge base. Adopt remote-only edits,
   deletions and renames; preserve local-only changes. This holds for every path,
   including `.folder.json` and files without a Weaver id (`onlyLocalChanged`). If both
@@ -1214,9 +1219,9 @@ Owners can also pull the remote branch's existing content in
   Unicode-normalization-colliding file/directory paths across the local and remote
   trees before any reset, so the same content is safe on case-insensitive hosts.
   Normalize ambiguous paths (including case-only renames) before pulling.
-- Phase A reads each tree through one batched `repo.readBlobsAt`, never one
-  `git show` per file: that scan runs under the exclusive lock inside the
-  pull's lease. `readBlobsAt` streams `git cat-file --batch` chunk by chunk:
+- Phase A reads each tree through `readIdentities`, never one `git show` per
+  file: that scan runs under the exclusive lock inside the pull's lease. It
+  reads batches of at most 16 MB and keeps only the ids. `readBlobsAt` streams `git cat-file --batch` chunk by chunk:
   over-limit and non-blob payloads are drained without buffering, only kept
   blobs (≤ maxBytes) are assembled, and the process has a 60-second timeout.
 - Re-slug targets are unique project-wide by slug, not just by path: phase A

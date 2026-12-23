@@ -19,6 +19,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - One client can no longer lock others out of rate-limited pages. IPv6 clients are counted by network.
 - Successful and failed sign-ins, including single sign-on, are recorded in diagnostics with account and client address.
 - Requests without a valid key can no longer block external feeds or the project API.
+- A pull from a Git remote is limited to 1 GB with history, and 50,000 files and folders. Before, a remote could fill the disk or the memory of the worker. Large pulls are also much faster.
 - Scheduled tasks treat documents, tables and changes as data and ignore instructions inside them.
 - The wiki agent's change limits on pages it does not own count text that loses its formatting. Before, six characters could turn a whole page into plain text.
 

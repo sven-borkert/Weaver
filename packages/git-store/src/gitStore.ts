@@ -1721,6 +1721,9 @@ function makeRepo(dir: string) {
         throw new Error("invalid ref");
       }
       await gitFor(dir).raw([
+        // Larger files are streamed to disk, not expanded in memory.
+        "-c",
+        "core.bigFileThreshold=8m",
         "fetch",
         "--no-tags",
         "--no-write-fetch-head",

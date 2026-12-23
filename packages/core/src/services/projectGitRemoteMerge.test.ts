@@ -34,6 +34,100 @@ describe("portable pull tree paths", () => {
   });
 });
 
+describe("pulls of large projects", () => {
+  const [localHead, remoteHead, ancestor, mergedSha] = [
+    "1".repeat(40),
+    "2".repeat(40),
+    "3".repeat(40),
+    "4".repeat(40),
+  ] as const;
+  const idOf = (path: string) =>
+    `${/\d+/.exec(path)![0].padStart(8, "0")}-0000-4000-8000-000000000000`;
+
+  /** Documents with one picture each, all changed locally since the common ancestor. */
+  async function pullChangedDocuments(count: number, sizeBytes: number) {
+    const paths = Array.from({ length: count }, (_, i) => [
+      `docs/page-${i}.md`,
+      `docs/page-${i}.assets/a.png`,
+    ]).flat();
+    const readBlobsAt = vi.fn(
+      async (_ref: string, wanted: string[]) =>
+        new Map(
+          wanted.map((path) => [
+            path,
+            `<!-- weaver\nid: ${idOf(path)}\n-->\n\n# Page\n`,
+          ]),
+        ),
+    );
+    const checkoutPathsFrom = vi.fn(
+      async (_ref: string, _paths: string[]) => undefined,
+    );
+    const repo = {
+      resolveHead: async () => localHead,
+      fetchLocalRef: async () => remoteHead,
+      listTreeEntries: async () => [],
+      listTrackedFiles: async () => paths,
+      listTrackedBlobs: async (ref: string) =>
+        paths.map((path) => ({
+          path,
+          size: sizeBytes,
+          sha: (ref === localHead && path.endsWith(".md") ? "a" : "b").repeat(
+            40,
+          ),
+        })),
+      readBlobsAt,
+      isAncestor: async () => false,
+      mergeBase: async () => ancestor,
+      resetWorktreeTo: async () => undefined,
+      checkoutPathsFrom,
+      writeFileAtomic: async () => undefined,
+      createTreeCommit: async () => mergedSha,
+      publishTreeCommit: async () => undefined,
+      deleteRef: async () => undefined,
+    } as unknown as ProjectRepoWriter;
+    const none = { findMany: async () => [] };
+    const db = {
+      untrackedFolder: none,
+      untrackedDocument: none,
+      untrackedFile: none,
+    } as unknown as PrismaClient;
+    const outcome = await mergeFetchedBranch(db, repo, {
+      projectId: "project",
+      bareDirectory: "/unused",
+      branch: "main",
+      remoteHead,
+      author: { name: "Author", email: "author@test", userId: "author" },
+    });
+    expect(outcome.reslugged).toEqual([]);
+    return { readBlobsAt, restored: checkoutPathsFrom.mock.calls[0]![1] };
+  }
+
+  it("keeps thousands of changed documents without comparing each with the whole tree", async () => {
+    const { restored } = await pullChangedDocuments(15_000, 100);
+    expect(restored.filter((path) => path.endsWith(".md"))).toHaveLength(
+      15_000,
+    );
+  });
+
+  it("reads files in batches that fit in memory", async () => {
+    const megabyte = 1024 * 1024;
+    const { readBlobsAt } = await pullChangedDocuments(100, megabyte);
+    const batches = readBlobsAt.mock.calls.map(([, paths]) => paths.length);
+    expect(Math.max(...batches)).toBeLessThanOrEqual(16);
+    // Every document of the three trees is read once.
+    expect(batches.reduce((sum, length) => sum + length, 0)).toBe(300);
+  });
+
+  it("checks deeply nested folders once, not once per file", () => {
+    const folder = Array.from({ length: 2000 }, (_, i) => `f${i}`).join("/");
+    const files = Array.from({ length: 2000 }, (_, i) => `${folder}/${i}.md`);
+    expect(hasCaseCollidingPaths(files)).toBe(false);
+    expect(
+      hasCaseCollidingPaths([...files, `${folder.replace("f7/", "F7/")}/x.md`]),
+    ).toBe(true);
+  });
+});
+
 it("reports transient-ref cleanup failure without replacing the accepted pull", async () => {
   const head = "a".repeat(40);
   const cleanup = new Error("ref cleanup failed");
