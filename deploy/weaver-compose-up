@@ -12,15 +12,37 @@ compose() {
   docker compose --env-file "$WEAVER_DEPLOY_ROOT/web.env" -f "$COMPOSE_FILE_PATH" "$@"
 }
 
+# weaver-upgrade prints this file: the unit's own output only reaches the journal.
+FAILURE_NOTE="$WEAVER_DEPLOY_ROOT/migration-failure"
+rm -f "$FAILURE_NOTE"
+
+# The old containers stay stopped: a failed migration may have changed the database partly.
+report_failed_migration() {
+  healthy_tag="$(cat "$WEAVER_DEPLOY_ROOT/last-healthy-image-tag" 2>/dev/null || true)"
+  tee "$FAILURE_NOTE" >&2 <<EOF || true
+weaver: the database migration failed. The application is stopped.
+Read the log first: docker compose --env-file $WEAVER_DEPLOY_ROOT/web.env -f $COMPOSE_FILE_PATH logs migrations
+Last healthy image tag: ${healthy_tag:-none recorded}
+Pinning that tag is not enough. Follow deploy/README.md, "Rollback" > "After a failed migration".
+EOF
+}
+
 # Boot must not depend on the registry: an unreachable registry still starts the stack with the images already present.
 compose pull --quiet --ignore-pull-failures
 if [ "${1:-}" = --force-recreate ]; then
   # Keep PostgreSQL running while the migration and application containers are replaced.
   compose up -d --wait postgres
   compose stop web agent-worker ingestion-worker mcp-server
-  compose up -d --no-deps --force-recreate migrations
-  compose wait migrations
+  if ! compose up -d --no-deps --force-recreate migrations || ! compose wait migrations; then
+    report_failed_migration
+    exit 1
+  fi
   compose up -d --no-deps --force-recreate web agent-worker ingestion-worker mcp-server
-else
-  compose up -d "$@"
+elif ! compose up -d "$@"; then
+  exit_code="$(compose ps --all --format '{{.ExitCode}}' migrations 2>/dev/null || true)"
+  case "$exit_code" in
+    "" | 0) ;;
+    *) report_failed_migration ;;
+  esac
+  exit 1
 fi

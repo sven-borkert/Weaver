@@ -260,7 +260,7 @@ After a failed upgrade, `cat /srv/weaver/last-healthy-image-tag` names the tag t
 ```sh
 sed -i '/^WEAVER_IMAGE_TAG=/d' /srv/weaver/web.env
 echo 'WEAVER_IMAGE_TAG=<short sha or version>' >> /srv/weaver/web.env
-systemctl reload weaver-docker.service
+systemctl reload-or-restart weaver-docker.service
 ```
 
 The host keeps the previous release's images even if the current upgrade is
@@ -270,6 +270,67 @@ the registry must be reachable.
 Remove the line to follow `:latest` again. The `migrations` service runs the
 pinned `tools` image, so rolling back across a migration is only safe when
 that migration is backward compatible.
+
+#### After a failed migration
+
+A failed migration leaves the application stopped, and pinning the older tag
+alone does not start it again. Work through these steps as root. The commands
+need only the images and `/srv/weaver`. Keep the new tag pinned until step 4 is
+done, because its `tools` image holds the failed migration.
+
+1. Read why it failed. The next reload replaces this container and its log.
+
+   ```sh
+   C="docker compose --env-file /srv/weaver/web.env -f /srv/weaver/docker-compose.yml"
+   $C logs migrations
+   ```
+
+2. Find the failed migration. It has a start time and no finish time. Rows with
+   a finish time from this upgrade are migrations that stay applied.
+
+   ```sh
+   $C exec -T postgres psql -U weaver -d weaver -c \
+     'SELECT migration_name, started_at, finished_at FROM _prisma_migrations WHERE rolled_back_at IS NULL ORDER BY started_at DESC LIMIT 5'
+   ```
+
+3. Decide whether its changes were rolled back. Read its SQL and compare it with
+   the database, for example with `\d <table>` in `psql`:
+
+   ```sh
+   $C run --rm -T migrations cat packages/db/prisma/migrations/<name>/migration.sql
+   $C exec postgres psql -U weaver -d weaver
+   ```
+
+   PostgreSQL usually rolls the whole file back, but not when the file commits
+   on its own (`COMMIT`, `CREATE INDEX CONCURRENTLY`). If part of it is still
+   there, undo that part by hand, or pin the old tag (step 5) and restore the
+   backup taken before the upgrade ([Backups and restore](#backups-and-restore))
+   instead of steps 4 and 5. Restore that backup, too, if the old release cannot
+   work with the migrations that stay applied.
+
+4. Record the migration as rolled back. This is needed because Prisma applies
+   nothing, also not for the old release, while a failed migration is recorded
+   (error P3009).
+
+   ```sh
+   $C run --rm migrations pnpm --filter @weaver/db exec \
+     prisma migrate resolve --rolled-back <name> --config prisma.config.ts
+   ```
+
+5. Then either run the old release again, with the tag from
+   `/srv/weaver/last-healthy-image-tag`:
+
+   ```sh
+   sed -i '/^WEAVER_IMAGE_TAG=/d' /srv/weaver/web.env
+   echo "WEAVER_IMAGE_TAG=$(cat /srv/weaver/last-healthy-image-tag)" >> /srv/weaver/web.env
+   systemctl reload-or-restart weaver-docker.service
+   ```
+
+   or fix the cause and retry the new release with
+   `systemctl reload-or-restart weaver-docker.service`.
+
+`20260926090000_knowledge_index_identity` is the exception: do not mark it rolled
+back, follow [its repair](../docs/setup.md#recovering-the-released-knowledge-identity-migration).
 
 ## Verification
 

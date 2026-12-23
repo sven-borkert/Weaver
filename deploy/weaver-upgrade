@@ -84,9 +84,17 @@ install -m 0640 "$work/docker-compose.yml" "$WEAVER_DEPLOY_ROOT/docker-compose.y
 install -m 0755 "$work/deploy/weaver-compose-up" "$work/deploy/weaver-upgrade" "$work/deploy/weaver-backup" /usr/local/sbin/
 install -m 0644 "$work/deploy/weaver-docker.service" "$work/deploy/weaver-backup.service" "$work/deploy/weaver-backup.timer" /etc/systemd/system/
 systemctl daemon-reload
+failure_note="$WEAVER_DEPLOY_ROOT/migration-failure"
+rm -f "$failure_note"
 # Reload takes the same lock through compose-up; release our file-install hold first.
 flock -u 9
-systemctl reload-or-restart weaver-docker.service
+if ! systemctl reload-or-restart weaver-docker.service; then
+  if ! cat "$failure_note" >&2 2>/dev/null; then
+    echo "weaver-docker.service did not start; see: journalctl -u weaver-docker.service" >&2
+    [ -z "$healthy_tag" ] || echo "last healthy image tag: $healthy_tag" >&2
+  fi
+  exit 1
+fi
 
 host="$(sed -n 's/^WEAVER_PUBLIC_HOST=//p' "$WEAVER_DEPLOY_ROOT/web.env")"
 base_path="$(sed -n 's/^WEAVER_BASE_PATH=//p' "$WEAVER_DEPLOY_ROOT/web.env")"

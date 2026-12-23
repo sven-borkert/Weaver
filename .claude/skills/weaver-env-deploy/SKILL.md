@@ -307,7 +307,11 @@ the new set, the replaced pin and the last healthy (rollback) set; after a faile
 upgrade the pin names the failed release. Old sets keep their SHA tags, so `docker image prune` alone never frees them. Boot remains
 offline-tolerant. Upgrade installation, reload and backup share `deploy.lock`;
 reload recreates migrations/app services and leaves Postgres running. Hosts need
-jq and util-linux flock. Worker readiness uses `/ready`. All pnpm runtime images
+jq and util-linux flock. A failed migration leaves the application stopped:
+`weaver-compose-up` prints the recovery pointer and writes it to
+`$WEAVER_DEPLOY_ROOT/migration-failure`, which `weaver-upgrade` prints because
+the unit's output only reaches the journal (`deploy/README.md`, "After a failed
+migration"). Worker readiness uses `/ready`. All pnpm runtime images
 cache Corepack in world-readable `/usr/local/share/corepack` during the build.
 PgBoss uses 2 publisher/4 worker connections; with Prisma 10 and Git locks 4 the
 four-process maximum is 68 connections, against Compose Postgres 150. Leave room

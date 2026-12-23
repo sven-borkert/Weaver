@@ -22,6 +22,7 @@ function runUpgrade(
   ref = "main",
   webEnv = "",
   healthyTag = null,
+  script = ["deploy/weaver-upgrade", ref],
 ) {
   const dir = mkdtempSync(join(tmpdir(), "weaver-upgrade-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -47,9 +48,17 @@ if (name === "curl") {
   if (args.includes("-o")) fs.writeFileSync(args[args.indexOf("-o") + 1], "stub deploy file");
   else if (url.includes("/repository/commits/")) console.log(JSON.stringify({ id: expected }));
   else console.log(JSON.stringify({ commitSha: process.env.STALE === "1" ? "b".repeat(40) : expected }));
+} else if (name === "systemctl") {
+  // The unit's reload runs the real start script; its output goes to the journal, not to the caller.
+  if (args[0] === "reload-or-restart" && process.env.RELOAD_FAIL === "1") process.exit(1);
+  if (args[0] === "reload-or-restart" && process.env.MIGRATION_FAIL === "1")
+    process.exit(require("node:child_process").spawnSync("sh", [process.env.COMPOSE_UP, "--force-recreate"], { stdio: "ignore" }).status);
 } else if (name === "docker") {
+  if (args.includes("wait") && process.env.MIGRATION_FAIL === "1") process.exit(1);
+  if (args.includes("up") && !args.includes("--no-deps") && !args.includes("--wait") && process.env.UP_FAIL === "1") process.exit(1);
+  if (args.includes("{{.ExitCode}}")) console.log(process.env.MIGRATION_EXIT || "0");
   if (args.includes("pull") && process.env.PULL_FAIL === "1") process.exit(1);
-  if (args.includes("ps")) for (let i = 0; i < 3; i++) console.log(JSON.stringify({ State: "running", Health: process.env.UNHEALTHY === "1" ? "unhealthy" : "healthy" }));
+  if (args.includes("ps") && args.includes("json")) for (let i = 0; i < 3; i++) console.log(JSON.stringify({ State: "running", Health: process.env.UNHEALTHY === "1" ? "unhealthy" : "healthy" }));
   if (args.includes("config")) {
     for (const r of ["tools", "web", "worker", "worker", "mcp"]) console.log("registry.example/weaver/" + r + ":aaaaaaaa");
     console.log("pgvector/pgvector:0.8.6-pg17-trixie");
@@ -77,12 +86,14 @@ if (name === "curl") {
     writeFileSync(join(dir, name), stub);
     chmodSync(join(dir, name), 0o755);
   }
-  const result = spawnSync("sh", [resolve("deploy/weaver-upgrade"), ref], {
+  const [file, ...args] = script;
+  const result = spawnSync("sh", [resolve(file), ...args], {
     env: {
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       WEAVER_DEPLOY_ROOT: dir,
       CALL_LOG: log,
+      COMPOSE_UP: resolve("deploy/weaver-compose-up"),
       ...overrides,
     },
     encoding: "utf8",
@@ -192,4 +203,63 @@ test("rollback refs are refused before changing deployment state", (t) => {
   const result = runUpgrade(t, {}, "v0.1.100");
   assert.notEqual(result.status, 0);
   assert.equal(result.calls, "");
+});
+
+const runComposeUp = (t, args, overrides, healthyTag) =>
+  runUpgrade(t, overrides, "main", "", healthyTag, [
+    "deploy/weaver-compose-up",
+    ...args,
+  ]);
+
+function assertRecoverySteps(stderr, tag) {
+  assert.match(stderr, /the database migration failed/);
+  assert.match(stderr, /application is stopped/);
+  assert.match(stderr, /docker compose .*logs migrations/);
+  assert.match(stderr, new RegExp(`Last healthy image tag: ${tag}`));
+  assert.match(stderr, /deploy\/README\.md, "Rollback"/);
+}
+
+test("a failed migration during a reload prints the recovery and starts nothing", (t) => {
+  const result = runComposeUp(
+    t,
+    ["--force-recreate"],
+    { MIGRATION_FAIL: "1" },
+    "cccccccc",
+  );
+  assert.notEqual(result.status, 0);
+  assertRecoverySteps(result.stderr, "cccccccc");
+  assert.doesNotMatch(result.calls, /^docker .* up .* web /m);
+});
+
+test("a failed migration during a first start prints the recovery", (t) => {
+  const result = runComposeUp(t, [], { UP_FAIL: "1", MIGRATION_EXIT: "1" });
+  assert.notEqual(result.status, 0);
+  assertRecoverySteps(result.stderr, "none recorded");
+});
+
+test("another start failure is not reported as a failed migration", (t) => {
+  const result = runComposeUp(t, [], { UP_FAIL: "1" });
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stderr, /migration failed/);
+});
+
+test("the person who runs the upgrade sees why the migration stopped it", (t) => {
+  const result = runUpgrade(
+    t,
+    { MIGRATION_FAIL: "1" },
+    "main",
+    "WEAVER_IMAGE_TAG=cccccccc\n",
+    "cccccccc",
+  );
+  assert.notEqual(result.status, 0);
+  assertRecoverySteps(result.stderr, "cccccccc");
+  assert.equal(result.healthyTag, "cccccccc");
+});
+
+test("a failed reload for another reason names the journal and the healthy tag", (t) => {
+  const result = runUpgrade(t, { RELOAD_FAIL: "1" }, "main", "", "cccccccc");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /journalctl -u weaver-docker\.service/);
+  assert.match(result.stderr, /last healthy image tag: cccccccc/);
+  assert.doesNotMatch(result.stderr, /migration failed/);
 });

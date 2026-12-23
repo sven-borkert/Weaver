@@ -1106,6 +1106,27 @@ Demo training accounts: `trainer@weaver.local` (Editor, Trainer) and
 `trainee@weaver.local` (Viewer, Trainee), password `admin1234567`. Run `pnpm db:seed`
 to add them idempotently to the Demo Project.
 
+### Recovering from a failed migration
+
+While a failed migration is recorded, Prisma applies no further migration, also
+not for an older release (error P3009). On a server, with the new image tag
+still pinned:
+
+1. `C="docker compose --env-file /srv/weaver/web.env -f /srv/weaver/docker-compose.yml"`
+   and read `$C logs migrations`.
+2. Find the migration without a finish time:
+   `$C exec -T postgres psql -U weaver -d weaver -c 'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL'`.
+3. Check that none of its changes remain in the database. Undo leftovers, or
+   restore the backup taken before the upgrade.
+4. Mark it, so that Prisma continues:
+   `$C run --rm migrations pnpm --filter @weaver/db exec prisma migrate resolve --rolled-back <name> --config prisma.config.ts`.
+5. Pin the old image tag, or fix the cause, and run
+   `systemctl reload-or-restart weaver-docker.service`.
+
+The full procedure with each command is in
+[`deploy/README.md`](../deploy/README.md#after-a-failed-migration). The
+following migration needs its own repair instead.
+
 ### Recovering the released knowledge-identity migration
 
 If `20260926090000_knowledge_index_identity` failed partway through, stop all
@@ -1116,8 +1137,20 @@ partially created objects. The repair at
 statement idempotently in one transaction, with exclusive locks on the affected
 tables. It refuses an already-applied migration or any later applied migration.
 
-Using the affected deployment's database connection (never a different local
-or test database), run:
+On a server, the images contain the repair file. Run it in the database
+container, then record and continue with the `tools` image:
+
+```sh
+C="docker compose --env-file /srv/weaver/web.env -f /srv/weaver/docker-compose.yml"
+$C run --rm -T migrations cat packages/db/prisma/recovery/knowledge-index-identity.sql |
+  $C exec -T postgres psql -U weaver -d weaver -v ON_ERROR_STOP=1
+$C run --rm migrations pnpm --filter @weaver/db exec \
+  prisma migrate resolve --applied 20260926090000_knowledge_index_identity --config prisma.config.ts
+systemctl reload-or-restart weaver-docker.service
+```
+
+In a checkout, use the affected deployment's database connection (never a
+different local or test database) and run:
 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/prisma/recovery/knowledge-index-identity.sql
