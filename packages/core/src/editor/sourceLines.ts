@@ -21,6 +21,13 @@ export function dedent(line: string, columns: number, column = 0): string {
   return " ".repeat(Math.max(0, width - end)) + line.slice(at);
 }
 
+/** `text` without the spaces, tabs and line breaks at its end; a pattern for them takes quadratic time. */
+export function trimSpaceEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && " \t\r\n".includes(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
 /** `text` without the blank lines at its end. */
 export function withoutBlankEnd(text: string): string {
   let end = text.length;

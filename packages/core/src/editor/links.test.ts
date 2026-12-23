@@ -109,6 +109,26 @@ describe("links", () => {
   );
 });
 
+describe("an address in a text", () => {
+  it.each([
+    ["https://a.b/c?!.,:;*_'\"~", "https://a.b/c"],
+    ["(https://a.b/c)", "https://a.b/c"],
+    ["https://a.b/(c)).", "https://a.b/(c)"],
+    ["https://a.b/(c.)d(e", "https://a.b/(c.)d"],
+    ["https://a.b/c&amp;.", "https://a.b/c"],
+    ["https://a.b/c&d;e", "https://a.b/c&d;e"],
+  ])("%s ends where its text ends", (text, address) => {
+    const { content } = parseDocumentBody(text).content![0]!;
+    const found = content!.find(({ marks }) => marks?.[0]?.type === "link");
+    expect(found?.text).toBe(address);
+  });
+
+  it("of a link may have spaces around it", () => {
+    const document = parseDocumentBody('[a](  \n b  "c" )[d](\u00a0e\u00a0)');
+    expect(document).toEqual(doc(link("a", "b", "c"), link("d", "e")));
+  });
+});
+
 describe("the description of a picture", () => {
   it.each([
     String.raw`C:\dir\*`,

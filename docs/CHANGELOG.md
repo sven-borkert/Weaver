@@ -8,7 +8,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 - Updated three dependencies with published advisories (Word import, scheduling and diagrams). Word files can no longer bring their own conversion rules.
 - IDs are compared regardless of upper and lower case. Before, an administrator could make themselves Owner of any project by writing their own user ID in capitals, and an index rebuild with a project ID in capitals emptied the document or table list.
-- Opening, importing or saving a document takes a few seconds at most, whatever it contains. Before, 100,000 characters of certain patterns could block the server for up to two minutes.
+- Opening, importing or saving a document takes a few seconds at most, whatever it contains. Before, 100,000 characters of certain patterns could block the server for minutes, and a small table with a very wide header could use up its memory. A table that lacks more than 12,500 cells stays text.
 
 ### Changed
 

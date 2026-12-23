@@ -1,5 +1,5 @@
 import type { MarkdownToken } from "@tiptap/core";
-import { Lexer } from "marked";
+import { BLOCK_RULES } from "./boundedRules";
 import { isLateStart, orderedItemHead, taskItemHead } from "./listMarkers";
 import {
   dedent,
@@ -87,7 +87,7 @@ export function readListItems<Head extends ItemHead>(
       head,
       raw: lines.between(start, end),
       text: EMPTY_PARAGRAPH_RE.test(paragraph) ? "" : paragraph,
-      blocks: blocks.join("\n").replace(/^\n+|\n+$/g, ""),
+      blocks: withoutBlankEnd(blocks.join("\n")).replace(/^\n+/, ""),
     });
   }
   return { items, raw: lines.between(0, end) };
@@ -100,11 +100,9 @@ export const itemParagraph = (raw = "", tokens: MarkdownToken[] = []) => ({
   tokens,
 });
 
-const { paragraph } = Lexer.rules.block.normal;
-
 /** Whether `line`, with `end` behind it, continues a paragraph right above it. */
 export const continuesParagraph = (line: string, end = "\n"): boolean =>
-  paragraph.exec(`a\n${line}${end}`)![0].length > 2;
+  BLOCK_RULES.paragraph.exec(`a\n${line}${end}`)![0].length > 2;
 
 const BULLET_RE = /^ {0,3}([-+*])(?=[ \t]|$)/;
 const FENCE_HEADING_OR_RULE =

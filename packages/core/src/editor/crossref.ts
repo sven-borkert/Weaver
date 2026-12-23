@@ -10,8 +10,9 @@ export type CrossrefTargetType = keyof typeof CROSSREF_URI_PREFIXES;
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const UUID_RE = new RegExp(`^${UUID}$`);
+const MAX_LABEL_CHARS = 1_000;
 const CROSSREF_MD_RE = new RegExp(
-  `^\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(weaver://(document|table)/(${UUID})\\)`,
+  `^\\[((?:\\\\.|[^\\]\\\\]){0,${MAX_LABEL_CHARS}})\\]\\(weaver://(document|table)/(${UUID})\\)`,
 );
 
 function getTargetId(node: { attrs?: Record<string, unknown> }): string {

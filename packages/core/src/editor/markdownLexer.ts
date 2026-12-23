@@ -7,6 +7,14 @@ import {
   type Tokens,
   type TokensList,
 } from "marked";
+import {
+  BLOCK_RULES,
+  INLINE_RULES,
+  LINK_START_RE,
+  opensMark,
+  SURPLUS_SIGNS_RE,
+  TAG_START_RE,
+} from "./boundedRules";
 import { decodeEntities, decodeText, unescapeText } from "./entities";
 import {
   continuesParagraph,
@@ -16,7 +24,7 @@ import {
 } from "./listItems";
 import { MARK_TAGS, matchUnderline } from "./markSigns";
 import { matchMathBlock } from "./math";
-import { SourceLines } from "./sourceLines";
+import { SourceLines, trimSpaceEnd } from "./sourceLines";
 
 type Links = TokensList["links"];
 type InlineRules = Tokenizer["rules"]["inline"];
@@ -29,11 +37,17 @@ type Run = {
   used: Set<string>;
   /** Characters that openers without an end were searched through so far. */
   scanned: number;
+  /** Characters of quotes and lists that were read again so far; see `MAX_REREAD`. */
+  reread: number;
+  /** Cells added so far to rows that are shorter than the head of their table. */
+  addedCells: number;
 };
 const newRun = (links: Links = noLinks(), scanned = 0): Run => ({
   links,
   used: new Set(),
   scanned,
+  reread: 0,
+  addedCells: 0,
 });
 let currentRun: Run | undefined;
 
@@ -53,6 +67,12 @@ const MAX_INLINE_DEPTH = 30;
 const MAX_TEXT_PART = 2_000;
 /** How often unmarked lines may continue one quote; marked copies its paragraph each time. */
 const MAX_LAZY_RUNS = 5_000;
+/** How many characters of quotes and lists may be read again for unmarked lines below them;
+ *  with each level of quotes in quotes, the work would double. */
+const MAX_REREAD = 1_000_000;
+const REREAD_COST = 100;
+/** How many cells may fill up short rows; a valid document cannot hold more. */
+const MAX_ADDED_CELLS = 12_500;
 const TEXT_PART = "textPart";
 
 /** How far one inline construct may reach. An opener without an end reads all text
@@ -142,15 +162,6 @@ function lastCloser(text: string, mark: string): number {
   return at;
 }
 
-/** marked looks for the `@` of an address through any run of its characters, at each of them. */
-const boundedAddress = ({ source, flags }: RegExp): RegExp =>
-  new RegExp(source.replace(/\]\+(?=\(?@)/g, "]{1,256}"), flags);
-
-const ADDRESS_RULES = {
-  text: boundedAddress(Lexer.rules.inline.gfm.text),
-  url: boundedAddress(Lexer.rules.inline.gfm.url),
-};
-
 const BLANK_LINE_RE = /\n.*\n/;
 const BLANK_END_RE = /\n[ \t]*\n[ \t]*$/;
 
@@ -164,6 +175,16 @@ const CODE_SPAN_RE = /\\[^\n]|(`+)(?:[^\n]*?[^`\n]\1(?!`))?/g;
 function escapeCodePipes(rows: string): string {
   return rows.replace(CODE_SPAN_RE, (match, ticks?: string) =>
     ticks ? match.replace(/\\?\|/g, "\\|") : match,
+  );
+}
+
+/** How many cells the rows of the table `raw` have less than its head. */
+function missingCells(raw: string): number {
+  const [, delimiters = "", ...rows] = raw.split("\n");
+  const columns = delimiters.match(/-+/g)?.length ?? 0;
+  return rows.reduce(
+    (sum, row) => sum + Math.max(0, columns - row.split("|").length),
+    0,
   );
 }
 
@@ -210,11 +231,15 @@ class DocumentTokenizer extends Tokenizer {
 
   // The schema has no HTML, and a browser would drop what it does not know: other tags stay text.
   override tag(src: string): Tokens.Tag | undefined {
+    const { run } = this.document;
     const raw = this.rules.inline.tag.exec(src)?.[0];
-    const type = raw && MARK_TAGS.get(raw);
-    if (!raw) return undefined;
+    if (!raw) {
+      if (TAG_START_RE.test(src)) run.scanned += src.length;
+      return undefined;
+    }
+    const type = MARK_TAGS.get(raw);
     const end = type ? src.indexOf(raw.replace("<", "</")) : -1;
-    if (type && end < 0) this.document.run.scanned += src.length;
+    if (type && end < 0) run.scanned += src.length;
     if (!type || end < 0) return literal(raw, raw) as unknown as Tokens.Tag;
     const text = src.slice(raw.length, end);
     const tokens = this.lexer.inlineTokens(text);
@@ -275,6 +300,11 @@ class DocumentTokenizer extends Tokenizer {
   override table(src: string): Tokens.Table | undefined {
     if (!this.startsTable(src)) return undefined;
     const [raw] = this.rules.block.table.exec(src)!;
+    const { run } = this.document;
+    const added = missingCells(raw);
+    if (run.addedCells + added > MAX_ADDED_CELLS)
+      return this.document.textBlock(raw) as unknown as Tokens.Table;
+    run.addedCells += added;
     const table = super.table(escapeCodePipes(raw));
     return table && { ...table, raw };
   }
@@ -312,10 +342,15 @@ class DocumentTokenizer extends Tokenizer {
       first = end;
       if (/^ {0,3}>\s*$/.test(lines.at(end - 1)!)) break;
       const last = tokens.at(-1);
-      if (!/^(?:paragraph|text|list|blockquote)$/.test(last?.type ?? "")) break;
+      if (!last || !/^(?:paragraph|text|list|blockquote)$/.test(last.type))
+        break;
+      const isReread = last.type === "list" || last.type === "blockquote";
+      const { run } = this.document;
+      if (isReread && run.reread > MAX_REREAD) break;
       while (continues(end)) end++;
       if (end === first) break;
-      if (last?.type === "list" || last?.type === "blockquote") {
+      if (isReread) {
+        run.reread += last.raw.length + REREAD_COST;
         tokens.pop();
         read(`${last.raw}\n${lines.between(first, end)}`);
         first = end;
@@ -340,15 +375,12 @@ class DocumentTokenizer extends Tokenizer {
   }
 
   override paragraph(src: string): Tokens.Paragraph | undefined {
-    const token = super.paragraph(src);
-    for (const { index } of token?.raw.matchAll(BLOCK_LINE_RE) ?? []) {
-      const rest = src.slice(index + 1);
-      if (matchMathBlock(rest) || this.startsTable(rest)) {
-        this.lexer.inlineQueue.pop();
-        return super.paragraph(src.slice(0, index + 1));
-      }
-    }
-    return token;
+    return super.paragraph(src.slice(0, this.document.nextBlock(src)));
+  }
+
+  /** Whether `src` starts with a block that marked's rule for paragraphs does not know. */
+  startsBlock(src: string): boolean {
+    return !!matchMathBlock(src) || this.startsTable(src);
   }
 
   override text(src: string): Tokens.Text | undefined {
@@ -356,7 +388,22 @@ class DocumentTokenizer extends Tokenizer {
     return super.text(src);
   }
 
-  underline(src: string, masked: string, previous: string): Token | undefined {
+  /** The mark `src` starts with; in `masked`, no signs are left in its links, code and tags. */
+  mark(src: string, masked: string, previous: string): Token | undefined {
+    const token =
+      this.emStrong(src, masked, previous) ??
+      this.del(src, masked, previous) ??
+      this.underline(src, masked, previous);
+    if (!token && opensMark(src, previous))
+      this.document.run.scanned += src.length;
+    return token;
+  }
+
+  private underline(
+    src: string,
+    masked: string,
+    previous: string,
+  ): Token | undefined {
     const match = matchUnderline(masked, previous);
     if (!match) return undefined;
     const raw = src.slice(0, match.length);
@@ -366,7 +413,10 @@ class DocumentTokenizer extends Tokenizer {
   }
 
   override link(src: string): Tokens.Link | Tokens.Image | undefined {
-    return this.readLink(src, () => super.link(src));
+    const token = this.readLink(src, () => super.link(src));
+    if (!token && LINK_START_RE.test(src))
+      this.document.run.scanned += src.length;
+    return token;
   }
 
   override reflink(src: string, links: Links) {
@@ -418,12 +468,14 @@ class DocumentTokenizer extends Tokenizer {
 type Reading = {
   source: string;
   underline: number;
+  block: number;
   tokens: Token[];
   isCut: boolean;
 };
 const newReading = (source: string, tokens: Token[]): Reading => ({
   source,
   underline: -1,
+  block: -1,
   tokens,
   isCut: false,
 });
@@ -436,7 +488,8 @@ class DocumentLexer extends Lexer {
   private readonly blocksOnly: boolean;
   private blockDepth: number;
   private inlineDepth = 0;
-  /** The blocks being read: their source, the next line of `=` or `-` in it, the tokens so far and whether a text among them was cut. */
+  /** The blocks being read: their source, the next line of `=` or `-` in it, the next formula block or
+   *  table below a line, the tokens so far and whether a text among them was cut. */
   private reading: Reading = newReading("", []);
 
   constructor(
@@ -455,12 +508,10 @@ class DocumentLexer extends Lexer {
       tokenizer: new DocumentTokenizer(),
     });
     const { rules } = this.tools;
-    // The GFM rule reads all rows of a table, and of what only looks like one; see `paragraph`.
-    const { paragraph } = Lexer.rules.block.normal;
     this.tools.rules = {
       ...rules,
-      block: { ...rules.block, paragraph },
-      inline: { ...rules.inline, ...ADDRESS_RULES },
+      block: { ...rules.block, ...BLOCK_RULES },
+      inline: { ...rules.inline, ...INLINE_RULES },
       // The text of a link is read with its escapes, or `\[` in it would start another link.
       other: { ...rules.other, outputLinkReplace: /(?!)/ },
     };
@@ -491,6 +542,31 @@ class DocumentLexer extends Lexer {
     }
     const { underline } = reading;
     return /^\n {0,3}[=-]/.test(reading.source.slice(underline, underline + 5));
+  }
+
+  /** All of `raw` as one paragraph. */
+  textBlock(raw: string): Tokens.Paragraph {
+    const text = raw.trimEnd();
+    return { type: "paragraph", raw, text, tokens: this.inline(text) };
+  }
+
+  /** Where the next formula block or table below the first line of `rest` starts in it. */
+  nextBlock(rest: string): number {
+    const { reading } = this;
+    const { source } = reading;
+    const at = source.length - rest.length;
+    if (reading.block <= at) {
+      const lines = new RegExp(BLOCK_LINE_RE);
+      lines.lastIndex = at;
+      reading.block = source.length;
+      for (let line; (line = lines.exec(source));) {
+        const start = line.index + 1;
+        if (!this.tools.startsBlock(source.slice(start))) continue;
+        reading.block = start;
+        break;
+      }
+    }
+    return reading.block - at;
   }
 
   /** marked copies a text for every line it adds to it, so a long one is read in parts. */
@@ -542,8 +618,7 @@ class DocumentLexer extends Lexer {
     // Only marked's own lists, which hand over an array, read bare text; the editor's blocks need paragraphs.
     if (!given) this.state.top = true;
     if (this.blockDepth >= MAX_BLOCK_DEPTH) {
-      const text = { raw: src, text: src, tokens: this.inline(src) };
-      tokens.push({ type: "paragraph", ...text });
+      tokens.push(this.textBlock(src));
       this.state.top = true;
       return tokens;
     }
@@ -596,6 +671,24 @@ class DocumentLexer extends Lexer {
       if (!closers.has(mark)) closers.set(mark, lastCloser(covered, mark));
       return closers.get(mark)! > at;
     };
+    let endOfCode: ReturnType<typeof codeEnds> | undefined;
+    const codeSpan = (rest: string, at: number) => {
+      const ticks = /^`+/.exec(rest)?.[0].length;
+      if (!ticks) return undefined;
+      endOfCode ??= codeEnds(source);
+      const end = endOfCode(at, ticks);
+      return end === undefined
+        ? undefined
+        : tools.codespan(rest.slice(0, end - at));
+    };
+    const visibleEnd = source.trimEnd().length;
+    const spaces = /[ \t\n]|$/g;
+    let space = -1;
+    const nextSpace = (at: number): number => {
+      spaces.lastIndex = at;
+      if (space < at) space = spaces.exec(source)!.index;
+      return space;
+    };
     const openers = /\$|\+\+/g;
     let opener = -1;
     let before = "";
@@ -605,30 +698,25 @@ class DocumentLexer extends Lexer {
       this.startsLine = at === 0 || source[at - 1] === "\n";
       const previous = before;
       before = "";
-      const marks = () => covered.slice(at, end);
-      const isMark = /^(?:[*_~]|\+\+)/.test(rest);
-      const token: Token | undefined =
-        this.extensionToken(rest, tokens) ??
-        tools.escape(rest) ??
-        tools.tag(rest) ??
-        tools.link(rest) ??
-        tools.reflink(rest, links) ??
-        (isMark && canClose(at)
-          ? (tools.emStrong(rest, marks(), previous) ??
-            tools.del(rest, marks(), previous) ??
-            tools.underline(rest, marks(), previous))
-          : undefined) ??
-        tools.codespan(rest) ??
-        tools.br(rest) ??
-        tools.autolink(rest) ??
-        (this.state.inLink ? undefined : tools.url(rest));
-      // A bracket that opens nothing may come back as text.
-      const isFailed = token
-        ? token.type === "text"
-        : isMark
-          ? canClose(at)
-          : /^[<[!`]/.test(rest);
-      if (isFailed) run.scanned += rest.length;
+      const surplus = SURPLUS_SIGNS_RE.exec(rest)?.[0];
+      const isMark = !surplus && /^(?:[*_~]|\+\+)/.test(rest) && canClose(at);
+      const token: Token | undefined = surplus
+        ? undefined
+        : (this.extensionToken(rest, tokens) ??
+          tools.escape(rest) ??
+          tools.tag(rest) ??
+          tools.link(rest) ??
+          tools.reflink(rest, links) ??
+          (isMark
+            ? tools.mark(rest, covered.slice(at, end), previous)
+            : undefined) ??
+          codeSpan(rest, at) ??
+          (at + 1 < visibleEnd ? tools.br(rest) : undefined) ??
+          tools.autolink(rest) ??
+          (this.state.inLink ? undefined : tools.url(rest)));
+      // An address is read up to the next space before what is no part of it is cut off.
+      if (/^(?:link|image)$/.test(token?.type ?? "") && !rest.startsWith("<"))
+        run.scanned += Math.max(0, nextSpace(at) - at - token!.raw.length);
       if (token?.type === "br") {
         // White space around a line break does not count.
         SPACES_RE.lastIndex = at + token.raw.length;
@@ -637,16 +725,17 @@ class DocumentLexer extends Lexer {
       }
       if (token) {
         at += token.raw.length;
-        pushToken(tokens, isFailed ? literal(token.raw) : token);
+        // A bracket that opens nothing may come back as text.
+        pushToken(tokens, token.type === "text" ? literal(token.raw) : token);
         continue;
       }
       if (opener <= at) {
         openers.lastIndex = at + 1;
         opener = openers.exec(source)?.index ?? Infinity;
       }
-      const { raw } = tools.inlineText(
-        source.slice(at, Math.min(end, opener)),
-      )!;
+      const raw =
+        surplus ??
+        tools.inlineText(source.slice(at, Math.min(end, opener)))!.raw;
       at += raw.length;
       before = raw.endsWith("_") ? previous : raw.slice(-1);
       pushToken(tokens, literal(raw));
@@ -674,11 +763,8 @@ function pushToken(tokens: Token[], token: Token): void {
 function dropSpacesAtEnd(tokens: Token[]): void {
   const last = tokens.at(-1);
   if (last?.type !== "escape") return;
-  const { text } = last as Tokens.Escape;
-  let end = text.length;
-  while (end > 0 && " \t\n".includes(text[end - 1]!)) end--;
-  if (end === 0) tokens.pop();
-  else last.text = text.slice(0, end);
+  last.text = trimSpaceEnd((last as Tokens.Escape).text);
+  if (last.text === "") tokens.pop();
 }
 
 /** A marked instance of its own, so extensions registered elsewhere never reach it. */

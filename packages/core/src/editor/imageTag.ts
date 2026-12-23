@@ -120,7 +120,7 @@ export const ImageTagBlock = Extension.create({
     tokenize: (src, _tokens, lexer) => {
       const match = BLOCK_RE.exec(src);
       if (!match || !parseImageTag(match[1]!)) return undefined;
-      const text = match[0].replace(/\s+$/, "");
+      const text = match[0].trimEnd();
       return {
         type: "imageTagBlock",
         raw: match[0],

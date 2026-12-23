@@ -240,8 +240,12 @@ const MarkdownTable = Table.extend({
   renderMarkdown: (node, helpers) =>
     renderTableToMarkdown(node, {
       ...helpers,
+      // A cell keeps one space of each run; the stock writer looks for a line break at all of them.
       renderChildren: (nodes, separator) =>
-        escapeCellPipes(helpers.renderChildren(nodes, separator)),
+        escapeCellPipes(helpers.renderChildren(nodes, separator)).replace(
+          /[ \t]+/g,
+          " ",
+        ),
     }),
 });
 

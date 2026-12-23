@@ -1,4 +1,5 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
+import type { MarkdownToken } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import { classifyImageSrc } from "../documents/images";
 import { CANONICAL_UUID_RE } from "../tables/validation";
@@ -24,6 +25,7 @@ import {
 import { documentMarked, withLinkDefinitions } from "./markdownLexer";
 import { escapePlusSigns, writeInline } from "./markSigns";
 import { escapeMathInText, MAX_MATH_CHARS } from "./math";
+import { trimSpaceEnd } from "./sourceLines";
 import { OUTSIDE_TABLE_CELLS } from "./tableCells";
 
 let schema: ReturnType<typeof getSchema> | undefined;
@@ -153,7 +155,8 @@ export function validateDocumentContent(
 const marked = documentMarked();
 let manager: MarkdownManager | undefined;
 
-type WriterHooks = {
+type ManagerHooks = {
+  parseTokens: (tokens: MarkdownToken[], isTopLevel?: boolean) => JSONContent[];
   encodeTextForMarkdown: (
     text: string,
     node: JSONContent,
@@ -174,6 +177,23 @@ type WriterHooks = {
   getMarkOpening: (type: string, mark: unknown) => string;
   getMarkClosing: (type: string, mark: unknown) => string;
 };
+
+/** `tokens` with a `space` token behind each for the blank lines it ends with, which stand for
+ *  empty paragraphs; the manager looks for them in quadratic time. */
+function withBlankLines(tokens: MarkdownToken[]): MarkdownToken[] {
+  return tokens.flatMap((token, at) => {
+    if (token.type === "space" || tokens[at + 1]?.type === "space")
+      return [token];
+    const raw = token.raw ?? "";
+    const start = raw.indexOf("\n", raw.trimEnd().length);
+    const isBlank = start >= 0 && raw.includes("\n", start + 1);
+    const end = isBlank ? start : raw.length;
+    return [
+      { ...token, raw: raw.slice(0, end) },
+      { type: "space", raw: raw.slice(end) },
+    ];
+  });
+}
 
 const positions = new WeakMap<JSONContent[], Map<JSONContent, number>>();
 
@@ -228,8 +248,11 @@ function getManager(): MarkdownManager {
       extensions: documentExtensions(),
       marked: marked as unknown as MarkdownManager["instance"],
     });
-    // No public hooks exist for text and its marks; code text bypasses the encoder untouched.
-    const hooks = manager as unknown as WriterHooks;
+    // No public hooks exist for this; code text bypasses the encoder untouched.
+    const hooks = manager as unknown as ManagerHooks;
+    const parseTokens = hooks.parseTokens.bind(manager);
+    hooks.parseTokens = (tokens, isTopLevel) =>
+      parseTokens(isTopLevel ? withBlankLines(tokens) : tokens, isTopLevel);
     const writeBlocks = hooks.renderNodesWithMarkBoundaries.bind(manager);
     hooks.renderNodesWithMarkBoundaries = (nodes, parent, separator, level) =>
       nodes.some(({ type }) => type === "text")
@@ -434,7 +457,7 @@ export function appendDocumentBlocks(
   body: string,
   blocks: JSONContent[],
 ): string | null {
-  const base = body.replace(/[ \t\r\n]+$/, "");
+  const base = trimSpaceEnd(body);
   if (!base) return null;
   const added = serializeDocumentBody({ type: "doc", content: blocks });
   const joined = `${base}\n\n${added}`;

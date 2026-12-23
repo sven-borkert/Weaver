@@ -9,7 +9,7 @@ import { indentOf } from "./sourceLines";
 // The reader of @tiptap/extension-list takes any short word before a dot for a marker, which a save then drops.
 
 const ITEM_RE = new RegExp(
-  `^([ \\t]*)(${ORDERED_LIST_MARKER_PATTERN})[.)](?:(\\s+)(.*))?$`,
+  `^([ \\t]*)(${ORDERED_LIST_MARKER_PATTERN})[.)](?:(\\s+)(\\S[^]*)?)?$`,
 );
 const MAX_FIRST_ROMAN = 39;
 
@@ -71,7 +71,7 @@ export const isLateStart = ({ type, number }: Marker): boolean =>
 export const startsLetteredList = (line: string): boolean =>
   !!orderedItemHead(line)?.type;
 
-const TASK_ITEM_RE = /^([ \t]*)[-+*]\s+\[([ xX])\](?:\s+(.*))?$/;
+const TASK_ITEM_RE = /^([ \t]*)[-+*]\s+\[([ xX])\](?:\s+(\S[^]*)?)?$/;
 
 /** The item of a checklist `line` starts. */
 export function taskItemHead(line: string) {
