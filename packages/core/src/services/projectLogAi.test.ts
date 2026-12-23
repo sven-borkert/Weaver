@@ -204,7 +204,21 @@ describe("normalizeLogCorrection meaning", () => {
     ["The job is disconnected", "The job is connected"],
     ["Das Ergebnis ist klar", "Das Ergebnis ist unklar"],
     ["Er hat es verstanden", "Er hat es missverstanden"],
+    ["The replication is synchronous", "The replication is asynchronous"],
+    ["The culture is aerobic", "The culture is anaerobic"],
+    ["The project was managed", "The project was mismanaged"],
+    ["The rows are duplicated", "The rows are deduplicated"],
+    ["We must read the log", "We must reread the log"],
   ])("keeps the negation of %j", refuses);
+
+  it.each([
+    ["The list is in complete order", "The list is incomplete order"],
+    ["That was a typical error", "That was atypical error"],
+    ["We re-sign the contract", "We resign the contract"],
+    ["There is no table today", "There is notable today"],
+    ["Moved 10 000 rows today", "Moved 10000 rows today"],
+    ["The backup is ok now", "The backupis now"],
+  ])("keeps the words of %j apart", refuses);
 
   it.each([
     ["We turned the alarm on", "We turned the alarm off"],
@@ -234,6 +248,14 @@ describe("normalizeLogCorrection meaning", () => {
     ["Wir haben die Datenbnak gesichert", "Wir haben die Datenbank gesichert"],
     ["Die Fehler ist behoben worden", "Der Fehler ist behoben worden"],
     ["Ubersicht fur das Team", "Übersicht für das Team"],
+    ["Er wurde neu gestartet", "Er wurde neugestartet"],
+    ["Er wurde nochmal neugestartet", "Er wurde noch mal neu gestartet"],
+    ["Alles auf geräumt", "Alles aufgeräumt"],
+    ["Er ist an gemeldet", "Er ist angemeldet"],
+    ["The meeting is at 3pm", "The meeting is at 3 pm"],
+    ["Die e-mail kam an", "Die Email kam an"],
+    ["The log in can not work", "The login cannot work"],
+    ["We set up the set up", "We set up the setup"],
     ["Die Dienste ist nicht erreichbar", "Die Dienste sind nicht erreichbar"],
     [
       "see [the dcos](https://example.org/a)",
@@ -253,5 +275,14 @@ describe("normalizeLogCorrection meaning", () => {
     const started = performance.now();
     normalizeLogCorrection(`${text}a`, text);
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it.each([
+    ["dots", `a${".,".repeat(9_900)}x`],
+    ["brackets", `https://a.b/${")".repeat(19_800)}x`],
+  ])("compares long runs of %s quickly", (_name, text) => {
+    const started = performance.now();
+    normalizeLogCorrection(`${text}y`, text);
+    expect(performance.now() - started).toBeLessThan(150);
   });
 });

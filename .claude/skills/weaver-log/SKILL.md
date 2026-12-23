@@ -102,7 +102,8 @@ code fences. Remove a model-added wrapper only if the original fences are restor
 only when every line is a spelling or grammar edit of the same original line (`isCorrectionOf`):
 code, blank lines, line prefixes, links, addresses, paths, numbers, symbols and negation counts are
 unchanged, words stay in order within a small spelling distance, and only listed function words are
-added or removed. A false refusal is harmless (the entry is stored as typed), so never loosen a rule
+added or removed. Two words may become one or the other way round ("log in", "login"), unless the
+first is a prefix that changes the meaning (`TURNING_PREFIX_RE`: "a typical", "atypical"). A false refusal is harmless (the entry is stored as typed), so never loosen a rule
 that guards meaning. `logCorrectionBudget` skips the call when
 the reply cannot fit the output limit or context window. Record `AiUsage` with `operation: "log.correct_entry"` and the usual outcome;
 never fail the submission.

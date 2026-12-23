@@ -10,6 +10,7 @@ import {
 import { AiProviderError, type TextCompletionResult } from "../ai/types";
 import { withDiagnosticContext } from "../diagnostics/context";
 import { normalizeLogText } from "../documents/log";
+import { withoutEnd } from "../documents/textEnds";
 import type { EncryptionKeyRing } from "../security/encryption";
 import { recordAiUsageSafely } from "./aiUsageBestEffort";
 import { resolveLlmRoute } from "./llmRoutes";
@@ -59,7 +60,9 @@ const NEGATIONS = words(
     "mai niente nulla nessuno nessuna nessun neanche nemmeno neppure senza",
   ].join(" "),
 );
-const NEGATING_PREFIXES = "un in im ir il dis non miss".split(" ");
+/** A prefix and a word that means something else behind it: "typical" is not "atypical". */
+const TURNING_PREFIX_RE =
+  /^(?:(?:un|in|im|ir|il|dis|non|miss?|de|re) |a (?=.{5})|an (?=a))/;
 /** Grammar fixes may add, drop or exchange these, within the usual share. */
 const FUNCTION_WORDS = words(
   [
@@ -101,6 +104,24 @@ function wordsOf(line: string): string[] {
   return fold(line.replace(/['’]/g, "")).match(WORD_RE) ?? [];
 }
 
+const isTurned = (word: string, other: string): boolean =>
+  other.endsWith(word) &&
+  TURNING_PREFIX_RE.test(`${other.slice(0, -word.length)} ${word}`);
+
+/** `list` with each pair of words that is also `known` as one word, such as "log in", as that word. */
+function withPairsJoined(list: string[], known: Set<string>): string[] {
+  const joined: string[] = [];
+  for (let index = 0; index < list.length; index++) {
+    const [first, second] = [list[index]!, list[index + 1]];
+    const pair = first + (second ?? "");
+    const isPair =
+      second !== undefined && known.has(pair) && !isTurned(second, pair);
+    joined.push(isPair ? pair : first);
+    if (isPair) index++;
+  }
+  return joined;
+}
+
 function negations(line: string): number {
   return (fold(line).match(/[\p{L}\p{M}'’]+/gu) ?? []).filter(
     (word) =>
@@ -138,8 +159,7 @@ function sameWord(a: string, b: string): boolean {
   if (a === b || AGREEMENT.some((forms) => forms.has(a) && forms.has(b)))
     return true;
   if (TURNING_WORDS.has(a) && TURNING_WORDS.has(b)) return false;
-  if (NEGATING_PREFIXES.some((prefix) => a === prefix + b || b === prefix + a))
-    return false;
+  if (isTurned(a, b) || isTurned(b, a)) return false;
   const length = Math.max(a.length, b.length);
   const limit = Math.min(
     Math.floor(length / 2),
@@ -189,9 +209,9 @@ function fixedParts(line: string): string {
   // Chunk by chunk, so a long unbroken run cannot make the matching quadratic.
   const tokens = (text.match(/[^\s<>]+/g) ?? []).flatMap((chunk) => {
     if (/:\/\/|[/\\@]/.test(chunk))
-      return chunk.replace(/^[([{"'«“]+|[.,;:!?)\]}"'»“”]+$/g, "");
+      return withoutEnd(chunk.replace(/^[([{"'«“]+/, ""), ".,;:!?)]}\"'»“”");
     return (chunk.match(/[-+−]?[\p{L}\p{N}_.,:-]+/gu) ?? []).flatMap((run) => {
-      const name = run.replace(/^[,:]+|[.,:]+$/g, "");
+      const name = withoutEnd(run.replace(/^[,:]+/, ""), ".,:");
       if (/\.[\p{L}\p{N}_-]/u.test(name)) return name;
       return run.match(/(?<![\p{L}\p{N}])[-+−]?\p{N}+|\p{N}+/gu) ?? [];
     });
@@ -215,8 +235,12 @@ function isCorrectedLine(original: string, reply: string): boolean {
     negations(original) !== negations(reply)
   )
     return false;
-  const before = wordsOf(original);
-  const after = wordsOf(reply);
+  const both = [wordsOf(original), wordsOf(reply)];
+  const known = new Set(both.flat());
+  const [before, after] = both.map((list) => withPairsJoined(list, known)) as [
+    string[],
+    string[],
+  ];
   if (before.length === 0 || after.length === 0)
     return before.length === after.length;
   const unmatched = unmatchedWords(before, after);
