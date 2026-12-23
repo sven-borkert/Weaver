@@ -51,6 +51,11 @@ import {
 } from "@weaver/core/tables/jsonl";
 import { storeDocumentImage } from "@weaver/core/services/documentImages";
 import { composeProjectMetadataFor } from "@weaver/core/services/projectMetadata";
+import {
+  getFolderReviewDefaults,
+  previewFolderReview,
+  setFolderReviewRecursively,
+} from "@weaver/core/services/folderReview";
 import { mergeFetchedBranch } from "@weaver/core/services/projectGitRemoteMerge";
 import * as mergeService from "@weaver/core/services/projectGitRemoteMerge";
 import {
@@ -3870,6 +3875,102 @@ describe("pullProjectGitRemote (job)", () => {
 });
 
 describe("three-way pull regressions", () => {
+  /** A clone of the project, as another place that pushes to the same remote holds it. */
+  async function cloneProject(projectId: string) {
+    const worktree = path.join(tmp, `three-way-${randomUUID()}`);
+    await execAsync("git", ["clone", repoDir(projectId), worktree]);
+    const git = async (...args: string[]) =>
+      (await execAsync("git", ["-C", worktree, ...args])).stdout.trim();
+    await git("config", "user.name", "Remote");
+    await git("config", "user.email", "remote@example.test");
+    return { worktree, git };
+  }
+
+  it("keeps folder settings and plain files that only the local side changed", async () => {
+    const { owner, caller, project, author } = await ownerProject(
+      "three-way-settings",
+      "Three way settings",
+    );
+    await caller.folder.create({
+      projectId: project.id,
+      parentPath: [],
+      name: "Team",
+    });
+    await withExistingProjectRepo(project.id, async (repo) => {
+      await repo.writeFileAtomic("README.md", "# Base\n");
+      await repo.writeFileAtomic("shared.txt", "base\n");
+      await repo.commitAll("add plain files", author);
+    });
+    const { worktree, git } = await cloneProject(project.id);
+    await writeFile(path.join(worktree, "unrelated.txt"), "remote\n");
+    await writeFile(path.join(worktree, "shared.txt"), "remote\n");
+    await git("add", ".");
+    await git("commit", "-m", "remote change");
+    const remoteHead = await git("rev-parse", "HEAD");
+
+    const actor = {
+      ...securityContextFor(owner),
+      name: "Puller",
+      email: owner.email,
+    };
+    const input = {
+      projectId: project.id,
+      path: ["team"],
+      reviewers: [{ type: "user" as const, id: owner.id }],
+    };
+    const preview = await previewFolderReview(getPrisma(), input, actor);
+    await setFolderReviewRecursively(
+      getPrisma(),
+      { ...input, expectedHeadCommitSha: preview.baseProjectCommitSha },
+      actor,
+    );
+    await withExistingProjectRepo(project.id, async (repo) => {
+      await repo.writeFileAtomic("README.md", "# Local\n");
+      await repo.writeFileAtomic("shared.txt", "local\n");
+      await repo.commitAll("change plain files", author);
+    });
+    const settings = await (await openProjectRepo(project.id))!.showFileAt(
+      "HEAD",
+      "team/.folder.json",
+    );
+    expect(settings).toContain(owner.id);
+
+    const outcome = (await withExistingProjectRepo(project.id, (repo) =>
+      mergeFetchedBranch(getPrisma(), repo, {
+        projectId: project.id,
+        bareDirectory: path.join(worktree, ".git"),
+        branch: "main",
+        remoteHead,
+        author,
+      }),
+    ))!;
+
+    expect(outcome.reslugged).toEqual([]);
+    const repo = (await openProjectRepo(project.id))!;
+    expect(await repo.showFileAt("HEAD", "team/.folder.json")).toBe(settings);
+    expect(
+      Object.fromEntries(
+        await repo.readBlobsAt("HEAD", [
+          "README.md",
+          "unrelated.txt",
+          "shared.txt",
+        ]),
+      ),
+    ).toEqual({
+      "README.md": "# Local\n",
+      "unrelated.txt": "remote\n",
+      // Changed on both sides and no Weaver content: the remote wins the path.
+      "shared.txt": "remote\n",
+    });
+    await expect(
+      getFolderReviewDefaults(
+        getPrisma(),
+        { projectId: project.id, path: ["team"] },
+        actor,
+      ),
+    ).resolves.toMatchObject({ reviewers: [{ id: owner.id }] });
+  });
+
   it.each(["edit", "delete", "rename", "conflict"] as const)(
     "preserves remote %s on a diverged branch",
     async (operation) => {
@@ -3896,12 +3997,7 @@ describe("three-way pull regressions", () => {
         await repo.writeFileAtomic("notes.md", file("base"));
         await repo.commitAll("create: notes.md", author);
       });
-      const worktree = path.join(tmp, `three-way-${randomUUID()}`);
-      await execAsync("git", ["clone", repoDir(project.id), worktree]);
-      const git = async (...args: string[]) =>
-        (await execAsync("git", ["-C", worktree, ...args])).stdout.trim();
-      await git("config", "user.name", "Remote");
-      await git("config", "user.email", "remote@example.test");
+      const { worktree, git } = await cloneProject(project.id);
       if (operation === "delete") await git("rm", "notes.md");
       else if (operation === "rename")
         await git("mv", "notes.md", "renamed.md");

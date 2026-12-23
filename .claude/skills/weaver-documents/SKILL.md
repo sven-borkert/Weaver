@@ -1193,7 +1193,10 @@ Owners can also pull the remote branch's existing content in
   fetches into a temporary bare repository outside the lock; only the local
   `fetchLocalRef` → merge → commit sequence runs inside `withExistingProjectRepo`.
 - Compare local and remote content against their merge base. Adopt remote-only edits,
-  deletions and renames; preserve local-only changes. Divergent edits to the same
+  deletions and renames; preserve local-only changes. This holds for every path,
+  including `.folder.json` and files without a Weaver id (`onlyLocalChanged`). If both
+  sides changed such a file, the remote version wins and the local one stays only in
+  Git history. Divergent edits to the same
   identity preserve the remote original and re-slug the local conflict copy with a
   fresh id, including its assets or full table directory. Different-id path
   collisions retain the collision-safe local copy. A fast-forward adopts the remote

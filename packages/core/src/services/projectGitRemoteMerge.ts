@@ -287,9 +287,9 @@ type PreparedContent = {
  * Phase A (R1): with the worktree still at localHead, compares every local
  * document/table against the fetched remote tree by content id (not by
  * path) and re-slugs the local copy onto a free path when the ids differ.
- * Files without a parseable Weaver id are never re-slugged (R2) — the
- * remote simply wins that path in phase B, and the local copy stays
- * reachable through localHead's own history. Re-slugged content (including
+ * Files without a parseable Weaver id are never re-slugged (R2) — if both
+ * sides changed one, the remote wins that path in phase B, and the local copy
+ * stays reachable through localHead's own history. Re-slugged content (including
  * its `<slug>.assets/` directory or full `.table` directory, moved with
  * `repo.mv`) is committed as a single-parent "prepare" commit so phase B's
  * restore-from-baseHead reads (and any later read of the merge result) are
@@ -1054,7 +1054,6 @@ export async function mergeFetchedBranch(
 
     // General two-parent merge: any restore or re-slug forces this path
     // (R3), so fastForward is always false here.
-    const remoteFiles = new Set(await repo.listTrackedFiles(PULL_REF));
     const baseFiles = (await repo.listTrackedFiles(prepared.baseHead)).filter(
       (p) => p !== PROJECT_METADATA_PATH,
     );
@@ -1086,6 +1085,17 @@ export async function mergeFetchedBranch(
         await repo.rm(file);
     }
     const forcedReslugPaths = reslugTargetPaths(prepared.reslugged, baseFiles);
+    // The remote has no version of its own to win with: it lacks the path, or
+    // still holds the state both sides started from.
+    const onlyLocalChanged = (p: string): boolean => {
+      const before = ancestorBlobs.get(p);
+      const remote = remoteBlobs.get(p);
+      if (before === undefined) return remote === undefined;
+      return (
+        localBlobs.get(p) !== before &&
+        (remote === undefined || remote === before)
+      );
+    };
     // R3: when the remote already contains the local history, its deletions
     // and renames are deliberate and its copies descend from the local ones,
     // so only phase A's own re-slug targets come back.
@@ -1093,12 +1103,7 @@ export async function mergeFetchedBranch(
       ? [...new Set(forcedReslugPaths)]
       : [
           ...new Set([
-            ...baseFiles.filter(
-              (p) =>
-                !remoteFiles.has(p) &&
-                (!ancestorBlobs.has(p) ||
-                  localBlobs.get(p) !== ancestorBlobs.get(p)),
-            ),
+            ...baseFiles.filter(onlyLocalChanged),
             ...prepared.keepLocal,
             ...forcedReslugPaths,
           ]),
