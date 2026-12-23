@@ -68,7 +68,7 @@ check membership themselves.
 
 ## How to: add a new project-scoped entity router
 
-1. Create `apps/web/src/server/api/schemas/<entity>.ts`: `createXInput`, `updateXInput`, id inputs (`projectId: z.uuid()`).
+1. Create `apps/web/src/server/api/schemas/<entity>.ts`: `createXInput`, `updateXInput`, id inputs (`projectId: zUuid()` from `@weaver/core/security/uuid`).
 2. Create the transport-independent service in `packages/core/src/services/<entity>.ts`: every function takes `(db, ..., actor: ProjectActor)` and starts with `resolveProjectAccess`/`assertProjectRole`; import Prisma types from the public `@weaver/db/client` subpath.
 3. Create the thin router in `apps/web/src/server/api/routers/<entity>.ts` from `project.ts`/`projectMember.ts`: `authedProcedure`, `.input(...)`, pass `ctx.security` as the actor, and map `CoreError` at the adapter boundary.
 4. Register in `apps/web/src/server/api/root.ts`.
@@ -87,6 +87,7 @@ check membership themselves.
 | Letting a member grant a role ≥ their own      | Grant rules live in `projectMembers.ts` (`assertCanGrantRole`); no exemptions, Admins included         |
 | Removing/demoting the last Owner               | PRECONDITION_FAILED via `countOwners` — keep the guard on both paths                                   |
 | Hand-rolled error codes in a new service       | Use the existing NOT_FOUND/FORBIDDEN/CONFLICT mapping conventions                                      |
+| `z.uuid()` for an ID from a client             | Keeps capitals, which PostgreSQL ignores but code and locks do not; use `zUuid()`/`parseUuid()`        |
 | Strict input on a `useInfiniteQuery` procedure | The client adds `cursor` and `direction`; accept and drop `direction` (see `schemas/projectApiKey.ts`) |
 
 ## See also

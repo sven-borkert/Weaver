@@ -55,9 +55,9 @@ Imports.
 - Finalize (upload), rename, and delete all take
   `withProjectIngestionLifecycleLock` (`packages/core/src/services/ingestion.ts`),
   the same per-project advisory-lock transaction Imports uses. The lock hashes
-  the **lower-cased** project id, so a mixed-case UUID from a URL (accepted by
-  `UUID_RE`/`z.uuid()`, and equal in Postgres) serializes against the canonical
-  key. Never introduce a second locking path for `Artifact` rows.
+  the **lower-cased** project id, the spelling that `zUuid()`/`parseUuid()` give
+  every ID that enters Weaver. Never introduce a second locking path for
+  `Artifact` rows.
 - Deletion and replacement are two-phase: the row change (delete, or the
   `contentDigest` update on a replace) commits first inside the lock; a
   **separate** lifecycle-locked pass then rechecks `isBlobReferenced` before
