@@ -30,7 +30,13 @@ export type ParsedPreview =
       previousColumns: TableColumn[];
       addedRows: TableRow[];
       removedRows: TableRow[];
-      hidden: { addedRows: number; removedRows: number; changedCells: number };
+      hidden: {
+        addedRows: number;
+        removedRows: number;
+        changedCells: number;
+        /** Of columns that are new or change. */
+        options: number;
+      };
       truncated: boolean;
     }
   | {
@@ -284,6 +290,7 @@ function parseTableChange(
         diff.changedCells,
         hidden.changedCells,
       ),
+      options: asCount(hidden.options),
     },
   };
 }
@@ -378,6 +385,7 @@ function hiddenParts(preview: ParsedPreview): string[] {
         [preview.hidden.addedRows, "added row"],
         [preview.hidden.removedRows, "removed row"],
         [preview.hidden.changedCells, "changed cell"],
+        [preview.hidden.options, "option"],
       );
     case "table-create": {
       const hidden = preview.rowCount - preview.sampleRows.length;

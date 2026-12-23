@@ -148,13 +148,19 @@ type ChangePreview = {
   columns: TableColumn[];
   previousColumns: TableColumn[];
   diff: {
+    columnChanges: unknown[];
     addedRows: string[];
     removedRows: string[];
     changedCells: Array<{ rowId: string; columnId: string; row: string }>;
   };
   addedRows: TableRow[];
   removedRows: TableRow[];
-  hidden: { addedRows: number; removedRows: number; changedCells: number };
+  hidden: {
+    addedRows: number;
+    removedRows: number;
+    changedCells: number;
+    options: number;
+  };
   truncated: boolean;
 };
 const change = (from: TableData, to: TableData) =>
@@ -183,7 +189,7 @@ describe("tableChangePreview", () => {
       addedRows: [added],
       removedRows: [table.rows[1]],
       diff: { addedRows: ["r4"], removedRows: ["r2"], changedCells: [] },
-      hidden: { addedRows: 0, removedRows: 0, changedCells: 0 },
+      hidden: { addedRows: 0, removedRows: 0, changedCells: 0, options: 0 },
       truncated: false,
     });
   });
@@ -279,6 +285,7 @@ describe("tableChangePreview", () => {
       addedRows: 0,
       removedRows: 2_000 - shown,
       changedCells: 0,
+      options: 0,
     });
     expect(preview.truncated).toBe(true);
     expect(JSON.stringify(preview).length).toBeLessThanOrEqual(
@@ -366,6 +373,39 @@ describe("the preview of a table with very many select options", () => {
     expect(preview.columns.slice(0, 2)).toEqual(retyped);
     expect(preview.previousColumns).toEqual([lamp, stage]);
     expect(preview.truncated).toBe(false);
+  });
+
+  it("shows the cells and counts the options when too many columns change at once", () => {
+    const retyped = columns.map((column, index): TableColumn =>
+      index > 0 && index <= 40 ? { ...column, type: "select" } : column,
+    );
+    const preview = change(table, {
+      ...table,
+      columns: [...retyped, { ...columns[41]!, id: "new", name: "New" }],
+      rows: [
+        row("r1", { c0: "Lamp", c1: option(1, 7).id }),
+        row("r2", { c0: "Desk", c2: option(2, 3).id }),
+      ],
+    });
+    expect(preview.diff.changedCells).toMatchObject([
+      { row: "1 · Lamp", from: [option(1, 7).id], to: option(1, 7).id },
+      { row: "2 · Desk", from: [option(2, 3).id], to: option(2, 3).id },
+    ]);
+    expect(preview.diff.columnChanges).toHaveLength(41);
+    const shown = [option(1, 7), more];
+    expect(preview.columns[1]).toEqual({ ...retyped[1], options: shown });
+    expect(preview.previousColumns[0]).toEqual({
+      ...columns[1],
+      options: shown,
+    });
+    expect(preview.columns.at(-1)).toMatchObject({ options: [more] });
+    expect(preview.hidden).toEqual({
+      addedRows: 0,
+      removedRows: 0,
+      changedCells: 0,
+      options: 41 * 200 - 2,
+    });
+    expect(preview.truncated).toBe(true);
   });
 
   it("holds the rows of a new table and tells that options are missing", () => {

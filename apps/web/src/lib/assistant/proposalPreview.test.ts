@@ -89,7 +89,7 @@ describe("parsePreview", () => {
           },
         ],
       },
-      hidden: { addedRows: 0, removedRows: 0, changedCells: 0 },
+      hidden: { addedRows: 0, removedRows: 0, changedCells: 0, options: 0 },
       truncated: false,
     });
   });
@@ -132,6 +132,7 @@ describe("parsePreview", () => {
       addedRows: 1,
       removedRows: 0,
       changedCells: 0,
+      options: 0,
     });
     expect(parsed.truncated).toBe(false);
   });
@@ -380,6 +381,25 @@ describe("hiddenNote", () => {
     ).toBe(
       "Not shown on this card: 1 added row, 1,202 removed rows and 1 changed cell.",
     );
+  });
+
+  it("counts the options of changed columns that did not fit", () => {
+    const products = (type: "select" | "multiselect"): TableData => ({
+      title: "Products",
+      columns: Array.from({ length: 40 }, (_, column) => ({
+        id: `c${column}`,
+        name: `Column ${column}`,
+        type,
+        options: Array.from({ length: 200 }, (_, option) => ({
+          id: `${column}-${option}`,
+          label: `Option ${option} `.repeat(5),
+        })),
+      })),
+      rows: [],
+    });
+    expect(
+      note(tableChangePreview(products("select"), products("multiselect"))),
+    ).toBe("Not shown on this card: 8,000 options.");
   });
 
   it("warns about a shortened preview that does not say what is missing", () => {

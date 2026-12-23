@@ -24,6 +24,8 @@ const CONTEXT_LINES = 3;
 const MAX_COMPARED_CHANGES = 4_000;
 const SPARE_CHARS = 500;
 const MAX_COLUMN_CHARS = MAX_PREVIEW_CHARS / 2;
+/** For columns that are new or change; the rest is left for rows. */
+const MAX_CHANGED_COLUMN_CHARS = MAX_PREVIEW_CHARS * 0.9;
 const MAX_ROW_NAME_CHARS = 40;
 const MAX_HEADING_CHARS = 100;
 const MARKDOWN_HEADING = /^#{1,6} /;
@@ -251,12 +253,11 @@ function rowName(row: TableRow, index: number, columns: TableColumn[]): string {
 export function tableChangePreview(from: TableData, to: TableData): unknown {
   const diff = diffTables(from, to);
   const removedColumns = new Map<string, TableColumn>();
-  const addedColumns = new Set<string>();
   const redefinedColumns = new Set<string>();
   for (const change of diff.columnChanges) {
     if (change.kind === "removed")
       removedColumns.set(change.column.id, change.column);
-    if (change.kind === "added") addedColumns.add(change.column.id);
+    if (change.kind === "added") redefinedColumns.add(change.column.id);
     if (change.kind === "retyped" || change.kind === "options")
       redefinedColumns.add(change.columnId);
   }
@@ -281,23 +282,22 @@ export function tableChangePreview(from: TableData, to: TableData): unknown {
     ...previousColumns,
     ...removedColumns.values(),
   ]);
-  const frameFor = (values: unknown[]) => {
+  const isRedefined = ({ id }: TableColumn) => redefinedColumns.has(id);
+  const frame = (values: unknown[], cutsRedefined: boolean) => {
     const within = options.within(values);
-    // Their options are part of the change, so the card shows all of them.
     const cut = (column: TableColumn) =>
-      addedColumns.has(column.id) || redefinedColumns.has(column.id)
-        ? column
-        : within(column);
+      isRedefined(column) && !cutsRedefined ? column : within(column);
     return {
       columns: to.columns.map(cut),
       previousColumns: previousColumns.map(cut),
       columnChanges: diff.columnChanges.map((change) =>
-        change.kind === "removed"
-          ? { ...change, column: cut(change.column) }
-          : change,
+        "column" in change ? { ...change, column: cut(change.column) } : change,
       ),
     };
   };
+  // Their options are part of the change, so the card shows all of them if they fit.
+  const cutsRedefined = sizeOf(frame([], false)) > MAX_CHANGED_COLUMN_CHARS;
+  const frameFor = (values: unknown[]) => frame(values, cutsRedefined);
   const outline = { ...diff, addedRows: [], removedRows: [], changedCells: [] };
   // Each row also takes the space of its ID in `diff`.
   const rowSize = (row: TableRow) =>
@@ -324,10 +324,24 @@ export function tableChangePreview(from: TableData, to: TableData): unknown {
     ...valuesOf([...shown.addedRows, ...shown.removedRows]),
     ...shown.changedCells.flatMap((cell) => [cell.from, cell.to]),
   ]);
+  const optionsOf = (list: TableColumn[]) =>
+    new Set(
+      list
+        .filter(isRedefined)
+        .flatMap((column) => column.options ?? [])
+        .map((option) => option.id),
+    );
+  const optionsLeft = optionsOf([
+    ...columns.columns,
+    ...columns.previousColumns,
+  ]);
   const hidden = {
     addedRows: addedRows.length - added,
     removedRows: removedRows.length - removed,
     changedCells: changedCells.length - changed,
+    options: [...optionsOf([...to.columns, ...previousColumns])].filter(
+      (id) => !optionsLeft.has(id),
+    ).length,
   };
   return boundedJson(
     {
