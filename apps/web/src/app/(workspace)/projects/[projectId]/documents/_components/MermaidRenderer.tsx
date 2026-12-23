@@ -4,6 +4,7 @@ import { useTheme } from "next-themes";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { renderMermaidDiagram } from "~/lib/editor/mermaid-render";
+import { standaloneSvg } from "~/lib/editor/mermaid-svg";
 import type { RenderMappings } from "~/lib/editor/render";
 
 type MermaidRenderState =
@@ -58,7 +59,7 @@ export function MermaidRenderer({ source }: { source: string }) {
           setState({
             key: renderKey,
             status: "ready",
-            src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+            src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(standaloneSvg(svg))}`,
           });
       } catch (error) {
         if (active) {

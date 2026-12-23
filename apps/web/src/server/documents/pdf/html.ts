@@ -118,6 +118,18 @@ function renderBody(input: PrintHtmlInput, mermaid: boolean): string {
 // Runs inside Chromium only: render every diagram, then flag the page ready.
 const MERMAID_RUNNER = `
 (async () => {
+  // A copy of standaloneSvg in ~/lib/editor/mermaid-svg: the minifier rules out inlining that function.
+  const standaloneSvg = (svg) => {
+    const element = new DOMParser().parseFromString(svg, "text/html").querySelector("svg");
+    if (!element) return svg;
+    const [, , width = 0, height = 0] = (element.getAttribute("viewBox") ?? "").trim().split(/[\\s,]+/).map(Number);
+    if (width > 0 && height > 0) {
+      element.setAttribute("width", String(width));
+      element.setAttribute("height", String(height));
+      element.style.removeProperty("max-width");
+    }
+    return new XMLSerializer().serializeToString(element);
+  };
   const done = () => document.documentElement.setAttribute("data-weaver-ready", "true");
   const timer = setTimeout(done, ${MERMAID_WAIT_MS});
   try {
@@ -128,7 +140,7 @@ const MERMAID_RUNNER = `
         const { svg } = await mermaid.render("d" + Math.random().toString(36).slice(2), source);
         const image = new Image();
         image.alt = "Mermaid diagram";
-        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(standaloneSvg(svg));
         await image.decode();
         block.replaceChildren(image);
       } catch {

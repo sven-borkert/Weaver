@@ -11,6 +11,10 @@ vi.mock("next-themes", () => ({
 vi.mock("mermaid", () => ({
   default: { initialize: vi.fn(), render: async () => ({ svg }) },
 }));
+// Needs a browser's parser; pdf/diagrams.test.ts runs the real one.
+vi.mock("~/lib/editor/mermaid-svg", () => ({
+  standaloneSvg: (value: string) => `${value}<!--standalone-->`,
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -28,7 +32,7 @@ it("displays even active SVG output only through an encoded image URL", async ()
   });
   expect(image.props).toMatchObject({
     alt: "",
-    src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`${svg}<!--standalone-->`)}`,
   });
   expect(renderer.root.findAllByType("svg")).toHaveLength(0);
   expect(JSON.stringify(renderer.toJSON())).not.toContain(

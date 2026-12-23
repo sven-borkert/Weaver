@@ -705,7 +705,10 @@ src>` can become an image without width and unknown attributes are dropped.
   reasserting strict security, resolved theme, and suppressed library error DOM
   for every diagram; one local accessible component owns errors and late results
   are ignored. Both viewer and PDF display the returned SVG through encoded
-  image URLs so diagram markup stays outside the document DOM.
+  image URLs so diagram markup stays outside the document DOM. Before that,
+  `lib/editor/mermaid-svg.ts::standaloneSvg` re-serializes the SVG as XML and
+  sizes it from its `viewBox`; `pdf/html.ts` keeps a second copy in its runner,
+  and `pdf/diagrams.test.ts` tests both with real Mermaid where Chromium exists.
 - Slugs are unique per project. Auto-suffix collisions after consulting the
   index, worktree, and path history; never overwrite drift and never collide a
   title-only update against its own path/history.
