@@ -103,6 +103,41 @@ async function apply(f: Fixture) {
   );
 }
 
+/** Leaves the fixture's page as the wiki agent writes it: exempt, and no review. */
+async function exempt(f: Fixture) {
+  await projectRepo.withProjectRepo(f.project.id, async (repo) => {
+    const parsed = parseDocumentFile(
+      await repo.readFileFromWorktree(f.doc.path),
+      "markdown",
+    );
+    await repo.writeFileAtomic(
+      f.doc.path,
+      composeDocumentFile(
+        {
+          ...parsed.meta,
+          review: null,
+          properties: { type: "concept", reviewExempt: true },
+        },
+        parsed.body,
+        "markdown",
+      ),
+    );
+    await repo.commitAll("test: exempt page", {
+      name: "Owner",
+      email: f.owner.email,
+      userId: f.owner.id,
+    });
+  });
+}
+async function expectUnderReview(f: Fixture) {
+  const { meta } = parseDocumentFile(await fileAt(f, f.doc.path), "markdown");
+  expect(meta.properties).toEqual({ type: "concept" });
+  expect(meta.review).not.toBeNull();
+  expect(
+    await f.db.document.findUnique({ where: { id: f.doc.id } }),
+  ).toMatchObject({ reviewExempt: false });
+}
+
 describe("recursive folder review", () => {
   let queue: FakeJobQueue;
   beforeEach(async () => {
@@ -223,6 +258,16 @@ describe("recursive folder review", () => {
       inheritedFrom: ["guides"],
       reviewers: [{ id: f.viewer.id }],
     });
+  });
+
+  it("setting folder reviewers ends the review exemption of a page", async () => {
+    const f = await fixture();
+    await exempt(f);
+    expect(await previewFolderReview(f.db, f.input, f.actor)).toMatchObject({
+      changedDocumentCount: 1,
+    });
+    expect((await apply(f)).changedDocumentCount).toBe(1);
+    await expectUnderReview(f);
   });
 
   it("missing_projection_is_still_updated", async () => {
@@ -1258,6 +1303,20 @@ describe("mark a folder reviewed", () => {
     ...securityContextFor(user),
     name: null,
     email: user.email,
+  });
+
+  it("marking a folder reviewed ends the review exemption of a page", async () => {
+    const f = await markFixture();
+    await exempt(f);
+    const preview = await previewFolderMarkReviewed(f.db, f.target, f.actor);
+    expect(preview).toMatchObject({ eligibleDocumentCount: 2 });
+    const result = await markFolderReviewed(
+      f.db,
+      { ...f.target, expectedHeadCommitSha: preview.baseProjectCommitSha },
+      f.actor,
+    );
+    expect(result.changedDocumentCount).toBe(2);
+    await expectUnderReview(f);
   });
 
   it("marks the reviewer's documents in the whole subtree in one commit and skips the rest", async () => {

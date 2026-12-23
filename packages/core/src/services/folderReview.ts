@@ -36,6 +36,7 @@ import {
   folderReviewExceedsLimits,
   normalizeFolderReviewDefaults,
 } from "../documents/folderReview";
+import { withoutReviewExempt } from "../wiki/properties";
 import {
   author,
   assertDocumentFileSize,
@@ -252,11 +253,16 @@ function prepare(
     const review = parsed.meta.review ?? fallback;
     if (
       parsed.meta.review &&
+      !parsed.meta.properties?.reviewExempt &&
       JSON.stringify(review.reviewers) === JSON.stringify(reviewers)
     )
       continue;
     const content = composeDocumentFile(
-      { ...parsed.meta, review: { ...review, reviewers } },
+      {
+        ...parsed.meta,
+        properties: withoutReviewExempt(parsed.meta.properties),
+        review: { ...review, reviewers },
+      },
       parsed.body,
       documentKindOfPath(path),
     );
@@ -641,6 +647,7 @@ async function prepareMarkInRepo(
     const content = composeDocumentFile(
       {
         ...file.meta,
+        properties: withoutReviewExempt(file.meta.properties),
         review: {
           ...(file.meta.review ?? fallback),
           lastReviewed: now,

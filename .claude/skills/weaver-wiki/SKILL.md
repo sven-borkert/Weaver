@@ -37,7 +37,7 @@ This skill records what has shipped.
 - `writeDocumentInRepo` requests: `propertiesInput` (public, merged) on create and update; `properties` on create is
   the internal system path (source writer, agent page creates, bootstrap) and is not in any tRPC, MCP or proposal
   schema. `assertPatchHasWork` counts `properties`. `applyWikiOperation`'s narrow schema takes the tool subset (see Agent tools).
-- `documentReview.writeReview` strips `reviewExempt` (§7.6: a human who sets review settings or marks reviewed ends the exemption).
+- `documentReview.writeReview` and both folder actions in `folderReview.ts` strip `reviewExempt` (§7.6: a human who sets review settings or marks reviewed ends the exemption).
 - Surfaces: tRPC `document.create`/`update` (`properties`), `document.setProperties` (header-only write, Editor,
   head guard), MCP/assistant `create_document`/`patch_document` and `propose_document_create`/`propose_document_patch`
   take the tool subset `wikiPagePropertiesToolSchema` (no `sources`, to save bytes); `update_document` and
