@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# A tag and main often name the same commit and would write the same stage and
+# short-SHA images: their runs take turns, and the later one reuses the release.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('checks-{0}', github.run_id) || format('release-{0}', github.sha) }}
+  cancel-in-progress: false
+
 env:
   # Baked into the web image; another base path needs a rebuild with this changed.
   WEAVER_BASE_PATH: /weaver
@@ -39,9 +45,10 @@ jobs:
 
   build:
     needs: test
-    # Registry writes, including the branch-tip check and promotion, are serialized.
+    # Default-branch writes, including the branch-tip check and promotion, are serialized.
+    # A tag has its own group: GitHub cancels an older waiting run of a group.
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('build-{0}', github.ref) || 'registry-release' }}
+      group: ${{ github.event_name == 'pull_request' && format('build-{0}', github.ref) || github.ref_type == 'tag' && format('registry-release-tag-{0}', github.ref_name) || 'registry-release' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 120

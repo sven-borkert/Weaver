@@ -478,3 +478,70 @@ test("tag and non-default branch pipelines cannot publish floating aliases", () 
     [],
   );
 });
+
+// GitHub keeps one waiting run per concurrency group and cancels an older one.
+function githubGroups(github) {
+  const workflow = readFileSync(".github/workflows/build-images.yml", "utf8");
+  const format = (text, value) => text.replace("{0}", value);
+  const [run, build] = [...workflow.matchAll(/group: \$\{\{ (.+) \}\}/g)].map(
+    ([, expression]) =>
+      new Function(
+        "github",
+        "format",
+        `return ${expression.replaceAll("==", "===")}`,
+      )(github, format),
+  );
+  assert.ok(build, "expected a workflow group and a build job group");
+  return { run, build };
+}
+
+const pushOf = (ref_type, ref_name, sha) => ({
+  event_name: "push",
+  ref_type,
+  ref_name,
+  ref: `refs/${ref_type === "tag" ? "tags" : "heads"}/${ref_name}`,
+  sha,
+});
+
+test("a push to main cannot cancel the waiting build of a release tag", () => {
+  const main = githubGroups(pushOf("branch", "main", "b"));
+  const tag = githubGroups(pushOf("tag", "v1", "a"));
+  assert.notEqual(tag.run, main.run);
+  assert.notEqual(tag.build, main.build);
+  assert.notEqual(
+    tag.build,
+    githubGroups(pushOf("tag", "v2", "c")).build,
+    "each tag needs its own group",
+  );
+  assert.equal(
+    main.build,
+    githubGroups(pushOf("branch", "main", "d")).build,
+    "default-branch builds still promote latest one at a time",
+  );
+});
+
+test("the tag and main builds of one commit never write its images at once", () => {
+  assert.equal(
+    githubGroups(pushOf("tag", "v1", "a")).run,
+    githubGroups(pushOf("branch", "main", "a")).run,
+  );
+});
+
+test("a tag build after the main build of the same commit publishes the same images", () => {
+  withRegistry((registry, env) => {
+    runBuild({ ...env, TEST_BUILD_ID: "main" });
+    const calls = runBuild({
+      ...env,
+      CI_COMMIT_BRANCH: "",
+      CI_COMMIT_TAG: "v1",
+      PUSH_TAGS: "v1",
+      TEST_BUILD_ID: "tag",
+    });
+    assert.deepEqual(builds(calls), []);
+    for (const name of runtimeImages)
+      assert.equal(
+        readImage(registry, name, "v1").digest,
+        readImage(registry, name, "latest").digest,
+      );
+  });
+});

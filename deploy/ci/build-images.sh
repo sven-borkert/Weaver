@@ -215,7 +215,7 @@ for alias in $missing_aliases; do
 done
 
 if [ "$floating" = 1 ] || [ "${PUSH_CACHE:-0}" = 1 ]; then
-  # Both CI workflows serialize registry releases. Recheck the branch after staging and repair.
+  # Both CI workflows serialize default-branch releases. Recheck the branch after staging and repair.
   branch_ref="$(git ls-remote --exit-code origin "refs/heads/$CI_DEFAULT_BRANCH")" ||
     fail "cannot verify the default branch tip before publishing floating aliases"
   if [ "${branch_ref%%[[:space:]]*}" != "$COMMIT_SHA" ]; then
