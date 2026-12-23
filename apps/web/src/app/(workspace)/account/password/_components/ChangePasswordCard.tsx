@@ -123,7 +123,12 @@ export function ChangePasswordCard({ forced = false }: { forced?: boolean }) {
             continuing.
           </p>
         ) : null}
-        <form onSubmit={onSubmit} className="flex flex-col gap-3" noValidate>
+        <form
+          method="post"
+          onSubmit={onSubmit}
+          className="flex flex-col gap-3"
+          noValidate
+        >
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="current-password">Current password</Label>
             <Input

@@ -181,6 +181,10 @@ afterEach(async () => {
 });
 
 describe("OIDC settings form", () => {
+  it("posts the form that holds the client secret", async () => {
+    await mount();
+    expect(renderer!.root.findByType("form").props.method).toBe("post");
+  });
   it("tests the unsaved URL without sending the replacement secret", async () => {
     await mount();
     await change("discoveryUrl", "https://unsaved.example.test/discovery");

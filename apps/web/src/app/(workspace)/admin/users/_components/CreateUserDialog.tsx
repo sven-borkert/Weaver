@@ -168,6 +168,7 @@ export function CreateUserDialog() {
                 </DialogDescription>
               </DialogHeader>
               <form
+                method="post"
                 onSubmit={onSubmit}
                 className="flex flex-col gap-3"
                 noValidate

@@ -156,3 +156,7 @@ it("keeps the password available for manual copying when clipboard access fails"
     renderer.root.findByProps({ id: "revealed-password" }).props.value,
   ).toBe(mocks.password);
 });
+
+it("posts the form that holds the password", () => {
+  expect(renderer.root.findByType("form").props.method).toBe("post");
+});

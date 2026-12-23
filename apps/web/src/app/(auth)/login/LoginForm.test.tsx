@@ -39,6 +39,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+describe("LoginForm", () => {
+  it("posts, so a form sent before React takes over keeps the password out of the address", () => {
+    expect(renderToStaticMarkup(<LoginForm />)).toMatch(
+      /<form[^>]* method="post"/,
+    );
+  });
+});
+
 describe("LoginForm OIDC", () => {
   it("shows the configured provider while keeping password login available", () => {
     const html = renderToStaticMarkup(

@@ -164,7 +164,12 @@ export function ConnectionDialog({
             write-only and cannot be viewed after saving.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+        <form
+          method="post"
+          onSubmit={submit}
+          className="flex flex-col gap-3"
+          noValidate
+        >
           <fieldset disabled={pending} className="contents">
             <Field label="Name" error={errors.name?.message}>
               <Input

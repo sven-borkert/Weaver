@@ -150,6 +150,11 @@ afterEach(async () => {
 });
 
 describe("local connection credential choices", () => {
+  it("posts the form that holds the credential", async () => {
+    await mount();
+    expect(renderer.root.findByType("form").props.method).toBe("post");
+  });
+
   it.each(["ollama", "lmstudio"] as const)(
     "sends an explicit empty credential after opting into a keyless %s destination",
     async (provider) => {

@@ -33,6 +33,12 @@ describe("ChangePasswordCard", () => {
     expect(html).toContain("Confirm new password");
   });
 
+  it("posts, so a form sent before React takes over keeps the passwords out of the address", () => {
+    expect(renderToStaticMarkup(<ChangePasswordCard />)).toMatch(
+      /<form[^>]* method="post"/,
+    );
+  });
+
   it("does not show the forced-change banner by default", () => {
     const html = renderToStaticMarkup(<ChangePasswordCard />);
 

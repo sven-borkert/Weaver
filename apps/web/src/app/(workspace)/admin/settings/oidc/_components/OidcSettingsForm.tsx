@@ -251,6 +251,7 @@ export function OidcSettingsForm({
           </p>
         ) : null}
         <form
+          method="post"
           onSubmit={(event) => handleSubmit(submit)(event)}
           aria-busy={saving}
           className="flex min-w-0 flex-col gap-4"

@@ -184,6 +184,11 @@ describe("ConnectionDialog lifecycle", () => {
     mocked.updateMutate.mockReset();
     mocked.createMutate.mockReset();
   });
+  it("posts the form that holds the token", async () => {
+    const renderer = await mount();
+    expect(renderer.root.findByType("form").props.method).toBe("post");
+  });
+
   it("keeps the opened revision and RHF draft across a prop refresh", async () => {
     const renderer = await mount();
     await change(renderer, "name", "My draft");
