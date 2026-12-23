@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
+import { diffArrays } from "diff";
 import type { Edit, PatchAction } from "../documents/patch";
-import { withLineFeeds } from "../documents/text";
 import { markdownBlocks, parseDocumentBody } from "../editor/markdown";
 
 export type BudgetDelta = { grossCharsChanged: number; charsAdded: number };
@@ -30,22 +30,17 @@ export function measurePatch(edits: readonly Edit[]): BudgetDelta {
   return { grossCharsChanged, charsAdded };
 }
 
-type Words = Map<string, number>;
+/** How often edits touch a word, and how often they replace all of it. */
+type EditedWords = Map<string, { touched: number; whole: number }>;
 
 const WORDS = new Intl.Segmenter("en", { granularity: "word" });
 
-function countWord(words: Words, word: string) {
-  words.set(word, (words.get(word) ?? 0) + 1);
-}
-
-/** The words a reader sees, grouped by the blocks around them and their formatting. */
-function shownWords(markdown: string): Map<string, Words> {
-  const groups = new Map<string, Words>();
+/** The words a reader sees, each behind the blocks around it and its formatting. */
+function shownWords(markdown: string): string[] {
+  const shown: string[] = [];
   const add = (look: string, text: string) => {
-    const words = groups.get(look) ?? new Map<string, number>();
-    groups.set(look, words);
     for (const { segment } of WORDS.segment(text))
-      if (segment.trim()) countWord(words, segment);
+      if (segment.trim()) shown.push(`${look}\0${segment}`);
   };
   const visit = (node: JSONContent, around: string) => {
     if (node.text) add(around + JSON.stringify(node.marks ?? []), node.text);
@@ -56,24 +51,69 @@ function shownWords(markdown: string): Map<string, Words> {
       if (typeof value === "string") add(`${within} ${name}`, value);
   };
   visit(parseDocumentBody(markdown), "");
-  return groups;
+  return shown;
 }
 
-/** How many characters of the words shown before are not shown the same way any more, without edited words. */
+/** Bounds the comparison to about a second; a block with more changes counts in full. */
+const MAX_COMPARED_CHANGES = 5_000;
+
+/** Which words of `before` are in `after` too, in the same order. */
+function keptInOrder(
+  before: readonly string[],
+  after: readonly string[],
+): boolean[] {
+  const kept = before.map(() => false);
+  let start = 0;
+  while (start < before.length && before[start] === after[start])
+    kept[start++] = true;
+  let end = before.length;
+  let afterEnd = after.length;
+  while (
+    Math.min(end, afterEnd) > start &&
+    before[end - 1] === after[afterEnd - 1]
+  ) {
+    kept[--end] = true;
+    afterEnd--;
+  }
+  if (start === end) return kept;
+  const rest = before.slice(start, end);
+  const known = new Set(rest);
+  const changes = diffArrays(
+    rest,
+    after.slice(start, afterEnd).filter((word) => known.has(word)),
+    { maxEditLength: MAX_COMPARED_CHANGES },
+  );
+  let at = start;
+  for (const { added, removed, count } of changes ?? []) {
+    if (added) continue;
+    if (!removed) kept.fill(true, at, at + count);
+    at += count;
+  }
+  return kept;
+}
+
+/**
+ * The length of the words shown before that are not shown the same way in the same order
+ * any more, as far as the edits have not paid for it by replacing words.
+ */
 function lostLetters(
-  before: Map<string, Words>,
-  after: Map<string, Words>,
-  edited: Words,
+  before: readonly string[],
+  after: readonly string[],
+  edited: EditedWords,
 ): number {
+  const kept = keptInOrder(before, after);
   let letters = 0;
-  for (const [look, words] of before)
-    for (const [word, count] of words) {
-      const gone = Math.max(0, count - (after.get(look)?.get(word) ?? 0));
-      const known = Math.min(gone, edited.get(word) ?? 0);
-      if (known > 0) edited.set(word, edited.get(word)! - known);
-      letters += (gone - known) * word.length;
-    }
-  return letters;
+  before.forEach((shown, index) => {
+    if (kept[index]) return;
+    const word = shown.slice(shown.indexOf("\0") + 1);
+    const paid = edited.get(word);
+    if (paid && paid.touched > 0) paid.touched--;
+    else letters += word.length;
+  });
+  // A word that is written again, as in an item that moves, has been paid for as well.
+  for (const [word, { touched, whole }] of edited)
+    letters -= Math.min(touched, whole) * word.length;
+  return Math.max(0, letters);
 }
 
 type Block = {
@@ -101,14 +141,21 @@ function blocksOf(markdown: string): Block[] {
 function editedWords(
   { text, start, end }: Block,
   edits: readonly Edit[],
-): Words {
-  const words: Words = new Map();
+): EditedWords {
+  const words: EditedWords = new Map();
   const inside = edits.filter((edit) => edit.end > start && edit.start < end);
   if (inside.length === 0) return words;
   for (const { index, segment } of WORDS.segment(text)) {
-    const at = start + index;
-    if (inside.some((it) => at < it.end && at + segment.length > it.start))
-      countWord(words, segment);
+    const from = start + index;
+    const to = from + segment.length;
+    const edit = inside.find((it) => from < it.end && to > it.start);
+    if (!edit || !segment.trim()) continue;
+    const { touched, whole } = words.get(segment) ?? { touched: 0, whole: 0 };
+    const isWhole = edit.start <= from && edit.end >= to;
+    words.set(segment, {
+      touched: touched + 1,
+      whole: whole + (isWhole ? 1 : 0),
+    });
   }
   return words;
 }
@@ -125,10 +172,7 @@ function applyEdits(
   let at = 0;
   for (const { start, end, text } of edits) {
     kept.push({ start: at, end: start, shift: after.length - at });
-    // The reader takes other line ends for one character, which would move all that follows.
-    const added =
-      before[end] === "\n" && text.endsWith("\r") ? text.slice(0, -1) : text;
-    after += before.slice(at, start) + withLineFeeds(added);
+    after += before.slice(at, start) + text;
     at = end;
   }
   kept.push({ start: at, end: before.length, shift: after.length - at });
@@ -168,9 +212,9 @@ const visible = (blocks: readonly Block[]) =>
   blocks.map(({ type, raw }) => (type === "def" ? "" : raw)).join("\n\n");
 
 /**
- * Counts what changes outside the edits as replaced too: words that lose their formatting,
- * and all words of a block that is joined with another one. A comment or code fence that
- * never closes does that to the rest of the page.
+ * Counts what changes outside the edits as replaced too: words that lose their formatting
+ * or their order, and all words of a block that is joined with another one. A comment or
+ * code fence that never closes does that to the rest of the page.
  */
 export function measurePagePatch(
   before: string,
@@ -183,7 +227,7 @@ export function measurePagePatch(
   const places = placesOf(before, blocks, kept, newBlocks);
   const owners = newBlocks.map(() => 0);
   for (const place of places.flat()) owners[place]!++;
-  const count = (block: Block, shown: Map<string, Words>) => {
+  const count = (block: Block, shown: string[]) => {
     const edited = editedWords(block, edits);
     delta.grossCharsChanged += lostLetters(
       shownWords(block.raw),
@@ -198,7 +242,7 @@ export function measurePagePatch(
       (place) =>
         owners[place]! > 1 && !(isList(block) && isList(newBlocks[place]!)),
     );
-    if (isJoined) count(block, new Map());
+    if (isJoined) count(block, []);
     else if (
       here.length > 1 ||
       here[0]!.type !== block.type ||

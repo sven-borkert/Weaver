@@ -79,6 +79,13 @@ describe("measurePagePatch", () => {
   const measure = (...actions: PatchAction[]) =>
     measurePagePatch(page, compile(actions)).grossCharsChanged;
   const letters = (text: string) => text.replaceAll(" ", "").length;
+  const expectRefused = (before: string, edits: Edit[]) => {
+    const delta = measurePagePatch(before, edits);
+    const none = { grossCharsChanged: 0, charsAdded: 0 };
+    expect(
+      checkBudget({ owned: false, page: none, run: none, delta }),
+    ).toMatchObject({ allowed: false, code: "PAGE_GROSS_BUDGET" });
+  };
 
   const PLAIN = "Plain text with and .";
   const ONE_WORD = "知識管理平台 End.";
@@ -117,18 +124,60 @@ describe("measurePagePatch", () => {
       ],
       [
         "below lines with other line ends",
-        [{ start: 0, end: 0, text: `${"a\r\n".repeat(400)}\r\n<!--\r\n` }],
+        compileDocumentPatch(
+          before,
+          [
+            {
+              action: "prepend",
+              text: `${"a\r\n".repeat(400)}\r\n<!--\r\n`,
+            },
+          ],
+          "markdown",
+        ),
       ],
       [
         "without the blank lines",
         starts.map((start) => ({ start: start - 2, end: start, text: " " })),
       ],
-    ])("%s", (_, edits) => {
-      const delta = measurePagePatch(before, edits);
-      const none = { grossCharsChanged: 0, charsAdded: 0 };
-      expect(
-        checkBudget({ owned: false, page: none, run: none, delta }),
-      ).toMatchObject({ allowed: false, code: "PAGE_GROSS_BUDGET" });
+    ])("%s", (_, edits) => expectRefused(before, edits));
+
+    it("with two edits that touch at a line end", () => {
+      const text = `Here.\n\nThere.\n\n${before}`;
+      const actions: PatchAction[] = [
+        {
+          action: "replace_text",
+          find: "Here.",
+          replace: "Here.\n\n```\r",
+        },
+        {
+          action: "replace_text",
+          find: "\n\nThere.",
+          replace: "x`\n\nThere.",
+        },
+      ];
+      expectRefused(text, compileDocumentPatch(text, actions, "markdown"));
+    });
+  });
+
+  describe("refuses to hide a text below its words in another order", () => {
+    const words = Array.from({ length: 400 }, (_, index) => `word${index}`);
+    const text = words.join(" ");
+    const shuffled = [...words].reverse().join(" ");
+    it.each([
+      ["in a paragraph", text, `${shuffled} \``, "`"],
+      ["in a quote", `> ${text}`, `> ${shuffled}\n>\n> ~~~\n`, ""],
+      [
+        "in a callout",
+        `> [!NOTE]\n> ${text}`,
+        `> [!NOTE]\n> ${shuffled}\n>\n> ~~~\n`,
+        "",
+      ],
+      ["in a list item", `- ${text}`, `- ${shuffled}\n\n  ~~~\n  `, ""],
+    ])("%s", (_, before, above, below) => {
+      expectRefused(before, [
+        { start: 0, end: 0, text: above },
+        { start: before.length, end: before.length, text: below },
+      ]);
     });
   });
 
@@ -184,6 +233,31 @@ describe("measurePagePatch", () => {
     const start = before.indexOf("Text");
     const edit = { start, end: start + "Text\n\n".length, text: "" };
     expect(measurePagePatch(before, [edit]).grossCharsChanged).toBe(6);
+  });
+
+  it("counts a list item that moves once", () => {
+    const [first, second] = ["- one two three four\n", "- six seven\n"];
+    const before = `- zero\n${first}${second}- end\n`;
+    const start = before.indexOf(first);
+    const below = start + first.length + second.length;
+    expect(
+      measurePagePatch(before, [
+        { start, end: start + first.length, text: "" },
+        { start: below, end: below, text: first },
+      ]),
+    ).toEqual({ grossCharsChanged: first.length, charsAdded: first.length });
+  });
+
+  it("counts a text that an edit hides besides one that it writes again", () => {
+    const before = "Keep this. Lose all of that.\n";
+    const start = before.indexOf("Lose");
+    expect(
+      measurePagePatch(before, [
+        { start: 0, end: 4, text: "Keep" },
+        { start, end: start, text: "`" },
+        { start: before.length - 1, end: before.length - 1, text: "`" },
+      ]).grossCharsChanged,
+    ).toBe("Loseallofthat.".length);
   });
 
   it("counts the end of a paragraph that a table above it swallows", () => {

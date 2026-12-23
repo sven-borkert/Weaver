@@ -5,6 +5,7 @@ import {
   findSection,
   type DocumentSection,
 } from "./outline";
+import { withLineFeeds } from "./text";
 
 export type PatchAction =
   | {
@@ -84,7 +85,7 @@ function locate(
   return hits;
 }
 
-/** Resolves actions to non-overlapping ranges of the ORIGINAL markdown. */
+/** Resolves actions to non-overlapping ranges of the ORIGINAL markdown, with `\n` as line end. */
 export function compileDocumentPatch(
   markdown: string,
   actions: readonly PatchAction[],
@@ -162,7 +163,9 @@ export function compileDocumentPatch(
       }
     }
   }
-  const ordered = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+  const ordered = edits
+    .map((edit) => ({ ...edit, text: withLineFeeds(edit.text) }))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
   for (let i = 1; i < ordered.length; i++) {
     const prev = ordered[i - 1]!;
     const next = ordered[i]!;
