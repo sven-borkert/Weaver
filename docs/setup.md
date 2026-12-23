@@ -366,7 +366,7 @@ Weaver encrypts stored credentials with the highest version in
    the ring at startup, so one left on the old ring can fail to decrypt, or
    write new records with the retired key.
 3. Run the rotation (below). It ends with
-   `Rotated N credential(s) to key version 2; M skipped`.
+   `Rotated N credential(s) to key version 2; M already current or concurrently changed.`
 4. Confirm: run it again. It must succeed and report `Rotated 0`.
 5. Remove the old version from the ring and restart all processes again. Keep
    the old key with your backups: a database backup made before the rotation
@@ -1144,8 +1144,9 @@ still pinned:
    and read `$C logs migrations`.
 2. Find the migration without a finish time:
    `$C exec -T postgres psql -U weaver -d weaver -c 'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL'`.
-3. Check that none of its changes remain in the database. Undo leftovers, or
-   restore the backup taken before the upgrade.
+3. Undo what it already changed, or restore the backup taken before the upgrade.
+   Prisma runs the statements one at a time, so those before the failed one stay
+   applied unless the file has its own `BEGIN` and `COMMIT`.
 4. Mark it, so that Prisma continues:
    `$C run --rm migrations pnpm --filter @weaver/db exec prisma migrate resolve --rolled-back <name> --config prisma.config.ts`.
 5. Pin the old image tag, or fix the cause, and run

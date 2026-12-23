@@ -285,6 +285,9 @@ done, because its `tools` image holds the failed migration.
    $C logs migrations
    ```
 
+   If it says only `current transaction is aborted`, the real error is in
+   `$C logs postgres`.
+
 2. Find the failed migration. It has a start time and no finish time. Rows with
    a finish time from this upgrade are migrations that stay applied.
 
@@ -293,20 +296,23 @@ done, because its `tools` image holds the failed migration.
      'SELECT migration_name, started_at, finished_at FROM _prisma_migrations WHERE rolled_back_at IS NULL ORDER BY started_at DESC LIMIT 5'
    ```
 
-3. Decide whether its changes were rolled back. Read its SQL and compare it with
-   the database, for example with `\d <table>` in `psql`:
+3. Undo what it already changed. Prisma runs the statements of the file one at a
+   time, so everything before the failed statement is still in the database.
+   Only a file with its own `BEGIN` and `COMMIT` is rolled back as a whole. Read
+   the SQL and compare it with the database, for example with `\d <table>` in
+   `psql`:
 
    ```sh
    $C run --rm -T migrations cat packages/db/prisma/migrations/<name>/migration.sql
    $C exec postgres psql -U weaver -d weaver
    ```
 
-   PostgreSQL usually rolls the whole file back, but not when the file commits
-   on its own (`COMMIT`, `CREATE INDEX CONCURRENTLY`). If part of it is still
-   there, undo that part by hand, or pin the old tag (step 5) and restore the
-   backup taken before the upgrade ([Backups and restore](#backups-and-restore))
-   instead of steps 4 and 5. Restore that backup, too, if the old release cannot
-   work with the migrations that stay applied.
+   Undo the remaining parts by hand, the last one first. Leftovers break the old
+   release or make a retry fail. Restore the backup taken before the upgrade
+   instead if you cannot undo them, for example because rows were changed or
+   deleted, or if the old release cannot work with the migrations that stay
+   applied. For that, pin the old tag as in step 5, but do not reload, and follow
+   [Backups and restore](#backups-and-restore). Step 4 is then not needed.
 
 4. Record the migration as rolled back. This is needed because Prisma applies
    nothing, also not for the old release, while a failed migration is recorded

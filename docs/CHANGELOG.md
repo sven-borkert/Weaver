@@ -37,6 +37,11 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - A table with one long cell among many short rows is no longer refused as too long. Its columns are lined up only as long as the document has room for that. No-break spaces in table cells are kept.
 - Documents with a link inside a link, an empty first list item, or a list item or quote that starts in an unusual way can be opened again.
 - **Ask the assistant** inserts formatted answers directly beside other text without adding spaces, and no longer refuses them in paragraphs with a plain web or e-mail address.
+- Flowcharts with line breaks or non-breaking spaces in labels appear again, and small diagrams keep their size, on the page and in PDFs.
+- PDF export refuses a document whose repeated pictures exceed the size limit, instead of using gigabytes of memory.
+- A failed database migration during an upgrade now says how to recover, and the runbook describes the steps.
+- The example deployment now sets the MCP server's own proxy setting. Operators behind a proxy set `WEAVER_MCP_TRUST_PROXY=true`.
+- Encryption keys can be rotated on a Docker deployment.
 
 ## [0.1.256] - 2026-12-16
 
