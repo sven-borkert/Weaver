@@ -380,7 +380,8 @@ pnpm secrets:rotate
 ```
 
 On a Docker deployment it runs in the `tools` image, through the `migrations`
-service, which receives the ring and `DATABASE_URL` from `web.env`:
+service, which receives the ring and `DATABASE_URL` from `web.env`. The file must
+also contain `AUTH_SECRET` and `WEAVER_DATA_DIR=/data`, as in the example:
 
 ```sh
 cd /srv/weaver

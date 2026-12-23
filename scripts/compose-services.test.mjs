@@ -430,4 +430,13 @@ test("the documented key rotation runs in the tools image", () => {
       `${file}: keys and URL`,
     );
   }
+  // The script checks the whole server environment, and only web.env reaches this service.
+  for (const file of [
+    "deploy/web.env.example",
+    "deploy/examples/web.env.example",
+  ]) {
+    const example = readFileSync(file, "utf8");
+    for (const name of ["AUTH_SECRET", "WEAVER_DATA_DIR"])
+      assert.match(example, new RegExp(`^${name}=.`, "m"), `${file}: ${name}`);
+  }
 });
