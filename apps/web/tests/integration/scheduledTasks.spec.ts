@@ -2102,22 +2102,103 @@ describe("scheduled task runner", () => {
       const ledger = await readFile(ledgerPath, "utf8");
       if (!trusted) await writeFile(ledgerPath, "");
       await expireAbandonedRuns(db, new Date(Date.now() + 3600000));
-      if (!trusted) {
-        expect(await latestRun(task.id)).toMatchObject({
-          status: "running",
-          outputCommitSha: null,
-        });
-        await writeFile(ledgerPath, ledger);
-        await expireAbandonedRuns(db, new Date(Date.now() + 3600000));
-      }
-      expect(await latestRun(task.id)).toMatchObject({
-        status: "succeeded",
-        outputCommitSha: expect.any(String),
-        errorCode: null,
-      });
+      expect(await latestRun(task.id)).toMatchObject(
+        trusted
+          ? {
+              status: "succeeded",
+              outputCommitSha: expect.any(String),
+              errorCode: null,
+            }
+          : {
+              status: "failed",
+              outputCommitSha: null,
+              errorCode: "UNVERIFIED_RESULT",
+            },
+      );
       expect(prompts).toHaveLength(1);
     },
   );
+
+  /** A run whose worker vanished after preparing its publication. */
+  async function expiredRun(suffix: string) {
+    const { owner, project } = await fixture(suffix);
+    const db = getPrisma();
+    const actor = securityContextFor(owner);
+    const task = await createTask(db, actor, definition(project.id));
+    const { runId } = await queueRun(actor, task.id);
+    await db.scheduledTaskRun.update({
+      where: { id: runId },
+      data: {
+        status: "running",
+        leaseExpiresAt: new Date(Date.now() - 1000),
+        outputProjectId: project.id,
+        projectHeads: {},
+        contextSummary: {},
+      },
+    });
+    return { db, project, task, runId };
+  }
+
+  const commitAsRun = (
+    projectId: string,
+    runId: string,
+    files: Record<string, string>,
+  ) =>
+    withProjectRepo(projectId, async (repo) => {
+      for (const [file, text] of Object.entries(files))
+        await repo.writeFileAtomic(file, text);
+      await repo.commitAll(
+        "create: report",
+        { name: "Owner", email: "owner@test.local" },
+        { operationId: `task-run:${runId}`, runId },
+      );
+    });
+
+  it.each([
+    ["cannot be parsed", { "broken.md": "no header\n" }],
+    ["holds no single document", { "notes.txt": "text\n" }],
+  ])("fails an expired run whose output %s", async (_name, files) => {
+    const { db, project, task, runId } = await expiredRun("unverified");
+    await commitAsRun(project.id, runId, files);
+
+    expect(await expireAbandonedRuns(db, new Date())).toBe(1);
+
+    expect(await latestRun(task.id)).toMatchObject({
+      status: "failed",
+      errorCode: "UNVERIFIED_RESULT",
+      errorMessage: expect.stringContaining("could not be verified"),
+    });
+  });
+
+  it("keeps ending expired runs when one hits a passing error", async () => {
+    const first = await expiredRun("passing-a");
+    const second = await expiredRun("passing-b");
+    const read = first.db.scheduledTaskRun.findUnique.bind(
+      first.db.scheduledTaskRun,
+    );
+    let failed = false;
+    const spy = vi
+      .spyOn(first.db.scheduledTaskRun, "findUnique")
+      .mockImplementation(((args: Parameters<typeof read>[0]) => {
+        if (failed) return read(args);
+        failed = true;
+        return Promise.reject(new Error("connection lost"));
+      }) as unknown as typeof read);
+    let ended: number;
+    try {
+      ended = await expireAbandonedRuns(first.db, new Date());
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(ended).toBe(1);
+    const statuses = [
+      (await latestRun(first.task.id)).status,
+      (await latestRun(second.task.id)).status,
+    ];
+    expect(statuses.sort()).toEqual(["failed", "running"]);
+    expect(await expireAbandonedRuns(first.db, new Date())).toBe(1);
+  });
 
   it("reconciles a published report after repeated acknowledgement failures", async () => {
     await seedTestLlmRouting({ jobs: true });

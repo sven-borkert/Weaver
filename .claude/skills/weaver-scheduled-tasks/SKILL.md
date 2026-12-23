@@ -132,8 +132,8 @@ history holds every past report.
 - `errorCode` on a run is either a `TASK_FAILURE_CODES` value
   (`ROUTE_MISSING`, `SCOPE_EMPTY`, `OUTPUT_FORBIDDEN`, `OUTPUT_MISSING`,
   `OUTPUT_CONFLICT`, `PROVIDER_ERROR`, `TIMEOUT`, `CONTENT_INVALID`,
-  `ABANDONED`) or a `TASK_SKIP_REASONS` value (`overlap`, `owner_inactive`,
-  `owner_password_change`) for a `skipped` run. Every failure code except ABANDONED counts
+  `ABANDONED`, `UNVERIFIED_RESULT`) or a `TASK_SKIP_REASONS` value (`overlap`, `owner_inactive`,
+  `owner_password_change`) for a `skipped` run. Every failure code except ABANDONED and UNVERIFIED_RESULT counts
   toward the five-consecutive-failure auto-pause; skipped runs neither count
   nor reset the counter. `SCOPE_EMPTY` covers both an empty effective scope
   and a document or table the scope names that is gone or unreadable at
@@ -332,6 +332,8 @@ releasing the lock. If acknowledgement fails after a returned write, it preserve
 output identity only while the original destination and previous pointer still match.
 Expiry claims recheck the discovered cutoff so a heartbeat wins;
 ABANDONED remains visible in history without advancing the automatic-pause counter.
+Expiry handles each run on its own: an ambiguous, untrusted or unparseable commit ends it
+`UNVERIFIED_RESULT`; a thrown error (database, lock) leaves it running for the next tick.
 
 Paused tasks reject Run now with actionable PRECONDITION_FAILED; the browser
 requires resume first. `leaseTaskRun` skips paused queued runs as `task_paused`

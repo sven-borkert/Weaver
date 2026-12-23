@@ -1096,114 +1096,154 @@ export async function expireAbandonedRuns(
     include: { task: { select: { outputProjectId: true } } },
     take: 100,
   });
+  let ended = 0;
   for (const candidate of rows) {
-    if (!candidate.outputProjectId) {
-      await failTaskRun(db, {
-        runId: candidate.id,
-        code: "ABANDONED",
-        message: "the worker lease expired",
-        expiredBefore: now,
+    // One run that cannot be checked must not keep the others open; the next tick retries it.
+    try {
+      if (await expireAbandonedRun(db, candidate, now)) ended += 1;
+    } catch {
+      emitDiagnostic({
+        event: "runtime.housekeeping.failed",
+        severity: "warn",
+        message: "Scheduled task expiry failed; continuing with other runs",
+        details: {
+          operation: "task.expire",
+          taskId: candidate.taskId,
+          runId: candidate.id,
+        },
       });
-      continue;
     }
-    const reconcile = async (repo: ProjectRepoReader | null) => {
-      const row = await db.scheduledTaskRun.findUnique({
-        where: { id: candidate.id },
-      });
-      if (
-        row?.status !== "running" ||
-        !row.leaseExpiresAt ||
-        row.leaseExpiresAt >= now
-      )
-        return;
-      if (
-        !row.outputCommitSha &&
-        row.projectHeads &&
-        row.contextSummary &&
-        repo
-      ) {
-        const entries = await repo.logForPath(".", {
-          skip: 0,
-          limit: 2,
-          operationId: `task-run:${row.id}`,
-        });
-        const entry = entries[0];
-        if (
-          entries.length > 1 ||
-          (entry && (!entry.trustedAuthor || entry.runId !== row.id))
-        )
-          return;
-        if (entry?.operationId === `task-run:${row.id}`) {
-          const documents: string[] = [];
-          const [changed] = await repo.logChangesBefore(entry.sha, {
-            limit: 1,
-          });
-          for (const item of changed?.changes ?? []) {
-            const kind = documentKindFromPath(item.path);
-            if (
-              item.status === "D" ||
-              !kind ||
-              hasAssetsSegment(item.path) ||
-              item.path.startsWith("tables/")
-            )
-              continue;
-            if (
-              ((await repo.blobSizeAt(entry.sha, item.path)) ?? Infinity) >
-              2_000_000
-            )
-              continue;
-            documents.push(
-              parseDocumentFile(
-                await repo.showFileAt(entry.sha, item.path),
-                kind,
-              ).meta.id,
-            );
-          }
-          if (documents.length !== 1) return;
-          row.outputDocumentId = documents[0]!;
-          row.outputCommitSha = entry.sha;
-        }
-      }
-      if (
-        row.outputDocumentId &&
-        row.outputCommitSha &&
-        row.projectHeads &&
-        row.contextSummary
-      ) {
-        await succeedTaskRun(db, {
-          runId: row.id,
-          outputDocumentId: row.outputDocumentId,
-          outputCommitSha: row.outputCommitSha,
-          projectHeads: row.projectHeads as Record<string, string>,
-          contextSummary: row.contextSummary,
-          inputTokens: row.inputTokens,
-          outputTokens: row.outputTokens,
-          durationMs:
-            row.durationMs ??
-            Math.max(
-              0,
-              now.getTime() - (row.startedAt ?? row.queuedAt).getTime(),
-            ),
-        });
-      } else
-        await failTaskRun(db, {
-          runId: row.id,
-          code: "ABANDONED",
-          message: "the worker lease expired",
-          expiredBefore: now,
-          publicationChecked: true,
-        });
-    };
-    const handled = await withExistingProjectRepoReader(
-      candidate.outputProjectId ?? candidate.task.outputProjectId,
-      async (repo) => {
-        await reconcile(repo);
-        return true;
-      },
-    );
-    if (!handled) await reconcile(null);
   }
-  return rows.length;
+  return ended;
+}
+
+/** True when this call ended the run; a passing error throws and leaves it running. */
+async function expireAbandonedRun(
+  db: PrismaClient,
+  candidate: {
+    id: string;
+    outputProjectId: string | null;
+    task: { outputProjectId: string };
+  },
+  now: Date,
+): Promise<boolean> {
+  if (!candidate.outputProjectId) {
+    const { failed } = await failTaskRun(db, {
+      runId: candidate.id,
+      code: "ABANDONED",
+      message: "the worker lease expired",
+      expiredBefore: now,
+    });
+    return failed;
+  }
+  const reconcile = async (
+    repo: ProjectRepoReader | null,
+  ): Promise<boolean> => {
+    const row = await db.scheduledTaskRun.findUnique({
+      where: { id: candidate.id },
+    });
+    if (
+      row?.status !== "running" ||
+      !row.leaseExpiresAt ||
+      row.leaseExpiresAt >= now
+    )
+      return false;
+    const unverified = async () => {
+      const { failed } = await failTaskRun(db, {
+        runId: row.id,
+        code: "UNVERIFIED_RESULT",
+        message:
+          "the run's result could not be verified; check the output document",
+        expiredBefore: now,
+        publicationChecked: true,
+      });
+      return failed;
+    };
+    if (
+      !row.outputCommitSha &&
+      row.projectHeads &&
+      row.contextSummary &&
+      repo
+    ) {
+      const entries = await repo.logForPath(".", {
+        skip: 0,
+        limit: 2,
+        operationId: `task-run:${row.id}`,
+      });
+      const entry = entries[0];
+      if (
+        entries.length > 1 ||
+        (entry && (!entry.trustedAuthor || entry.runId !== row.id))
+      )
+        return unverified();
+      if (entry?.operationId === `task-run:${row.id}`) {
+        const documents: string[] = [];
+        const [changed] = await repo.logChangesBefore(entry.sha, {
+          limit: 1,
+        });
+        for (const item of changed?.changes ?? []) {
+          const kind = documentKindFromPath(item.path);
+          if (
+            item.status === "D" ||
+            !kind ||
+            hasAssetsSegment(item.path) ||
+            item.path.startsWith("tables/")
+          )
+            continue;
+          if (
+            ((await repo.blobSizeAt(entry.sha, item.path)) ?? Infinity) >
+            2_000_000
+          )
+            continue;
+          const text = await repo.showFileAt(entry.sha, item.path);
+          // A committed file never changes, so a parse failure is final.
+          try {
+            documents.push(parseDocumentFile(text, kind).meta.id);
+          } catch {
+            return unverified();
+          }
+        }
+        if (documents.length !== 1) return unverified();
+        row.outputDocumentId = documents[0]!;
+        row.outputCommitSha = entry.sha;
+      }
+    }
+    if (
+      row.outputDocumentId &&
+      row.outputCommitSha &&
+      row.projectHeads &&
+      row.contextSummary
+    ) {
+      return succeedTaskRun(db, {
+        runId: row.id,
+        outputDocumentId: row.outputDocumentId,
+        outputCommitSha: row.outputCommitSha,
+        projectHeads: row.projectHeads as Record<string, string>,
+        contextSummary: row.contextSummary,
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        durationMs:
+          row.durationMs ??
+          Math.max(
+            0,
+            now.getTime() - (row.startedAt ?? row.queuedAt).getTime(),
+          ),
+      });
+    }
+    const { failed } = await failTaskRun(db, {
+      runId: row.id,
+      code: "ABANDONED",
+      message: "the worker lease expired",
+      expiredBefore: now,
+      publicationChecked: true,
+    });
+    return failed;
+  };
+  const handled = await withExistingProjectRepoReader(
+    candidate.outputProjectId ?? candidate.task.outputProjectId,
+    async (repo) => ({ ended: await reconcile(repo) }),
+  );
+  return handled ? handled.ended : reconcile(null);
 }
 
 export async function leaseTaskRun(
@@ -1546,6 +1586,12 @@ export async function succeedTaskRun(
   });
 }
 
+/** A lost worker is no fault of the task, so these do not count towards pausing it. */
+const UNCOUNTED_FAILURES = new Set<TaskFailureCode>([
+  "ABANDONED",
+  "UNVERIFIED_RESULT",
+]);
+
 export async function failTaskRun(
   db: PrismaClient,
   input: {
@@ -1555,7 +1601,7 @@ export async function failTaskRun(
     expiredBefore?: Date;
     publicationChecked?: boolean;
   },
-): Promise<{ paused: boolean }> {
+): Promise<{ paused: boolean; failed: boolean }> {
   const now = new Date();
   return db.$transaction(async (tx) => {
     const run = await tx.scheduledTaskRun.findUniqueOrThrow({
@@ -1582,13 +1628,13 @@ export async function failTaskRun(
         finishedAt: now,
       },
     });
-    if (changed.count !== 1) return { paused: false };
+    if (changed.count !== 1) return { paused: false, failed: false };
     const task = await tx.scheduledTask.update({
       where: { id: run.taskId },
       data: {
         lastRunAt: now,
         lastRunStatus: "failed",
-        ...(input.code === "ABANDONED"
+        ...(UNCOUNTED_FAILURES.has(input.code)
           ? {}
           : { consecutiveFailures: { increment: 1 } }),
       },
@@ -1601,11 +1647,11 @@ export async function failTaskRun(
       },
     });
     if (
-      input.code === "ABANDONED" ||
+      UNCOUNTED_FAILURES.has(input.code) ||
       task.status !== "active" ||
       task.consecutiveFailures < MAX_CONSECUTIVE_FAILURES
     )
-      return { paused: false };
+      return { paused: false, failed: true };
     await tx.scheduledTask.update({
       where: { id: task.id },
       data: { status: "paused", pauseReason: "failing", nextRunAt: null },
@@ -1617,6 +1663,6 @@ export async function failTaskRun(
       projectId: task.outputProjectId,
       details: { taskId: task.id, reason: "failing" },
     });
-    return { paused: true };
+    return { paused: true, failed: true };
   });
 }
