@@ -30,6 +30,7 @@ const SLOW: Record<string, string> = {
   "blank lines in code": `\`\`\`\na\n${repeat("\n")}b\n\`\`\`\n`,
   "spaces in a link": `[a](${repeat(" ", 2 * SIZE)}b`,
   "no-break spaces in a link": `[a](${repeat("\u00a0", SIZE / 5)}b`,
+  "no-break spaces in a link between marks": `*a [a](x${repeat("\u00a0", 2 * SIZE)}b*`,
   "line breaks and no-break spaces": `a${repeat("\u00a0  \n", 5 * SIZE)}b`,
   "tildes below text": `a\n${repeat("~", 4 * SIZE)}`,
   "tildes below a quote": `> a\n${repeat("~", 3 * SIZE)}`,
@@ -124,6 +125,18 @@ describe("a long text", () => {
       const started = performance.now();
       parseDocumentBody(markdown);
       expect(performance.now() - started).toBeLessThan(LIMIT_MS);
+    },
+    600_000,
+  );
+
+  // Every one of them starts a mark, and no sign or only a wrong one at the end could close it.
+  it.each(["_\u0301", ",*a", "~a/", "**a ", "*_a"])(
+    "of the signs %j is read at once",
+    (signs) => {
+      const markdown = `${repeat(signs)} b*`;
+      const started = performance.now();
+      parseDocumentBody(markdown);
+      expect(performance.now() - started).toBeLessThan(1_000);
     },
     600_000,
   );

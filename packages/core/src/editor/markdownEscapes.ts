@@ -409,7 +409,7 @@ export function flattenTableCells(
   };
 }
 
-const BLANK_LINE_BREAK_RE = /\n(?=[ \t]*\n)|(?<=\n[ \t]*)\n/;
+const BLANK_LINE_BREAK_RE = /\n(?=[ \t]*\n)|\n(?<=\n[ \t]*\n)/;
 
 /** `node` with the line breaks in its texts as they come back from a save: blank lines in a
  *  paragraph as hard breaks, and a heading in one line. */

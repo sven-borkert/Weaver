@@ -54,7 +54,7 @@ Shared repository readers, advisory locks, recovery and transport primitives use
 | `packages/core/src/services/documentHeaderUpgrade.ts`                                                                                      | `upgradeDocumentHeaders`: legacy YAML, missing authors and missing review blocks                                       |
 | `apps/web/src/app/(workspace)/projects/[projectId]/documents/_components/{DocumentReviewLine,MarkReviewedDialog,ReviewSettingsDialog}.tsx` | Header review line, mark-as-reviewed confirm, review settings dialog                                                   |
 | `packages/core/src/editor/markdown.ts`                                                                                                     | Deterministic TipTap JSON ↔ Markdown conversion and crossref labels                                                    |
-| `packages/core/src/editor/{markdownLexer,boundedRules}.ts`                                                                                 | `documentMarked()`: Weaver's own `marked` lexer with bounded work; quotes, bullets, tables, tags, link definitions     |
+| `packages/core/src/editor/{markdownLexer,boundedRules,markRuns}.ts`                                                                        | `documentMarked()`: Weaver's own `marked` lexer with bounded work; quotes, bullets, tables, tags, link definitions     |
 | `packages/core/src/editor/{listItems,listMarkers,orderedList,taskList}.ts`                                                                 | Line-by-line readers for numbered lists, checklists and bullets; what counts as a list marker                          |
 | `packages/core/src/editor/markSigns.ts`                                                                                                    | Writes bold, italic, struck and underlined text so that it is read back; the `++` rule                                 |
 | `packages/core/src/editor/entities.ts`                                                                                                     | Character references such as `&copy;`: decoded on reading, protected on writing                                        |
@@ -650,9 +650,13 @@ src>` can become an image without width and unknown attributes are dropped.
   budgets hold for a whole document: quotes read again for the lines below them
   (`MAX_REREAD`) and cells that fill up short table rows (`MAX_ADDED_CELLS`; a table beyond
   it stays text). `editor/boundedRules.ts` replaces the rules of `marked` that try every
-  split of a long run. Patterns such as `/\s+$/`, ` +#*$` or `:\s*(.*)$` do that too,
+  split of a long run. `editor/markRuns.ts` finds where bold, italic and struck text ends;
+  its test compares it with `marked`, so a new version of `marked` that decides differently
+  shows there. Patterns such as `/\s+$/`, ` +#*$` or `:\s*(.*)$` do that too,
   the last one as soon as a line contains U+2028: use `trim` and `documents/textEnds.ts`
-  (`withoutEnd`, `withoutClosingHashes`; `cutWhole` cuts without splitting an emoji).
+  (`withoutEnd`, `withoutClosingHashes`; `cutWhole` cuts without splitting an emoji). `\s`
+  includes the no-break space and U+2003, so behind a class such as `[^ \t\n]` it needs a
+  guard, `(?<!\s)\s+`; put such characters into the patterns you time.
   Writing has the same rule (`addresses.ts` bounds its search; time a new pre-pass with
   200,000 characters of a repeated pattern). `COVERED_RE` in the lexer hides what the link
   rule reads from the search for marks, so the two must accept the same targets.

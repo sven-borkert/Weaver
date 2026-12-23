@@ -74,16 +74,6 @@ export const LINK_START_RE = new RegExp(
   gfm.link.source.split(String.raw`\s*`)[0]!,
 );
 export const TAG_START_RE = /^<(?:[!?]|[a-z][^<>]*=\s*["'])/i;
-const MARK_START_RE =
-  /^(?:\*+(?!\*)|(?<low>_+)(?!_)|~~?(?!~))(?:(?<sign>[\p{P}\p{S}])|\S)/u;
-
-/** Whether marked looks for the end of the mark that the signs at the start of `src` could open. */
-export function opensMark(src: string, previous: string): boolean {
-  const start = MARK_START_RE.exec(src)?.groups;
-  if (!start) return false;
-  if (start.sign) return !previous || gfm.punctuation.test(previous);
-  return !(start.low && /[\p{L}\p{N}]/u.test(previous));
-}
 
 /** The signs of a long run without its last ones, as only so many can nest. */
 export const SURPLUS_SIGNS_RE = /^(?:\*+(?=\*{64})|_+(?=_{64})|\++(?=\+{64}))/;

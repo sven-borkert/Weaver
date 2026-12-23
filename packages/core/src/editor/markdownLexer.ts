@@ -13,7 +13,6 @@ import {
   BLOCK_RULES,
   INLINE_RULES,
   LINK_START_RE,
-  opensMark,
   SURPLUS_SIGNS_RE,
   TAG_START_RE,
 } from "./boundedRules";
@@ -25,6 +24,7 @@ import {
   PICTURE_START_RE,
   readBullets,
 } from "./listItems";
+import { MarkRuns } from "./markRuns";
 import { MARK_TAGS, matchUnderline } from "./markSigns";
 import { matchMathBlock } from "./math";
 import { SourceLines } from "./sourceLines";
@@ -112,7 +112,7 @@ const TITLE =
 /** What stands behind the text of a link; parentheses may nest twice in its target. */
 const LINK_END =
   String.raw`\(\s{0,99}(?:<(?:\\.|[^<>\\\n])+>|(?![\s<])(?:${TARGET_PART}|${NESTED})*)` +
-  String.raw`(?:\s+(?:${TITLE}))?\s*\)`;
+  String.raw`(?:(?<!\s)\s+(?:${TITLE}))?(?:(?<!\s)\s*)?\)`;
 const COVERED_RE = new RegExp(
   [
     "\\\\[\\p{P}\\p{S}]",
@@ -173,11 +173,11 @@ export function codeEnds(
   };
 }
 
-/** Where the last run of `mark` starts that can close a mark: one after a non-space. */
-function lastCloser(text: string, mark: string): number {
-  let at = text.lastIndexOf(mark);
-  while (at > 0 && (text[at - 1] === mark[0] || /\s/.test(text[at - 1]!)))
-    at = text.lastIndexOf(mark, at - 1);
+/** Where the last plus signs start that can end underlined text: some behind a non-space. */
+function lastPlusSigns(text: string): number {
+  let at = text.lastIndexOf("++");
+  while (at > 0 && /[+\s]/.test(text[at - 1]!))
+    at = text.lastIndexOf("++", at - 1);
   return at;
 }
 
@@ -413,22 +413,8 @@ class DocumentTokenizer extends Tokenizer {
     return super.text(src);
   }
 
-  /** The mark `src` starts with; in `masked`, no signs are left in its links, code and tags. */
-  mark(src: string, masked: string, previous: string): Token | undefined {
-    const token =
-      this.emStrong(src, masked, previous) ??
-      this.del(src, masked, previous) ??
-      this.underline(src, masked, previous);
-    if (!token && opensMark(src, previous))
-      this.document.run.scanned += src.length;
-    return token;
-  }
-
-  private underline(
-    src: string,
-    masked: string,
-    previous: string,
-  ): Token | undefined {
+  /** The underlined text `src` starts with; in `masked`, no signs are left in links, code and tags. */
+  underline(src: string, masked: string, previous: string): Token | undefined {
     const match = matchUnderline(masked, previous);
     if (!match) return undefined;
     const raw = src.slice(0, match.length);
@@ -690,11 +676,24 @@ class DocumentLexer extends Lexer {
     const covered = /[*_~]|\+\+/.test(source)
       ? coverMarks(source, links, tools.rules.inline)
       : source;
-    const closers = new Map<string, number>();
-    const canClose = (at: number): boolean => {
-      const mark = source[at] === "+" ? "++" : source[at]!;
-      if (!closers.has(mark)) closers.set(mark, lastCloser(covered, mark));
-      return closers.get(mark)! > at;
+    const marks = new MarkRuns(covered);
+    let lastPlus: number | undefined;
+    const mark = (at: number, end: number, before: string) => {
+      if (source.startsWith("++", at)) {
+        lastPlus ??= lastPlusSigns(covered);
+        if (lastPlus <= at) return undefined;
+        const masked = covered.slice(at, end);
+        return tools.underline(source.slice(at, end), masked, before);
+      }
+      if (!/[*_~]/.test(source[at]!)) return undefined;
+      const { visited } = marks;
+      const found = marks.markAt(source, at, before, end);
+      run.scanned += marks.visited - visited;
+      if (!found) return undefined;
+      const { type, length, signs } = found;
+      const raw = source.slice(at, at + length);
+      const text = raw.slice(signs, -signs);
+      return { type, raw, text, tokens: this.inlineTokens(text) } as Token;
     };
     let endOfCode: ReturnType<typeof codeEnds> | undefined;
     const codeSpan = (rest: string, at: number) => {
@@ -724,7 +723,6 @@ class DocumentLexer extends Lexer {
       const previous = before;
       before = "";
       const surplus = SURPLUS_SIGNS_RE.exec(rest)?.[0];
-      const isMark = !surplus && /^(?:[*_~]|\+\+)/.test(rest) && canClose(at);
       const token: Token | undefined = surplus
         ? undefined
         : (this.extensionToken(rest, tokens) ??
@@ -732,9 +730,7 @@ class DocumentLexer extends Lexer {
           tools.tag(rest) ??
           tools.link(rest) ??
           tools.reflink(rest, links) ??
-          (isMark
-            ? tools.mark(rest, covered.slice(at, end), previous)
-            : undefined) ??
+          mark(at, end, previous) ??
           codeSpan(rest, at) ??
           (at + 1 < visibleEnd ? tools.br(rest) : undefined) ??
           tools.autolink(rest) ??
