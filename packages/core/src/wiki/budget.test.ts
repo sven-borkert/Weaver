@@ -11,8 +11,8 @@ import {
   formatWikiOperationId,
   MAX_WIKI_OPERATION_N,
   measureCreate,
+  measurePagePatch,
   measurePatch,
-  measureReformatted,
 } from "./budget";
 
 const body = "# Title\n\nOne two three.\n\n## Part\n\nFour five six.\n";
@@ -58,7 +58,7 @@ describe("measurePatch", () => {
   });
 });
 
-describe("measureReformatted", () => {
+describe("measurePagePatch", () => {
   const page = serializeDocumentBody(
     parseDocumentBody(
       [
@@ -69,24 +69,64 @@ describe("measureReformatted", () => {
         "| Name | Value |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |",
         "```js\nconst a = 1;\nconst b = 2;\n```",
         "> [!NOTE]\n> Remember [this].",
+        "知識管理平台",
         "End.",
       ].join("\n\n"),
     ),
   );
+  const compile = (actions: PatchAction[]) =>
+    compileDocumentPatch(page, actions, "markdown");
   const measure = (...actions: PatchAction[]) =>
-    measureReformatted(page, applyDocumentPatch(page, actions, "markdown"));
+    measurePagePatch(
+      page,
+      applyDocumentPatch(page, actions, "markdown"),
+      compile(actions),
+    ).grossCharsChanged;
+  const letters = (text: string) => text.replaceAll(" ", "").length;
 
+  // Words of plain paragraphs keep their formatting in the first two cases,
+  // and words of code in the last.
+  const PLAIN = "Plain text with and . 知識管理平台 End.";
+  const CODE = "const a = 1; const b = 2;";
+  const REST =
+    "Heading bold a link one two nested first second Name Value Alpha 1 Beta 2 Remember [this].";
   it.each([
-    ["a comment", "<!--\n\n"],
-    ["a tag that hides text", "<pre>\n\n"],
-    ["a code fence", "~~~\n"],
-  ])("counts the lines after %s that never closes", (_, text) => {
-    // Everything but the plain last line.
-    const formatted =
-      "Heading Plain text with bold and a link. one two nested first second Name Value Alpha 1 Beta 2 const a = 1; const b = 2; Remember [this].";
-    const counted = measure({ action: "prepend", text });
-    expect(counted).toBeGreaterThan(formatted.length - 40);
-    expect(counted).toBeLessThan(page.length);
+    ["a comment", "<!--\n\n", REST + CODE],
+    ["a tag that hides text", "<pre>\n\n", REST + CODE],
+    ["a code fence", "~~~\n", REST + PLAIN],
+  ])("counts the words after %s that never closes", (_, text, changed) => {
+    expect(measure({ action: "prepend", text })).toBe(letters(changed));
+  });
+
+  it("counts them on top of what the edits replace", () => {
+    expect(
+      measure(
+        { action: "prepend", text: "<!--\n\n" },
+        { action: "replace_text", find: "Plain text", replace: "Some words" },
+        { action: "replace_text", find: "const a", replace: "let c" },
+      ),
+    ).toBe(letters(REST + "= 1; const b = 2;") + "Plain text".length + 7);
+  });
+
+  it("counts them also in lines with an edit", () => {
+    const spaces = [...page.matchAll(/(?<=\S) (?=\S)/g)].map(({ index }) => ({
+      start: index,
+      end: index,
+      text: " ",
+    }));
+    expect(
+      measurePagePatch(
+        page,
+        `<!--\n\n${page.replace(/(?<=\S) (?=\S)/g, "  ")}`,
+        [{ start: 0, end: 0, text: "<!--\n\n" }, ...spaces],
+      ).grossCharsChanged,
+    ).toBe(letters(REST + CODE));
+  });
+
+  it("counts a line whose block changes", () => {
+    expect(
+      measure({ action: "insert_before", anchor: "## Heading", text: "#" }),
+    ).toBe("Heading".length);
   });
 
   it.each<[string, PatchAction]>([
@@ -94,9 +134,10 @@ describe("measureReformatted", () => {
       "words in a line",
       { action: "replace_text", find: "Plain", replace: "Simple" },
     ],
+    ["a part of a word", { action: "replace_text", find: "nd.", replace: "" }],
     [
-      "a heading's level",
-      { action: "replace_text", find: "## H", replace: "### H" },
+      "a word of a text without spaces",
+      { action: "replace_text", find: "管理", replace: "分享" },
     ],
     [
       "a wider table cell",
@@ -134,12 +175,10 @@ describe("measureReformatted", () => {
         text: "\n\n| a |\n| --- |\n\n",
       },
     ],
-    [
-      "two joined paragraphs",
-      { action: "replace_text", find: ".\n\n- one", replace: ". - one" },
-    ],
-  ])("leaves %s to the patch's own measure", (_, action) => {
-    expect(measure(action)).toBe(0);
+  ])("counts nothing more for %s", (_, action) => {
+    expect(measure(action)).toBe(
+      measurePatch(compile([action])).grossCharsChanged,
+    );
   });
 });
 

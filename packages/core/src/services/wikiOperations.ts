@@ -29,8 +29,8 @@ import {
   checkBudget,
   checkNonOwnedActions,
   measureCreate,
+  measurePagePatch,
   measurePatch,
-  measureReformatted,
   type BudgetDecision,
   type BudgetDelta,
 } from "../wiki/budget";
@@ -388,10 +388,10 @@ async function admitPatch(
     throw new CoreError("BAD_REQUEST", "This patch changes nothing", {
       reason: "NO_CHANGE",
     });
-  const delta = measurePatch(
-    compileDocumentPatch(canonical, operation.actions, kind),
-  );
-  if (!owned) delta.grossCharsChanged += measureReformatted(canonical, patched);
+  const edits = compileDocumentPatch(canonical, operation.actions, kind);
+  const delta = owned
+    ? measurePatch(edits)
+    : measurePagePatch(canonical, patched, edits);
   const counters = await ledger.counters(operation.documentId);
   const budget = checkBudget({ owned, ...counters, delta });
   if (!budget.allowed) await refuseWith(budget);

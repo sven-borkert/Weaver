@@ -29,69 +29,64 @@ export function measurePatch(edits: readonly Edit[]): BudgetDelta {
   return { grossCharsChanged, charsAdded };
 }
 
-type Line = { key: string; chars: number };
+type Words = Map<string, number>;
 
-const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
+const WORDS = new Intl.Segmenter("en", { granularity: "word" });
 
-/** The lines a reader sees, each keyed by the blocks around it and its formatting. */
-function shownLines(content: JSONContent): Line[] {
-  const lines: Line[] = [];
-  let parts: unknown[] = [];
-  let chars = 0;
-  const endLine = (around: string) => {
-    if (chars > 0) lines.push({ key: around + JSON.stringify(parts), chars });
-    parts = [];
-    chars = 0;
-  };
-  const visit = (node: JSONContent, around: string, inText: boolean) => {
-    if (node.content) {
-      // Only the kind of a block counts: its other attributes sit on lines of their own.
-      const within = `${around}/${node.type}${node.attrs?.level ?? ""}`;
-      for (const child of node.content)
-        visit(child, within, TEXT_BLOCKS.has(node.type!));
-      endLine(within);
-      return;
-    }
-    const { source, ...attrs } = node.attrs ?? {};
-    const text = node.text ?? (typeof source === "string" ? source : "");
-    for (const [index, piece] of text.split("\n").entries()) {
-      if (index > 0 || node.type === "hardBreak") endLine(around);
-      const words = Object.values(attrs).filter((it) => typeof it === "string");
-      chars += piece.length + words.join("").length;
-      if (piece || words.length)
-        parts.push([node.type, piece, node.marks, attrs]);
-    }
-    if (!inText) endLine(around);
-  };
-  visit(content, "", false);
-  return lines;
+function countWord(words: Words, word: string) {
+  words.set(word, (words.get(word) ?? 0) + 1);
 }
 
-function missingChars(before: Line[], after: Line[]): number {
-  const left = new Map<string, number>();
-  for (const { key } of after) left.set(key, (left.get(key) ?? 0) + 1);
-  let chars = 0;
-  for (const line of before) {
-    const count = left.get(line.key) ?? 0;
-    if (count > 0) left.set(line.key, count - 1);
-    else chars += line.chars;
-  }
-  return chars;
+/** The words a reader sees, grouped by the blocks around them and their formatting. */
+function shownWords(markdown: string): Map<string, Words> {
+  const groups = new Map<string, Words>();
+  const add = (look: string, text: string) => {
+    const words = groups.get(look) ?? new Map<string, number>();
+    groups.set(look, words);
+    for (const { segment } of WORDS.segment(text))
+      if (segment.trim()) countWord(words, segment);
+  };
+  const visit = (node: JSONContent, around: string) => {
+    if (node.text) add(around + JSON.stringify(node.marks ?? []), node.text);
+    const within = `${around}/${node.type}${node.attrs?.level ?? ""}`;
+    for (const child of node.content ?? []) visit(child, within);
+    if (node.content) return;
+    for (const [name, value] of Object.entries(node.attrs ?? {}))
+      if (typeof value === "string") add(`${within} ${name}`, value);
+  };
+  visit(parseDocumentBody(markdown), "");
+  return groups;
+}
+
+/** The words that edits replace or cut. */
+function editedWords(markdown: string, edits: readonly Edit[]): Words {
+  const words: Words = new Map();
+  for (const { index, segment } of WORDS.segment(markdown))
+    if (edits.some((it) => index < it.end && index + segment.length > it.start))
+      countWord(words, segment);
+  return words;
 }
 
 /**
- * The characters whose formatting a patch changes outside the lines it edits,
- * as a comment or code fence does that never closes.
+ * Counts the words whose formatting changes outside the edits as replaced too:
+ * a comment or code fence that never closes flattens the rest of the page.
  */
-export function measureReformatted(before: string, after: string): number {
-  const written = (markdown: string) =>
-    markdown.split("\n").map((line) => ({ key: line, chars: line.length }));
-  const shown = (markdown: string) => shownLines(parseDocumentBody(markdown));
-  return Math.max(
-    0,
-    missingChars(shown(before), shown(after)) -
-      missingChars(written(before), written(after)),
-  );
+export function measurePagePatch(
+  before: string,
+  after: string,
+  edits: readonly Edit[],
+): BudgetDelta {
+  const delta = measurePatch(edits);
+  const edited = editedWords(before, edits);
+  const shown = shownWords(after);
+  for (const [look, words] of shownWords(before))
+    for (const [word, count] of words) {
+      const gone = Math.max(0, count - (shown.get(look)?.get(word) ?? 0));
+      const known = Math.min(gone, edited.get(word) ?? 0);
+      if (known > 0) edited.set(word, edited.get(word)! - known);
+      delta.grossCharsChanged += (gone - known) * word.length;
+    }
+  return delta;
 }
 
 export function measureCreate(markdown: string): BudgetDelta {
