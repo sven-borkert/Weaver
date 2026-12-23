@@ -93,6 +93,24 @@ describe("portableArchivePlan", () => {
     );
   });
 
+  it("writes links that end neither at a # nor at a ? of a name", async () => {
+    const result = portableArchivePlan(
+      plan(["Is 5: #1?.md", "Is 5: #1?.assets/100%.png"]),
+      () =>
+        Promise.resolve(
+          Buffer.from("![a](Is%205%3A%20%231%3F.assets/100%25.png)"),
+        ),
+    );
+
+    expect(result.files.map((file) => file.path)).toEqual([
+      "Is 5- #1?.md",
+      "Is 5- #1?.assets/100%.png",
+    ]);
+    expect((await result.files[0]!.load!())!.toString()).toBe(
+      "![a](Is%205-%20%231%3F.assets/100%25.png)",
+    );
+  });
+
   it("numbers ten thousand colliding names in linear time", () => {
     const refused = [
       ":",

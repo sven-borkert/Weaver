@@ -1,5 +1,8 @@
 import { isIconAssetPath } from "@weaver/core/appearance/icons";
-import { isAssetsSegment } from "@weaver/core/documents/images";
+import {
+  isAssetsSegment,
+  linkedAssetName,
+} from "@weaver/core/documents/images";
 import { importTitle } from "@weaver/core/documents/importMarkdown";
 import { splitPythonImport } from "@weaver/core/documents/importPython";
 import {
@@ -163,14 +166,6 @@ export type ZipDocumentDetails = {
   problem: string | null;
 };
 
-function decoded(src: string): string {
-  try {
-    return decodeURI(src).replace(/^\.\//, "");
-  } catch {
-    return src;
-  }
-}
-
 /** What the preview shows for one document, from its file text. */
 export function describeZipDocument(
   doc: ZipDocument,
@@ -209,9 +204,8 @@ function missingImageNames(doc: ZipDocument, markdown: string): string[] {
     ...imageTagSources(markdown),
   ];
   for (const source of sources) {
-    const src = decoded(source);
-    if (src.startsWith(prefix) && !present.has(src.slice(prefix.length)))
-      missing.add(src.slice(prefix.length));
+    const name = linkedAssetName(source, prefix, present);
+    if (name !== null && !present.has(name)) missing.add(name);
   }
   return [...missing].sort();
 }

@@ -25,6 +25,7 @@ import {
   collectImageSources,
   imageBasename,
   imageExtension,
+  linkedAssetName,
   mapImageSources,
   sniffImageType,
 } from "../documents/images";
@@ -214,14 +215,6 @@ function sourceStem(fileName: string): string {
   return fileName.replace(/^.*[\\/]/, "").replace(/\.(md|markdown|py)$/i, "");
 }
 
-function decodedSrc(src: string): string {
-  try {
-    return decodeURI(src).replace(/^\.\//, "");
-  } catch {
-    return src;
-  }
-}
-
 /** Stores the supplied images the body references and points their links at `assetsSlug`. */
 function adoptSuppliedImages(
   contentJson: JSONContent,
@@ -235,9 +228,8 @@ function adoptSuppliedImages(
   const taken = new Set<string>();
   const assets: DocumentAssetFile[] = [];
   const next = mapImageSources(contentJson, (src) => {
-    const key = decodedSrc(src);
-    if (!key.startsWith(sourcePrefix)) return src;
-    const image = supplied.get(key.slice(sourcePrefix.length));
+    const linked = linkedAssetName(src, sourcePrefix, supplied);
+    const image = linked === null ? undefined : supplied.get(linked);
     if (!image) return src;
     let name = stored.get(image.name);
     if (!name) {

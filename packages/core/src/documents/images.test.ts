@@ -9,6 +9,7 @@ import {
   imageBasename,
   imageExtension,
   isAssetsSegment,
+  linkedAssetName,
   mapImageSources,
   resolveRelativeImagePath,
   rewriteOwnAssetsPrefix,
@@ -218,5 +219,37 @@ describe("mapImageSources", () => {
     );
     expect(mapped.content![2]).toEqual(json.content[2]);
     expect(json.content[0]!.attrs!.src).toBe("a.assets/one.png");
+  });
+});
+
+describe("linkedAssetName", () => {
+  const names = (...present: string[]) => new Set(present);
+
+  it("reads a link as written and with its percent codes decoded", () => {
+    const prefix = "Issue #5.assets/";
+    for (const src of [
+      "Issue #5.assets/a b.png",
+      "./Issue #5.assets/a%20b.png",
+      "Issue%20#5.assets/a%20b.png",
+      "Issue%20%235.assets/a%20b.png",
+    ])
+      expect(linkedAssetName(src, prefix, names("a b.png"))).toBe("a b.png");
+  });
+
+  it("prefers the file whose name holds the percent sign itself", () => {
+    const present = names("a%20b.png", "a b.png");
+    expect(linkedAssetName("x.assets/a%20b.png", "x.assets/", present)).toBe(
+      "a%20b.png",
+    );
+    expect(linkedAssetName("x.assets/50%.png", "x.assets/", names())).toBe(
+      "50%.png",
+    );
+  });
+
+  it("names a missing file in readable form and ignores other links", () => {
+    expect(linkedAssetName("x.assets/b%20c.png", "x.assets/", names())).toBe(
+      "b c.png",
+    );
+    expect(linkedAssetName("y.assets/a.png", "x.assets/", names())).toBeNull();
   });
 });

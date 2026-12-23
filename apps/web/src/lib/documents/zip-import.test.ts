@@ -176,6 +176,21 @@ describe("describeZipDocument", () => {
     });
   });
 
+  it("finds images whose link encodes a # or ? of the name", () => {
+    const issue = {
+      ...doc,
+      fileName: "Issue #5?.md",
+      images: [{ entryPath: "Issue #5?.assets/a.png", name: "a.png", size: 1 }],
+    };
+    const markdown = [
+      "![A](Issue%20%235%3F.assets/a.png)",
+      "![B](Issue%20%235%3F.assets/b.png)",
+    ].join("\n");
+    expect(describeZipDocument(issue, markdown).missingImages).toEqual([
+      "b.png",
+    ]);
+  });
+
   it("finds missing images written as img tags with a width", () => {
     const markdown = [
       "# Trip Report",

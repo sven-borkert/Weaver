@@ -369,6 +369,30 @@ describe("importDocumentArchiveEntry", () => {
     );
   });
 
+  it("adopts images whose links encode a # or ? of the file name", async () => {
+    const { project, actor } = await fixture("encoded");
+
+    const result = await importDocumentArchiveEntry(
+      getPrisma(),
+      {
+        projectId: project.id,
+        folderPath: [],
+        folderNames: {},
+        fileName: "Issue #5?.md",
+        kind: "markdown" as const,
+        text: "# Issue 5\n\n![Pixel](Issue%20%235%3F.assets/pixel.png)\n",
+        images: [{ name: "pixel.png", bytes: PNG_1X1 }],
+        target: { mode: "create" },
+      },
+      actor,
+    );
+
+    expect((await committed(project.id, result.path)).toString()).toContain(
+      "![Pixel](issue-5.assets/pixel.png)",
+    );
+    expect(await tracked(project.id)).toContain("issue-5.assets/pixel.png");
+  });
+
   it("keeps image widths and assets through a ZIP export and import", async () => {
     const db = getPrisma();
     const { project, actor } = await fixture("width");

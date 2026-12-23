@@ -118,6 +118,9 @@ function portablePaths(plan: ArchivePlan): Map<string, string> {
 const DESTINATION_RE =
   /(\]\(\s*|^ {0,3}\[[^\]\n]+\]:[ \t]*|<img\b[^<>\n]*?[ \t]src=")(<[^<>\n]*>|(?<=src=")[^"\n]*|(?:[^\s()<>"]|\([^\s()]*\))+)/gm;
 
+const percentCode = (char: string) =>
+  `%${char.charCodeAt(0).toString(16).toUpperCase()}`;
+
 function decodeSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
@@ -148,9 +151,7 @@ function rewriteLinks(
       if (before === after) return match;
       const encoded = after
         .split("/")
-        .map((segment) =>
-          encodeURI(segment).replace(/\(/g, "%28").replace(/\)/g, "%29"),
-        )
+        .map((segment) => encodeURI(segment).replace(/[#?()]/g, percentCode))
         .join("/");
       return `${lead}${encoded}`;
     },

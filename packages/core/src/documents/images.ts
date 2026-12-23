@@ -153,6 +153,27 @@ export function resolveRelativeImagePath(
   return stack.join("/");
 }
 
+function percentDecoded(src: string): string {
+  try {
+    return decodeURIComponent(src);
+  } catch {
+    return src;
+  }
+}
+
+/** The file below `prefix` that a link names, as written or percent-encoded. */
+export function linkedAssetName(
+  src: string,
+  prefix: string,
+  present: Pick<ReadonlySet<string>, "has">,
+): string | null {
+  const names = [src, percentDecoded(src)]
+    .map((path) => path.replace(/^\.\//, ""))
+    .filter((path) => path.startsWith(prefix))
+    .map((path) => path.slice(prefix.length));
+  return names.find((name) => present.has(name)) ?? names.at(-1) ?? null;
+}
+
 export function collectImageSources(json: JSONContent): string[] {
   const sources: string[] = [];
   const walk = (node: JSONContent): void => {
