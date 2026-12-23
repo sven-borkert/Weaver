@@ -2,6 +2,16 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [Unreleased]
+
+### Security
+
+- Updated three dependencies with published advisories (Word import, scheduling and diagrams). Word files can no longer bring their own conversion rules.
+
+### Changed
+
+- Image builds still stop on every production advisory. An advisory that does not affect Weaver can now be excepted with a reason and an end date in `scripts/audit-exceptions.json`.
+
 ## [0.1.256] - 2026-12-16
 
 ### Security

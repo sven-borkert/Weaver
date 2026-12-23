@@ -678,9 +678,24 @@ the storage layer.
 
 ## Scheduled integration CI
 
-GitHub and GitLab image pipelines run `pnpm audit --prod` on the frozen
-lockfile and block publication on any reported production advisory. Neither
-pipeline excludes individual advisories.
+GitHub and GitLab image pipelines run `node scripts/audit-production.mjs` on
+the frozen lockfile and block publication on every reported production advisory
+without a reviewed exception. Update the package first. When the affected code
+cannot be reached in Weaver and no fixed version fits, add an entry to
+[`scripts/audit-exceptions.json`](../scripts/audit-exceptions.json):
+
+```json
+[
+  {
+    "id": "GHSA-xxxx-xxxx-xxxx",
+    "reason": "Why Weaver is not affected",
+    "expires": "2027-03-31"
+  }
+]
+```
+
+An exception needs a reason and ends after at most 90 days. The step then fails
+again, so the entry is reviewed or removed.
 
 `.github/workflows/integration.yml` runs the guarded full integration suite at
 02:23 UTC daily and on manual workflow dispatch. Its isolated pgvector service

@@ -3411,7 +3411,10 @@ four Git-lock pools (4 each) budget 68 connections. Backup, upgrade installation
 and service reload use the same `deploy.lock`; PostgreSQL has a 60-second stop
 grace. CI refuses to overwrite immutable image tags, publishes cache aliases only
 from the default branch, and executes the Next lifecycle preload as a smoke test.
-The image pipelines run `pnpm audit --prod` before building. The web smoke test
+The image pipelines run [`audit-production.mjs`](../scripts/audit-production.mjs)
+before building: every production advisory blocks unless
+[`audit-exceptions.json`](../scripts/audit-exceptions.json) holds a reviewed,
+unexpired exception. The web smoke test
 prints a PDF in sandboxed Chromium through the traced `playwright-core`,
 which needs `browsers.json` from `outputFileTracingIncludes` in `next.config.ts`
 (named by the package's real pnpm path), and checks the KaTeX

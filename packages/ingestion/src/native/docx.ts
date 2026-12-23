@@ -13,6 +13,8 @@ export async function parseDocx(bytes: Buffer): Promise<ParseOutcome> {
     const result = await mammoth.convertToHtml(
       { buffer: bytes },
       {
+        // An uploaded file must not choose how it is converted.
+        includeEmbeddedStyleMap: false,
         convertImage: mammoth.images.imgElement(async () => {
           dropped += 1;
           return { src: "" };

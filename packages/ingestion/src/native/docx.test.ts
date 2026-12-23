@@ -1,8 +1,20 @@
+import * as mammoth from "mammoth";
 import { describe, expect, it } from "vitest";
 import { docxFixture } from "../fixtures";
 import { parseDocx } from "./docx";
 
 describe("parseDocx", () => {
+  it("ignores a style map that the uploaded file brings along", async () => {
+    const styled = await mammoth.embedStyleMap(
+      { buffer: docxFixture({ paragraphs: ["Plain text"] }) },
+      "p => h1:fresh",
+    );
+
+    const outcome = await parseDocx(styled.toBuffer());
+
+    expect(outcome).toMatchObject({ markdown: "Plain text\n" });
+  });
+
   it("converts headings, paragraphs, and tables to Markdown", async () => {
     const outcome = await parseDocx(
       docxFixture({

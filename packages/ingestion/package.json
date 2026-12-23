@@ -31,7 +31,7 @@
     "@weaver/db": "workspace:*",
     "ai": "7.0.90",
     "exceljs": "4.4.0",
-    "mammoth": "1.12.2",
+    "mammoth": "1.12.3",
     "pdfjs-dist": "6.3.289",
     "turndown": "7.2.4",
     "unpdf": "1.8.1",
