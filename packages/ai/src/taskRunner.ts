@@ -69,6 +69,7 @@ import {
   buildTaskPrompt,
   TASK_SYSTEM_PROMPT,
   EXTERNAL_TASK_SYSTEM_PROMPT,
+  TASK_DATA_MARKER_BYTES,
 } from "./taskPrompt";
 import { usageFromSdk, usageFromError } from "./usage";
 
@@ -87,7 +88,7 @@ export type ScheduledTaskRunnerDeps = {
 export const TASK_LEASE_MS = 60_000;
 export const TASK_HEARTBEAT_MS = 15_000;
 export const TASK_RUN_TIMEOUT_MS = 15 * 60_000;
-const TASK_PROMPT_VERSION = "task-v1";
+const TASK_PROMPT_VERSION = "task-v2";
 
 export class TaskRunFailure extends Error {
   constructor(
@@ -311,6 +312,7 @@ async function runTask(
     maxOutputTokens: snapshot.maxOutputTokens ?? null,
     systemPrompt,
     instruction: task.instruction,
+    framingBytes: TASK_DATA_MARKER_BYTES,
   });
   const now = new Date();
   const period = {

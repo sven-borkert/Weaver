@@ -57,6 +57,7 @@ export function computeTaskBudget(input: {
   maxOutputTokens: number | null | undefined;
   systemPrompt: string;
   instruction: string;
+  framingBytes?: number;
 }): { inputBytes: number; maxOutputTokens: number } {
   const contextWindow = input.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   const maxOutputTokens = Math.min(
@@ -69,6 +70,7 @@ export function computeTaskBudget(input: {
     bytes(input.systemPrompt) -
     bytes(input.instruction) -
     PROMPT_OVERHEAD_BYTES -
+    (input.framingBytes ?? 0) -
     maxOutputTokens;
   if (inputBytes <= 0)
     throw new CoreError(

@@ -24,6 +24,18 @@ describe("computeTaskBudget", () => {
     expect(TASK_MAX_OUTPUT_TOKENS).toBe(4096);
   });
 
+  it("counts the bytes that frame the material", () => {
+    const input = {
+      contextWindow: 32000,
+      maxOutputTokens: null,
+      systemPrompt: "",
+      instruction: "",
+    };
+    expect(computeTaskBudget({ ...input, framingBytes: 300 }).inputBytes).toBe(
+      computeTaskBudget(input).inputBytes - 300,
+    );
+  });
+
   it("defaults the context window and refuses a window that leaves nothing", () => {
     expect(
       computeTaskBudget({
