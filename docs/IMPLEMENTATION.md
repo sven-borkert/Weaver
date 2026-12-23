@@ -946,7 +946,9 @@ The shared [document extensions](../packages/core/src/editor/extensions.ts)
 allow inline code to coexist with emphasis and links, preserving valid Markdown
 through import acceptance, validation, and editor round trips, and parse numbered
 lists through Weaver's own [ordered-list tokenizer](../packages/core/src/editor/orderedList.ts),
-whose content indent counts the marker separator.
+whose content indent counts the marker separator. The parser runs on Weaver's own
+[lexer](../packages/core/src/editor/markdownLexer.ts), which hides a link definition only
+when the text links to it.
 
 Documents and Tables both list their folder's contents through the shared
 [`ContentExplorerScreen`](../apps/web/src/components/explorer/ContentExplorerScreen.tsx)

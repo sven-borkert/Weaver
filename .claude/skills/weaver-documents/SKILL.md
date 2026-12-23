@@ -54,6 +54,7 @@ Shared repository readers, advisory locks, recovery and transport primitives use
 | `packages/core/src/services/documentHeaderUpgrade.ts`                                                                                      | `upgradeDocumentHeaders`: legacy YAML, missing authors and missing review blocks                                       |
 | `apps/web/src/app/(workspace)/projects/[projectId]/documents/_components/{DocumentReviewLine,MarkReviewedDialog,ReviewSettingsDialog}.tsx` | Header review line, mark-as-reviewed confirm, review settings dialog                                                   |
 | `packages/core/src/editor/markdown.ts`                                                                                                     | Deterministic TipTap JSON ↔ Markdown conversion and crossref labels                                                    |
+| `packages/core/src/editor/markdownLexer.ts`                                                                                                | `documentMarked()`: Weaver's own `marked` instance and lexer; which link definitions are hidden                        |
 | `packages/core/src/editor/orderedList.ts`                                                                                                  | `MarkdownOrderedList`: ported ordered-list tokenizer with the separator-aware content indent                           |
 | `packages/core/src/editor/mermaid.ts`                                                                                                      | Dedicated Mermaid Markdown/HTML atom and adaptive fence handling                                                       |
 | `packages/core/src/editor/math.ts`                                                                                                         | `inlineMath`/`mathBlock` atoms, `$` delimiter rules, repair of formulas saved as text                                  |
@@ -599,6 +600,13 @@ src>` can become an image without width and unknown attributes are dropped.
   space). Keep the lenient any-indented-line continuation: the serializer indents item
   children by two spaces whatever the marker width, so stored documents rely on it.
   `MarkdownCodeBlock` accepts a fence indented by up to three spaces, as CommonMark does.
+  A line with the form of a link definition is hidden only when it stands at the top level,
+  its target looks like a URL or path and the text links to its label; every other one
+  (`[Warning]: Restart!`, an unused `[1]: https://…`) stays text. `withLinkDefinitions`
+  (`editor/markdownLexer.ts`) decides that with a block-only scan and up to three parses.
+  Parse document text only through `parseDocumentBody` or `markdownBlocks`, never with
+  `marked` or the manager directly. Footnotes (`[^1]`, `[^1]: note`) are text and are written
+  without escapes (`literalFootnotes`).
   A new node or mark needs a JSON → Markdown → JSON round-trip fixture with
   hostile punctuation in `markdown.test.ts`.
 - All repository writes and their derived-index transaction stay inside one

@@ -17,6 +17,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 - Saving a document no longer deletes pictures in table cells. Diagrams and horizontal rules, which a Markdown table cell cannot hold, are refused there instead of disappearing.
 - A picture inside a link, such as a badge, keeps its link.
+- Saving a document no longer deletes lines such as `[Warning]: Restart!` or a list of sources such as `[1]: https://…`. They have the form of a Markdown link definition and are hidden only when the text links to them. Footnotes stay as they were written.
 
 ## [0.1.256] - 2026-12-16
 

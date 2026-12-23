@@ -1,7 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 
 import {
-  parseBodyKeepingStatusLines,
   parseDocumentBody,
   serializeDocumentBody,
   validateDocumentContent,
@@ -52,8 +51,7 @@ export function parseLogEntry(input: FormatLogEntryInput): JSONContent {
       { field: "text" },
     );
   try {
-    // "[14:30]: restart" looks like a link definition, which renders as nothing.
-    const body = parseBodyKeepingStatusLines(text).content;
+    const body = parseDocumentBody(text).content;
     if (!body?.length) throw new Error("Empty update");
     const lead = body[0]!.type === "paragraph" && body[0]!.content?.[0];
     if (lead && lead.type === "text") lead.text = lead.text?.trimStart();

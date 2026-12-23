@@ -15,8 +15,10 @@ import {
   flattenTableCells,
   literalAmpersands,
   literalAngleBrackets,
+  literalFootnotes,
   withInlineCodeFences,
 } from "./markdownEscapes";
+import { documentMarked, withLinkDefinitions } from "./markdownLexer";
 import { escapeMathInText, MAX_MATH_CHARS } from "./math";
 import { OUTSIDE_TABLE_CELLS } from "./tableCells";
 
@@ -144,6 +146,7 @@ export function validateDocumentContent(
   schema.nodeFromJSON(normalized).check();
 }
 
+const marked = documentMarked();
 let manager: MarkdownManager | undefined;
 
 type TextEncoderHook = {
@@ -152,13 +155,18 @@ type TextEncoderHook = {
 
 function getManager(): MarkdownManager {
   if (!manager) {
-    manager = new MarkdownManager({ extensions: documentExtensions() });
+    manager = new MarkdownManager({
+      extensions: documentExtensions(),
+      marked: marked as unknown as MarkdownManager["instance"],
+    });
     // No public hook exists for text-node encoding; code text bypasses it untouched.
     const hook = manager as unknown as TextEncoderHook;
     const encode = hook.encodeTextForMarkdown.bind(manager);
     hook.encodeTextForMarkdown = (...args) =>
       escapeMathInText(
-        literalAmpersands(literalAngleBrackets(encode(...args))),
+        literalFootnotes(
+          literalAmpersands(literalAngleBrackets(encode(...args))),
+        ),
       );
   }
   return manager;
@@ -315,99 +323,14 @@ function withItemParagraphs(node: JSONContent): JSONContent {
   return { ...node, content };
 }
 
+/** A line with the form of a link definition stays text unless something links to it. */
 export function parseDocumentBody(markdown: string): JSONContent {
-  return liftInlineImages(withItemParagraphs(getManager().parse(markdown)));
-}
-
-type LinkDefinition = { tag: string; href: string; title?: string };
-type Lexer = InstanceType<MarkdownManager["instance"]["Lexer"]>;
-type LexerHook = { createLexer: () => Lexer };
-
-const LINK_TARGET_RE =
-  /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.|#|\.{0,2}\/)|\.[a-z][a-z\d]{1,4}(?:#.*)?$/i;
-
-/** Parses with each lexer built by `create`; the manager offers no per-parse option. */
-function parseWithLexer(markdown: string, create: () => Lexer): JSONContent {
-  const hook = getManager() as unknown as LexerHook;
-  const original = hook.createLexer;
-  hook.createLexer = create;
-  try {
-    return parseDocumentBody(markdown);
-  } finally {
-    hook.createLexer = original;
-  }
-}
-
-/** `parseDocumentBody`, but a link definition nothing links to stays visible text. */
-export function parseBodyKeepingStatusLines(markdown: string): JSONContent {
-  if (!markdown.includes("]:")) return parseDocumentBody(markdown);
-  const { instance } = getManager();
-  const definitions: LinkDefinition[] = [];
-  const used = new Set<string>();
-
-  class ScanTokenizer extends instance.Tokenizer {
-    override def(src: string) {
-      const token = super.def(src);
-      if (token)
-        definitions.push({
-          tag: token.tag,
-          href: token.href,
-          title: token.title,
-        });
-      return token;
-    }
-    override reflink(
-      src: string,
-      links: Parameters<InstanceType<typeof instance.Tokenizer>["reflink"]>[1],
-    ) {
-      const recorded = new Proxy(links, {
-        get(target, key) {
-          const link = target[key as string];
-          if (link) used.add(key as string);
-          return link;
-        },
-      });
-      return super.reflink(src, recorded);
-    }
-  }
-  parseWithLexer(
-    markdown,
-    () =>
-      new instance.Lexer({
-        ...instance.defaults,
-        tokenizer: new ScanTokenizer(),
-      }),
+  const manager = getManager();
+  return liftInlineImages(
+    withItemParagraphs(
+      withLinkDefinitions(markdown, marked, () => manager.parse(markdown)),
+    ),
   );
-
-  const kept = new Map<string, LinkDefinition>();
-  for (const definition of definitions)
-    if (
-      used.has(definition.tag) &&
-      !kept.has(definition.tag) &&
-      LINK_TARGET_RE.test(definition.href)
-    )
-      kept.set(definition.tag, definition);
-
-  class KeepTokenizer extends instance.Tokenizer {
-    override def(src: string) {
-      const token = super.def(src);
-      if (!token) return undefined;
-      const link = kept.get(token.tag);
-      return link?.href === token.href && link.title === token.title
-        ? token
-        : undefined;
-    }
-  }
-  return parseWithLexer(markdown, () => {
-    const lexer = new instance.Lexer({
-      ...instance.defaults,
-      tokenizer: new KeepTokenizer(),
-    });
-    // A status line can absorb the definition below it; its links still resolve.
-    for (const { tag, href, title } of kept.values())
-      lexer.tokens.links[tag] = { href, title };
-    return lexer;
-  });
 }
 
 /** `body` with `blocks` added below it and its own text untouched, or null when
@@ -433,10 +356,10 @@ export function appendDocumentBlocks(
 export function markdownBlocks(
   markdown: string,
 ): { type: string; raw: string }[] {
-  const { instance } = getManager();
-  return new instance.Lexer(instance.defaults)
-    .lex(markdown)
-    .map(({ type, raw }) => ({ type, raw }));
+  getManager();
+  return withLinkDefinitions(markdown, marked, () =>
+    new marked.Lexer(marked.defaults).lex(markdown),
+  ).map(({ type, raw }) => ({ type, raw }));
 }
 
 export function serializeDocumentBody(json: JSONContent): string {

@@ -63,11 +63,10 @@ ordinary documents (history, search, graph, review); the Log is only a writing s
 1. Read settings; require `enabled`; clean the text with `normalizeLogText` (1–20,000); validate the
    date window and time. Use that helper everywhere instead of `trim()`: it keeps the first line's
    indentation, which Markdown reads, and removes control characters and terminal color codes.
-2. Parse the original as independent Markdown blocks with `parseLogEntry`. It uses
-   `parseBodyKeepingStatusLines`, which keeps a link definition such as `[14:30]: restart` as text at
-   any depth unless a reference uses it and its target looks like a URL or path. An entry that would
-   not read back as a valid page is refused. Add the optional heading and bold author as separate
-   nodes. Never parse new Markdown together with prior entries.
+2. Parse the original as independent Markdown blocks with `parseLogEntry`. Status lines such as
+   `[14:30]: restart` stay text, as in every document (`weaver-documents`, link definitions). An
+   entry that would not read back as a valid page is refused. Add the optional heading and bold
+   author as separate nodes. Never parse new Markdown together with prior entries.
 3. If `correctWithAi`, check that the day can get a page, then call `correctLogEntry` before the Git
    lock. Any missing route, provider error or unusable output keeps the original and sets
    `correctionWarning`. Once the request's signal has fired, commit nothing: the browser keeps the

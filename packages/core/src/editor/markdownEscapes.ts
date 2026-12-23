@@ -157,6 +157,14 @@ export function literalAmpersands(encoded: string): string {
   );
 }
 
+// Weaver reads a footnote as text; escaping it would break it for other Markdown readers.
+export function literalFootnotes(encoded: string): string {
+  return encoded.replace(
+    /\\\[\^([\p{L}\p{N}]+(?:(?:[-.]|\\_)[\p{L}\p{N}]+)*)\\\](?![([])/gu,
+    (_match, label: string) => `[^${label.replace(/\\_/g, "_")}]`,
+  );
+}
+
 // Rendered paragraph text whose line start would open a block construct on re-parse.
 export function escapeBlockStarts(rendered: string): string {
   return rendered
