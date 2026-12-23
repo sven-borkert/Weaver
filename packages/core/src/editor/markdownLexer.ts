@@ -269,7 +269,12 @@ class DocumentTokenizer extends Tokenizer {
 
   override def(src: string): Tokens.Def | undefined {
     const token = super.def(src);
-    return token && this.document.acceptsDefinition(token) ? token : undefined;
+    if (!token || !this.document.acceptsDefinition(token)) return undefined;
+    // marked leaves out a label it knows, and with it a part of the source.
+    const isRepeated = token.tag in this.lexer.tokens.links;
+    return isRepeated
+      ? { ...token, tag: `${token.tag}\0${src.length}` }
+      : token;
   }
 
   private bulletList(src: string): Tokens.List | undefined {

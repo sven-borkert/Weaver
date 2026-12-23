@@ -207,6 +207,14 @@ describe("link definitions", () => {
   });
 });
 
+it.each([
+  "See [a].\n\n[a]: a.md\n[a]: a.md\n\n[a]: a.md\nEnd\n",
+  "[a]: a.md\n[a]: a.md\n[a]",
+])("the blocks hold the whole source of %j", (markdown) => {
+  const blocks = markdownBlocks(markdown);
+  expect(blocks.map(({ raw }) => raw).join("")).toBe(markdown);
+});
+
 it("never drops a word, whatever the lines look like", () => {
   let seed = 7;
   const random = (count: number) => {
