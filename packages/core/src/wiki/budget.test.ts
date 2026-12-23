@@ -84,18 +84,32 @@ describe("measurePagePatch", () => {
     ).grossCharsChanged;
   const letters = (text: string) => text.replaceAll(" ", "").length;
 
-  // Words of plain paragraphs keep their formatting in the first two cases,
-  // and words of code in the last.
-  const PLAIN = "Plain text with and . 知識管理平台 End.";
+  const PLAIN = "Plain text with and .";
+  const ONE_WORD = "知識管理平台 End.";
   const CODE = "const a = 1; const b = 2;";
   const REST =
     "Heading bold a link one two nested first second Name Value Alpha 1 Beta 2 Remember [this].";
   it.each([
-    ["a comment", "<!--\n\n", REST + CODE],
-    ["a tag that hides text", "<pre>\n\n", REST + CODE],
-    ["a code fence", "~~~\n", REST + PLAIN],
-  ])("counts the words after %s that never closes", (_, text, changed) => {
-    expect(measure({ action: "prepend", text })).toBe(letters(changed));
+    ["a comment", "<!--\n\n"],
+    ["a tag that hides text", "<pre>\n\n"],
+    ["a code fence", "~~~\n"],
+  ])("counts the whole page after %s that never closes", (_, text) => {
+    expect(measure({ action: "prepend", text })).toBe(
+      letters(REST + CODE + PLAIN + ONE_WORD),
+    );
+  });
+
+  it("refuses to join the paragraphs of a page", () => {
+    const prose = "Some words of a paragraph. ".repeat(12).trim();
+    const before = `${`## Part\n\n${prose}\n\n`.repeat(10)}`;
+    const text = "<!--\n\n";
+    const delta = measurePagePatch(before, text + before, [
+      { start: 0, end: 0, text },
+    ]);
+    const none = { grossCharsChanged: 0, charsAdded: 0 };
+    expect(
+      checkBudget({ owned: false, page: none, run: none, delta }),
+    ).toMatchObject({ allowed: false, code: "PAGE_GROSS_BUDGET" });
   });
 
   it("counts them on top of what the edits replace", () => {
@@ -105,7 +119,9 @@ describe("measurePagePatch", () => {
         { action: "replace_text", find: "Plain text", replace: "Some words" },
         { action: "replace_text", find: "const a", replace: "let c" },
       ),
-    ).toBe(letters(REST + "= 1; const b = 2;") + "Plain text".length + 7);
+    ).toBe(
+      letters(`${REST}= 1; const b = 2;${ONE_WORD}`) + "Plain text".length + 7,
+    );
   });
 
   it("counts them also in lines with an edit", () => {
@@ -120,7 +136,7 @@ describe("measurePagePatch", () => {
         `<!--\n\n${page.replace(/(?<=\S) (?=\S)/g, "  ")}`,
         [{ start: 0, end: 0, text: "<!--\n\n" }, ...spaces],
       ).grossCharsChanged,
-    ).toBe(letters(REST + CODE));
+    ).toBe(letters(REST + CODE + ONE_WORD));
   });
 
   it("counts a line whose block changes", () => {
@@ -158,6 +174,22 @@ describe("measurePagePatch", () => {
     [
       "a new first list item",
       { action: "insert_before", anchor: "1. first", text: "1. zero\n" },
+    ],
+    [
+      "an item that continues the list below it",
+      { action: "insert_before", anchor: "- one", text: "- zero\n\n" },
+    ],
+    [
+      "a list right above another",
+      { action: "insert_after", anchor: "example.com).", text: "\n\n- zero" },
+    ],
+    [
+      "a table between two blocks",
+      {
+        action: "insert_after",
+        anchor: "example.com).",
+        text: "\n\n| a |\n| --- |\n| b |",
+      },
     ],
     [
       "a section",

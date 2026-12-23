@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import type { Edit, PatchAction } from "../documents/patch";
-import { parseDocumentBody } from "../editor/markdown";
+import { markdownBlocks, parseDocumentBody } from "../editor/markdown";
 
 export type BudgetDelta = { grossCharsChanged: number; charsAdded: number };
 
@@ -67,9 +67,40 @@ function editedWords(markdown: string, edits: readonly Edit[]): Words {
   return words;
 }
 
+/** The source of the blocks that no edit touches and that are still no blocks of their own any more. */
+function lostBlocks(
+  before: string,
+  after: string,
+  edits: readonly Edit[],
+): string {
+  const left = new Map<string, number>();
+  const lists: string[] = [];
+  for (const { type, raw } of markdownBlocks(after)) {
+    const block = `${type} ${raw.trim()}`;
+    left.set(block, (left.get(block) ?? 0) + 1);
+    if (/list$/i.test(type)) lists.push(raw);
+  }
+  const lost: string[] = [];
+  let end = 0;
+  for (const { type, raw } of markdownBlocks(before)) {
+    const start = end;
+    end += raw.length;
+    const text = raw.trim();
+    const count = left.get(`${type} ${text}`) ?? 0;
+    left.set(`${type} ${text}`, count - 1);
+    if (!text || count > 0) continue;
+    if (edits.some((edit) => edit.start <= end && edit.end >= start)) continue;
+    // A new item above a list continues it.
+    if (/list$/i.test(type) && lists.some((list) => list.includes(text)))
+      continue;
+    lost.push(text);
+  }
+  return lost.join("\n\n");
+}
+
 /**
- * Counts the words whose formatting changes outside the edits as replaced too:
- * a comment or code fence that never closes flattens the rest of the page.
+ * Counts what loses its formatting or its block outside the edits as replaced
+ * too: a comment or code fence that never closes flattens the rest of the page.
  */
 export function measurePagePatch(
   before: string,
@@ -79,12 +110,15 @@ export function measurePagePatch(
   const delta = measurePatch(edits);
   const edited = editedWords(before, edits);
   const shown = shownWords(after);
+  const lost = shownWords(lostBlocks(before, after, edits));
   for (const [look, words] of shownWords(before))
     for (const [word, count] of words) {
-      const gone = Math.max(0, count - (shown.get(look)?.get(word) ?? 0));
+      const joined = lost.get(look)?.get(word) ?? 0;
+      const kept = shown.get(look)?.get(word) ?? 0;
+      const gone = Math.max(0, count - joined - kept);
       const known = Math.min(gone, edited.get(word) ?? 0);
       if (known > 0) edited.set(word, edited.get(word)! - known);
-      delta.grossCharsChanged += (gone - known) * word.length;
+      delta.grossCharsChanged += (joined + gone - known) * word.length;
     }
   return delta;
 }
