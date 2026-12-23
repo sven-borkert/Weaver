@@ -565,6 +565,37 @@ describe("wiki agent writes", () => {
     ).rejects.toMatchObject({ reason: "BUDGET_REFUSED" });
   }, 40_000);
 
+  it("counts lines a patch flattens without touching them", async () => {
+    const r = await started();
+    const steps = Array.from(
+      { length: 60 },
+      (_, n) => `- **Step ${n}** of the long list that people work through`,
+    );
+    const human = await humanPage(
+      r,
+      "Steps",
+      `## Steps\n\n${steps.join("\n")}\n`,
+    );
+    const prepend = (text: string) =>
+      r.call("wiki_patch_page", {
+        documentId: human.id,
+        baseCommitSha: human.headCommitSha,
+        actions: [{ action: "prepend", text }],
+      });
+    for (const text of ["<!--\n\n", "```\n"])
+      await expect(prepend(text)).rejects.toMatchObject({
+        reason: "BUDGET_REFUSED",
+      });
+    await prepend("Start at the top.\n\n");
+    expect(
+      await r.db.wikiPageBudget.findUniqueOrThrow({
+        where: {
+          runId_documentId: { runId: r.lease.id, documentId: human.id },
+        },
+      }),
+    ).toMatchObject({ grossCharsChanged: 0, charsAdded: 19 });
+  }, 30_000);
+
   it("limits added characters per page and across the run", async () => {
     const r = await started();
     const human = await humanPage(r, "Added", "Words.");

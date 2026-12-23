@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { compileDocumentPatch } from "../documents/patch";
+import {
+  applyDocumentPatch,
+  compileDocumentPatch,
+  type PatchAction,
+} from "../documents/patch";
+import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
 import {
   checkBudget,
   checkNonOwnedActions,
@@ -7,6 +12,7 @@ import {
   MAX_WIKI_OPERATION_N,
   measureCreate,
   measurePatch,
+  measureReformatted,
 } from "./budget";
 
 const body = "# Title\n\nOne two three.\n\n## Part\n\nFour five six.\n";
@@ -49,6 +55,91 @@ describe("measurePatch", () => {
       grossCharsChanged: 14,
       charsAdded: 0,
     });
+  });
+});
+
+describe("measureReformatted", () => {
+  const page = serializeDocumentBody(
+    parseDocumentBody(
+      [
+        "## Heading",
+        "Plain text with **bold** and [a link](https://example.com).",
+        "- one\n- two\n  - nested",
+        "1. first\n2. second",
+        "| Name | Value |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |",
+        "```js\nconst a = 1;\nconst b = 2;\n```",
+        "> [!NOTE]\n> Remember [this].",
+        "End.",
+      ].join("\n\n"),
+    ),
+  );
+  const measure = (...actions: PatchAction[]) =>
+    measureReformatted(page, applyDocumentPatch(page, actions, "markdown"));
+
+  it.each([
+    ["a comment", "<!--\n\n"],
+    ["a tag that hides text", "<pre>\n\n"],
+    ["a code fence", "~~~\n"],
+  ])("counts the lines after %s that never closes", (_, text) => {
+    // Everything but the plain last line.
+    const formatted =
+      "Heading Plain text with bold and a link. one two nested first second Name Value Alpha 1 Beta 2 const a = 1; const b = 2; Remember [this].";
+    const counted = measure({ action: "prepend", text });
+    expect(counted).toBeGreaterThan(formatted.length - 40);
+    expect(counted).toBeLessThan(page.length);
+  });
+
+  it.each<[string, PatchAction]>([
+    [
+      "words in a line",
+      { action: "replace_text", find: "Plain", replace: "Simple" },
+    ],
+    [
+      "a heading's level",
+      { action: "replace_text", find: "## H", replace: "### H" },
+    ],
+    [
+      "a wider table cell",
+      {
+        action: "replace_text",
+        find: "Alpha",
+        replace: "A much longer name than before",
+      },
+    ],
+    [
+      "a line of code",
+      { action: "replace_text", find: "const a = 1;", replace: "let a = 3;" },
+    ],
+    [
+      "the language of code",
+      { action: "replace_text", find: "```js", replace: "```ts" },
+    ],
+    [
+      "a new first list item",
+      { action: "insert_before", anchor: "1. first", text: "1. zero\n" },
+    ],
+    [
+      "a section",
+      { action: "append", text: "\n\n## More\n\n- **x**\n\n```\ncode\n```" },
+    ],
+    [
+      "a target for words in brackets, which the page has escaped",
+      { action: "append", text: "\n\n[this]: https://example.com" },
+    ],
+    [
+      "a split paragraph",
+      {
+        action: "insert_after",
+        anchor: "Plain text",
+        text: "\n\n| a |\n| --- |\n\n",
+      },
+    ],
+    [
+      "two joined paragraphs",
+      { action: "replace_text", find: ".\n\n- one", replace: ". - one" },
+    ],
+  ])("leaves %s to the patch's own measure", (_, action) => {
+    expect(measure(action)).toBe(0);
   });
 });
 

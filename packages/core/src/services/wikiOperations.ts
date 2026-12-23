@@ -30,6 +30,7 @@ import {
   checkNonOwnedActions,
   measureCreate,
   measurePatch,
+  measureReformatted,
   type BudgetDecision,
   type BudgetDelta,
 } from "../wiki/budget";
@@ -379,27 +380,22 @@ async function admitPatch(
     kind,
   );
   const canonical = serializeDocumentBody(parseDocumentBody(file.body));
-  const delta = measurePatch(
-    compileDocumentPatch(canonical, operation.actions, kind),
-  );
-  const bodyChanged =
-    applyDocumentPatch(canonical, operation.actions, kind) !== canonical;
+  const patched = applyDocumentPatch(canonical, operation.actions, kind);
   if (
-    !bodyChanged &&
+    patched === canonical &&
     !propertiesChange(file.meta.properties, operation.properties)
   )
     throw new CoreError("BAD_REQUEST", "This patch changes nothing", {
       reason: "NO_CHANGE",
     });
+  const delta = measurePatch(
+    compileDocumentPatch(canonical, operation.actions, kind),
+  );
+  if (!owned) delta.grossCharsChanged += measureReformatted(canonical, patched);
   const counters = await ledger.counters(operation.documentId);
   const budget = checkBudget({ owned, ...counters, delta });
   if (!budget.allowed) await refuseWith(budget);
-  await assertNewLinkTargetsExist(
-    db,
-    operation.projectId,
-    canonical,
-    applyDocumentPatch(canonical, operation.actions, kind),
-  );
+  await assertNewLinkTargetsExist(db, operation.projectId, canonical, patched);
   const sources = operation.source
     ? appendSource(file.meta.properties?.sources, operation.source)
     : undefined;

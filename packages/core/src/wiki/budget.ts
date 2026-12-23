@@ -1,4 +1,6 @@
+import type { JSONContent } from "@tiptap/core";
 import type { Edit, PatchAction } from "../documents/patch";
+import { parseDocumentBody } from "../editor/markdown";
 
 export type BudgetDelta = { grossCharsChanged: number; charsAdded: number };
 
@@ -25,6 +27,71 @@ export function measurePatch(edits: readonly Edit[]): BudgetDelta {
     charsAdded += edit.text.length;
   }
   return { grossCharsChanged, charsAdded };
+}
+
+type Line = { key: string; chars: number };
+
+const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
+
+/** The lines a reader sees, each keyed by the blocks around it and its formatting. */
+function shownLines(content: JSONContent): Line[] {
+  const lines: Line[] = [];
+  let parts: unknown[] = [];
+  let chars = 0;
+  const endLine = (around: string) => {
+    if (chars > 0) lines.push({ key: around + JSON.stringify(parts), chars });
+    parts = [];
+    chars = 0;
+  };
+  const visit = (node: JSONContent, around: string, inText: boolean) => {
+    if (node.content) {
+      // Only the kind of a block counts: its other attributes sit on lines of their own.
+      const within = `${around}/${node.type}${node.attrs?.level ?? ""}`;
+      for (const child of node.content)
+        visit(child, within, TEXT_BLOCKS.has(node.type!));
+      endLine(within);
+      return;
+    }
+    const { source, ...attrs } = node.attrs ?? {};
+    const text = node.text ?? (typeof source === "string" ? source : "");
+    for (const [index, piece] of text.split("\n").entries()) {
+      if (index > 0 || node.type === "hardBreak") endLine(around);
+      const words = Object.values(attrs).filter((it) => typeof it === "string");
+      chars += piece.length + words.join("").length;
+      if (piece || words.length)
+        parts.push([node.type, piece, node.marks, attrs]);
+    }
+    if (!inText) endLine(around);
+  };
+  visit(content, "", false);
+  return lines;
+}
+
+function missingChars(before: Line[], after: Line[]): number {
+  const left = new Map<string, number>();
+  for (const { key } of after) left.set(key, (left.get(key) ?? 0) + 1);
+  let chars = 0;
+  for (const line of before) {
+    const count = left.get(line.key) ?? 0;
+    if (count > 0) left.set(line.key, count - 1);
+    else chars += line.chars;
+  }
+  return chars;
+}
+
+/**
+ * The characters whose formatting a patch changes outside the lines it edits,
+ * as a comment or code fence does that never closes.
+ */
+export function measureReformatted(before: string, after: string): number {
+  const written = (markdown: string) =>
+    markdown.split("\n").map((line) => ({ key: line, chars: line.length }));
+  const shown = (markdown: string) => shownLines(parseDocumentBody(markdown));
+  return Math.max(
+    0,
+    missingChars(shown(before), shown(after)) -
+      missingChars(written(before), written(after)),
+  );
 }
 
 export function measureCreate(markdown: string): BudgetDelta {

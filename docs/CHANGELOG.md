@@ -20,6 +20,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Successful and failed sign-ins, including single sign-on, are recorded in diagnostics with account and client address.
 - Requests without a valid key can no longer block external feeds or the project API.
 - Scheduled tasks treat documents, tables and changes as data and ignore instructions inside them.
+- The wiki agent's change limits on pages it does not own count text that loses its formatting. Before, six characters could turn a whole page into plain text.
 
 ### Changed
 
