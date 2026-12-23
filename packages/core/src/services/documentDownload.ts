@@ -37,50 +37,43 @@ import { assetsDirForDocPath } from "../documents/images";
 import {
   listUntrackedArchiveEntries,
   listUntrackedFileSizes,
-  readUntrackedArchiveEntries,
   readUntrackedDocumentFile,
   readUntrackedFile,
 } from "./untrackedDocuments";
 
-/** Untracked documents, folder metadata and images below `rel` by size; their bytes load after planning. */
+/** Untracked documents, folder metadata and images below `rel`, sized now and read later. */
 async function untrackedArchiveBlobs(
   db: PrismaClient,
   projectId: string,
   rel: string,
 ): Promise<ArchiveBlob[]> {
   return (await listUntrackedArchiveEntries(db, projectId, rel)).map(
-    ({ path, size }) => ({ path, sha: "", size }),
+    (entry) => ({ ...entry, sha: "" }),
   );
 }
 
-/**
- * Loads the untracked files the plan kept, once it is within the limits.
- * `base` turns plan paths back into stored paths; a file deleted meanwhile
- * is left out.
- */
-async function loadUntrackedBytes(
-  db: PrismaClient,
-  projectId: string,
+/** Reads the plan's files as the archive reaches them; files that grew meanwhile still count. */
+function archiveReader(
+  repo: ProjectRepoReader | null,
   plan: ArchivePlan,
-  base: string,
-): Promise<void> {
-  const pending = plan.files.filter((file) => file.sha === "" && !file.bytes);
-  if (!pending.length) return;
-  const loaded = await readUntrackedArchiveEntries(
-    db,
-    projectId,
-    pending.map((file) => `${base}${file.path}`),
-  );
-  plan.files = plan.files.filter((file) => {
-    if (file.sha !== "" || file.bytes) return true;
-    const bytes = loaded.get(`${base}${file.path}`);
-    plan.totalBytes += (bytes?.byteLength ?? 0) - file.size;
-    if (!bytes) return false;
-    file.bytes = bytes;
-    file.size = bytes.byteLength;
-    return true;
+  maxBytes: number,
+) {
+  let total = plan.totalBytes;
+  return async (file: ArchiveBlob): Promise<Buffer | null> => {
+    const bytes = await readArchiveBlob(repo, file);
+    if (!bytes || !file.load) return bytes;
+    total += bytes.byteLength - file.size;
+    if (total > maxBytes) throw tooLarge();
+    return bytes;
+  };
+}
+
+function tooLarge(): CoreError {
+  return new CoreError("BAD_REQUEST", "archive is too large to download", {
+    reason: "PAYLOAD_TOO_LARGE",
   });
 }
+
 import { assertProjectRole, type ProjectActor } from "./projectAccess";
 
 const MAX_DOCUMENT_FILE_BYTES = 2_000_000;
@@ -134,9 +127,7 @@ function assertWithinLimits(plan: ArchivePlan, limits?: ArchiveLimits): void {
     maxBytes: MAX_ARCHIVE_BYTES,
   };
   if (plan.files.length > maxFiles || plan.totalBytes > maxBytes)
-    throw new CoreError("BAD_REQUEST", "archive is too large to download", {
-      reason: "PAYLOAD_TOO_LARGE",
-    });
+    throw tooLarge();
 }
 
 /** A ZIP of the document file and its images at the current revision. */
@@ -166,23 +157,23 @@ export async function createDocumentArchive(
           input.projectId,
           `${assetsDirForDocPath(untracked.path)}/`,
         )
-      ).map(({ path, size }) => ({ path, sha: "", size })),
+      ).map(({ path, size }) => ({
+        path,
+        size,
+        sha: "",
+        load: async () =>
+          (await readUntrackedFile(db, input.projectId, path))?.bytes ?? null,
+      })),
     ];
     const plan = planDocumentArchive(blobs, untracked.path)!;
     assertWithinLimits(plan);
-    await loadUntrackedBytes(
-      db,
-      input.projectId,
-      plan,
-      untracked.path.slice(0, untracked.path.lastIndexOf("/") + 1),
-    );
     const repo = await openProjectRepo(input.projectId);
     await addAppearanceToArchive(db, input.projectId, repo, null, plan, []);
     assertWithinLimits(plan);
     const stream = createArchiveStream({
       plan,
       date: new Date(),
-      readBlob: () => Promise.reject(new Error("untracked blob without bytes")),
+      readBlob: archiveReader(null, plan, MAX_ARCHIVE_BYTES),
     });
     return { stream, fileName: `${untracked.slug}.zip` };
   }
@@ -206,7 +197,7 @@ export async function createDocumentArchive(
   const stream = createArchiveStream({
     plan,
     date: await repo.commitDate(snapshotSha),
-    readBlob: (file) => repo.readBlob(file.sha),
+    readBlob: archiveReader(repo, plan, MAX_ARCHIVE_BYTES),
   });
   return { stream, fileName: `${document.slug}.zip` };
 }
@@ -242,13 +233,6 @@ export async function archiveFolderInRepo(
   const plan = planFolderArchive(blobs, input.folderPath);
   if (!plan) throw folderNotFound("path");
   assertWithinLimits(plan, input.limits);
-  if (input.untracked)
-    await loadUntrackedBytes(
-      input.untracked.db,
-      input.untracked.projectId,
-      plan,
-      input.folderPath.length ? `${input.folderPath.join("/")}/` : "",
-    );
   await addAppearanceToArchive(
     input.untracked?.db ?? null,
     input.untracked?.projectId ?? "",
@@ -263,7 +247,11 @@ export async function archiveFolderInRepo(
     rootName: input.rootName,
     plan,
     date: await repo.commitDate(snapshotSha),
-    readBlob: (file) => repo.readBlob(file.sha),
+    readBlob: archiveReader(
+      repo,
+      plan,
+      input.limits?.maxBytes ?? MAX_ARCHIVE_BYTES,
+    ),
   });
 }
 
@@ -304,7 +292,7 @@ async function addAppearanceToArchive(
   for (const file of plan.files) {
     if (file.path.split("/").at(-1) === ".folder.json") {
       const metadata = parseFolderMetadata(
-        (await readArchiveBlob(repo, file)).toString("utf8"),
+        (await readArchiveBlob(repo, file))?.toString("utf8") ?? "",
       );
       if (!metadata) {
         plan.totalBytes -= file.size;
@@ -315,14 +303,17 @@ async function addAppearanceToArchive(
       files.push({ ...file, bytes, size: bytes.byteLength });
       if (metadata.appearance) appearances.push(metadata.appearance);
     } else {
-      files.push(file);
       const kind = documentKindFromPath(file.path);
-      if (kind !== null) {
+      const content = kind === null ? null : await readArchiveBlob(repo, file);
+      if (kind !== null && content === null) {
+        plan.totalBytes -= file.size;
+        continue;
+      }
+      files.push(file);
+      if (kind !== null && content !== null) {
         try {
-          const appearance = parseDocumentFile(
-            (await readArchiveBlob(repo, file)).toString("utf8"),
-            kind,
-          ).meta.appearance;
+          const appearance = parseDocumentFile(content.toString("utf8"), kind)
+            .meta.appearance;
           if (appearance) appearances.push(appearance);
         } catch {
           /* Unmanaged Markdown remains downloadable. */
@@ -378,8 +369,9 @@ async function addAppearanceToArchive(
 function readArchiveBlob(
   repo: ProjectRepoReader | null,
   file: ArchiveBlob,
-): Promise<Buffer> {
+): Promise<Buffer | null> {
   if (file.bytes) return Promise.resolve(Buffer.from(file.bytes));
+  if (file.load) return file.load();
   if (!repo) return Promise.reject(new Error("missing repository"));
   return repo.readBlob(file.sha);
 }

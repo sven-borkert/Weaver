@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { CoreError } from "@weaver/core/errors";
 import { createFolderArchive } from "@weaver/core/services/documentDownload";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,5 +114,48 @@ describe("GET /api/projects/{projectId}/folders/archive", () => {
     expect(await response.json()).toEqual({
       error: "folder is too large to download",
     });
+  });
+
+  it("answers 429 beyond two running downloads and frees the place on abort", async () => {
+    vi.mocked(createFolderArchive).mockImplementation(async () => ({
+      stream: new PassThrough(),
+      fileName: "big.zip",
+    }));
+    vi.mocked(getSessionUser).mockResolvedValue({
+      ...USER,
+      id: "55555555-5555-4555-8555-555555555555",
+    });
+    const { GET, HEAD } = await import("./route");
+    const aborter = new AbortController();
+    const start = () =>
+      GET(
+        new Request(
+          `http://localhost:3000/api/projects/${PROJECT_ID}/folders/archive`,
+          { signal: aborter.signal },
+        ) as never,
+        { params: Promise.resolve({ projectId: PROJECT_ID }) },
+      );
+    const check = () => HEAD(new Request("http://localhost:3000/") as never);
+
+    expect((await start()).status).toBe(200);
+    expect((await start()).status).toBe(200);
+    const refused = await start();
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("5");
+    expect((await check()).status).toBe(429);
+    expect(createFolderArchive).toHaveBeenCalledTimes(2);
+
+    aborter.abort();
+
+    await vi.waitFor(async () => expect((await check()).status).toBe(204));
+  });
+
+  it("frees the place when the archive is refused", async () => {
+    vi.mocked(createFolderArchive).mockRejectedValue(
+      new CoreError("NOT_FOUND"),
+    );
+
+    for (let attempt = 0; attempt < 3; attempt += 1)
+      expect((await get()).status).toBe(404);
   });
 });

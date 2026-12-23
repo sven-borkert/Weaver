@@ -16,6 +16,8 @@ export type ArchiveBlob = {
   size: number;
   archiveRoot?: boolean;
   bytes?: Uint8Array;
+  /** Reads content kept outside Git once it is needed; null when it is gone by then. */
+  load?: () => Promise<Buffer | null>;
 };
 
 export type ArchivePlan = {
@@ -64,6 +66,7 @@ export function planFolderArchive(
       sha: blob.sha,
       size: blob.size,
       ...(blob.bytes && { bytes: blob.bytes }),
+      ...(blob.load && { load: blob.load }),
     });
     totalBytes += blob.size;
   }
@@ -99,6 +102,7 @@ export function planDocumentArchive(
       sha: blob.sha,
       size: blob.size,
       ...(blob.bytes && { bytes: blob.bytes }),
+      ...(blob.load && { load: blob.load }),
     });
     totalBytes += blob.size;
   }

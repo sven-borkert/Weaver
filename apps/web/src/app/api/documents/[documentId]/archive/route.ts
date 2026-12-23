@@ -1,4 +1,3 @@
-import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { db } from "@weaver/db";
 import { isCoreError } from "@weaver/core/errors";
@@ -9,11 +8,24 @@ import { createDocumentArchive } from "@weaver/core/services/documentDownload";
 import { attachmentDisposition } from "~/lib/http/contentDisposition";
 import { getSessionUser } from "~/server/auth";
 import {
+  downloadSlots,
+  downloadsBusy,
+  slottedStream,
+} from "~/server/documents/downloadSlots";
+import {
   problem,
   statusForCoreError,
 } from "~/server/ingestion/multipartUpload";
 
 export const dynamic = "force-dynamic";
+
+/** Whether a download can start now; the page asks before it starts one. */
+export async function HEAD(req: NextRequest): Promise<Response> {
+  const user = await getSessionUser(req.headers);
+  if (!user) return problem(401, "unauthorized");
+  if (!downloadSlots.available(user.id)) return downloadsBusy();
+  return new Response(null, { status: 204 });
+}
 
 export async function GET(
   req: NextRequest,
@@ -30,16 +42,15 @@ export async function GET(
     globalRole: user.role,
     sessionId: user.sessionId,
   });
+  const release = downloadSlots.acquire(user.id);
+  if (!release) return downloadsBusy();
   try {
     const { stream, fileName } = await createDocumentArchive(
       db,
       { projectId, documentId },
       actor,
     );
-    req.signal.addEventListener("abort", () => stream.destroy(), {
-      once: true,
-    });
-    return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+    return new Response(slottedStream(stream, release, req.signal), {
       status: 200,
       headers: {
         "content-type": "application/zip",
@@ -49,6 +60,7 @@ export async function GET(
       },
     });
   } catch (error) {
+    release();
     if (isCoreError(error)) {
       if (error.details?.reason === "PAYLOAD_TOO_LARGE")
         return problem(413, error.message);

@@ -144,6 +144,46 @@ describe("createArchiveStream", () => {
     ]);
   });
 
+  it("leaves out a file that is gone when the archive reaches it", async () => {
+    const stream = createArchiveStream({
+      plan: PLAN,
+      date: new Date("2026-09-01T10:00:00Z"),
+      readBlob: (file) =>
+        Promise.resolve(file.sha === "b" ? null : CONTENT[file.sha]!),
+    });
+
+    const zip = await JSZip.loadAsync(await collect(stream), {
+      checkCRC32: true,
+    });
+
+    expect(Object.keys(zip.files).sort()).toEqual([
+      "archive/",
+      "deep/",
+      "deep/idea.md",
+      "plan.md",
+    ]);
+  });
+
+  it("stores names outside ASCII as UTF-8", async () => {
+    const stream = createArchiveStream({
+      plan: {
+        files: [{ path: "Übersicht 日本.md", sha: "c", size: 6 }],
+        directories: [],
+        totalBytes: 6,
+      },
+      date: new Date("2026-09-01T10:00:00Z"),
+      readBlob: (file) => Promise.resolve(CONTENT[file.sha]!),
+    });
+
+    const zip = await JSZip.loadAsync(await collect(stream), {
+      checkCRC32: true,
+    });
+
+    expect(zip.files["Übersicht 日本.md"]?.date.toISOString()).toBe(
+      "2026-09-01T10:00:00.000Z",
+    );
+  });
+
   it("fails the stream when a blob cannot be read", async () => {
     const stream = createArchiveStream({
       rootName: "notes",

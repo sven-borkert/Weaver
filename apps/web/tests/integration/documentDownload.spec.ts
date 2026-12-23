@@ -17,6 +17,7 @@ import {
   parseDocumentFile,
 } from "@weaver/core/documents/frontmatter";
 import {
+  archiveFolderInRepo,
   createDocumentArchive,
   createFolderArchive,
   readDocumentFile,
@@ -29,6 +30,10 @@ import {
 import { storeDocumentImage } from "@weaver/core/services/documentImages";
 import { createFolder } from "@weaver/core/services/folders";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
+import {
+  createUntrackedDocument,
+  createUntrackedFolder,
+} from "@weaver/core/services/untrackedDocuments";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -520,4 +525,81 @@ it("shared_icon_export_includes_only_referenced_assets_once", async () => {
     ),
   ).toEqual([iconAssetPath(imageIconFromBytes(PNG_1X1))]);
   expect(zip.file("notes/.folder.json")).not.toBeNull();
+});
+
+describe("archives of files kept out of Git", () => {
+  async function untrackedProject(suffix: string) {
+    const db = getPrisma();
+    const context = await fixture(suffix);
+    const { project, actor } = context;
+    await createDocument(
+      db,
+      {
+        projectId: project.id,
+        folderPath: [],
+        title: "Tracked",
+        content: { kind: "markdown", contentJson: BODY("tracked") },
+      },
+      actor,
+    );
+    await createUntrackedFolder(
+      db,
+      { projectId: project.id, parentPath: [], name: "Private" },
+      actor,
+    );
+    for (const title of ["Alpha", "Beta"])
+      await createUntrackedDocument(
+        db,
+        {
+          projectId: project.id,
+          folderPath: ["private"],
+          title,
+          content: { kind: "markdown", contentJson: BODY(title) },
+        },
+        actor,
+      );
+    const archive = (maxBytes = 1_000_000) =>
+      openProjectRepo(project.id).then((repo) =>
+        archiveFolderInRepo(repo!, {
+          folderPath: ["private"],
+          rootName: "private",
+          limits: { maxFiles: 100, maxBytes },
+          untracked: { db, projectId: project.id },
+        }),
+      );
+    const setContent = (path: string, content: string) =>
+      db.untrackedDocument.update({
+        where: { projectId_path: { projectId: project.id, path } },
+        data: { content },
+      });
+    return { db, archive, setContent, ...context };
+  }
+
+  it("loads each file when the archive reaches it, leaving out one deleted since planning", async () => {
+    const { db, project, archive, setContent } = await untrackedProject("lazy");
+
+    const stream = await archive();
+    await setContent("private/alpha.md", "written after planning");
+    await db.untrackedDocument.delete({
+      where: {
+        projectId_path: { projectId: project.id, path: "private/beta.md" },
+      },
+    });
+    const zip = await unzip(stream);
+
+    expect(await zip.file("private/alpha.md")!.async("string")).toBe(
+      "written after planning",
+    );
+    expect(zip.file("private/beta.md")).toBeNull();
+    expect(zip.file("private/.folder.json")).not.toBeNull();
+  });
+
+  it("stops an archive whose files have grown past the size limit", async () => {
+    const { archive, setContent } = await untrackedProject("grown");
+
+    const stream = await archive(5_000);
+    await setContent("private/beta.md", "x".repeat(6_000));
+
+    await expect(unzip(stream)).rejects.toThrow("too large");
+  });
 });

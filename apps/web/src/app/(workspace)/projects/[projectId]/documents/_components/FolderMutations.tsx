@@ -15,6 +15,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { checkArchiveDownload } from "~/lib/documents/archiveDownload";
 import {
   AppearanceDialog,
   AppearanceMenuAction,
@@ -156,7 +157,7 @@ export function FolderMutations({
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onClick={checkArchiveDownload}>
         {untracked ? null : (
           <DropdownMenuItem onSelect={() => setMarkOpen(true)}>
             Mark all as reviewed
@@ -196,6 +197,7 @@ export function FolderMutations({
           <a
             href={folderArchiveHref(projectId, path)}
             download={`${path.at(-1) ?? "folder"}.zip`}
+            data-archive-download
           >
             <FolderDown />
             Download as ZIP
@@ -523,7 +525,7 @@ export function DocumentFolderHeaderMenu({
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" onClick={checkArchiveDownload}>
           {canReview ? (
             <DropdownMenuItem onSelect={() => setMarkOpen(true)}>
               <CheckCheck />
@@ -541,6 +543,7 @@ export function DocumentFolderHeaderMenu({
             <a
               href={folderArchiveHref(projectId, folderPath)}
               download={`${folderPath.at(-1) ?? "documents"}.zip`}
+              data-archive-download
             >
               <FolderDown />
               Download as ZIP

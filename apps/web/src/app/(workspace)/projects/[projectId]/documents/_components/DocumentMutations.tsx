@@ -13,6 +13,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { checkArchiveDownload } from "~/lib/documents/archiveDownload";
 import {
   AppearanceDialog,
   AppearanceMenuAction,
@@ -162,7 +163,7 @@ export function DocumentMutations({
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onClick={checkArchiveDownload}>
         {canEdit ? (
           <>
             <AppearanceMenuAction
@@ -198,7 +199,11 @@ export function DocumentMutations({
         ) : null}
         {archive ? (
           <DropdownMenuItem asChild>
-            <a href={archive.href} download={archive.fileName}>
+            <a
+              href={archive.href}
+              download={archive.fileName}
+              data-archive-download
+            >
               <FolderArchive />
               Download as ZIP (with images)
             </a>

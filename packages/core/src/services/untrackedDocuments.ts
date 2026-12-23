@@ -1219,14 +1219,16 @@ export async function readUntrackedDocumentFile(
 
 /**
  * Archive paths and byte sizes of the untracked documents, folder metadata
- * and document images at or below `rel` (all when empty). Sizes come first so
- * a download can apply its limits before any content is loaded.
+ * and document images at or below `rel` (all when empty). Content is read by
+ * `load`, one entry at a time, so a download holds only the file it is writing.
  */
 export async function listUntrackedArchiveEntries(
   db: Db,
   projectId: string,
   rel: string,
-): Promise<Array<{ path: string; size: number }>> {
+): Promise<
+  Array<{ path: string; size: number; load: () => Promise<Buffer | null> }>
+> {
   const below = rel ? `${rel}/` : "";
   const [documents, folders, files] = await Promise.all([
     db.$queryRaw<Array<{ path: string; size: number }>>`
@@ -1242,49 +1244,41 @@ export async function listUntrackedArchiveEntries(
   const assetsDirs = new Set(
     documents.map((document) => assetsDirForDocPath(document.path)),
   );
+  const key = (path: string) => ({ projectId_path: { projectId, path } });
   return [
-    ...folders.map((folder) => ({
-      path: `${folder.path}/.folder.json`,
-      size: folder.size,
+    ...folders.map(({ path, size }) => ({
+      path: `${path}/.folder.json`,
+      size,
+      load: async () => {
+        const row = await db.untrackedFolder.findUnique({
+          where: key(path),
+          select: { metadata: true },
+        });
+        return row && Buffer.from(row.metadata);
+      },
     })),
-    ...documents,
-    ...files.filter((file) =>
-      assetsDirs.has(file.path.slice(0, file.path.lastIndexOf("/"))),
-    ),
+    ...documents.map(({ path, size }) => ({
+      path,
+      size,
+      load: async () => {
+        const row = await db.untrackedDocument.findUnique({
+          where: key(path),
+          select: { content: true },
+        });
+        return row && Buffer.from(row.content);
+      },
+    })),
+    ...files
+      .filter((file) =>
+        assetsDirs.has(file.path.slice(0, file.path.lastIndexOf("/"))),
+      )
+      .map(({ path, size }) => ({
+        path,
+        size,
+        load: async () =>
+          (await readUntrackedFile(db, projectId, path))?.bytes ?? null,
+      })),
   ];
-}
-
-/** The bytes of untracked archive entries by archive path; vanished ones are absent. */
-export async function readUntrackedArchiveEntries(
-  db: Db,
-  projectId: string,
-  paths: string[],
-): Promise<Map<string, Buffer>> {
-  const suffix = "/.folder.json";
-  const folderPaths = paths
-    .filter((path) => path.endsWith(suffix))
-    .map((path) => path.slice(0, -suffix.length));
-  const [documents, folders, files] = await Promise.all([
-    db.untrackedDocument.findMany({
-      where: { projectId, path: { in: paths } },
-      select: { path: true, content: true },
-    }),
-    db.untrackedFolder.findMany({
-      where: { projectId, path: { in: folderPaths } },
-      select: { path: true, metadata: true },
-    }),
-    db.untrackedFile.findMany({
-      where: { projectId, path: { in: paths } },
-      select: { path: true, bytes: true },
-    }),
-  ]);
-  return new Map([
-    ...documents.map((row) => [row.path, Buffer.from(row.content)] as const),
-    ...folders.map(
-      (row) => [`${row.path}${suffix}`, Buffer.from(row.metadata)] as const,
-    ),
-    ...files.map((row) => [row.path, Buffer.from(row.bytes)] as const),
-  ]);
 }
 
 export type UntrackedTreeDocument = {

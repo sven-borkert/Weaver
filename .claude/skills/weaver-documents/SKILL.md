@@ -513,6 +513,13 @@ src>` can become an image without width and unknown attributes are dropped.
   document identity and path and holds
   `<slug>.md` plus everything under `<slug>.assets/` at the archive root, with
   no wrapper directory, under the folder archive's limits.
+- Archives read files kept out of Git through `ArchiveBlob.load`, one at a time
+  as `createArchiveStream` reaches them; a file gone by then is left out, and
+  growth past the byte limit breaks the stream. The writer in `archiveZip.ts`
+  is Weaver's own (no ZIP64), because JSZip cannot drop an entry mid-stream.
+- Both ZIP routes share `server/documents/downloadSlots.ts` (two per user,
+  eight in total, else `429`) and answer `HEAD` with that check; menus that hold
+  ZIP links carry `checkArchiveDownload` and mark them `data-archive-download`.
 - ZIP import is reviewed in the browser and written per document.
   `importDocumentArchiveEntry` validates the folder path, sniffs every image
   the body references in the source `<file stem>.assets/` directory (at most

@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { DOCUMENT_KINDS } from "@weaver/core/documents/kinds";
 import { projectRoleAtLeast } from "@weaver/core/roles";
+import { checkArchiveDownload } from "~/lib/documents/archiveDownload";
 import { useRuntimeStatus } from "~/app/(workspace)/_components/RuntimeStatusContext";
 import { Button } from "~/components/ui/button";
 import {
@@ -90,7 +91,7 @@ export function DocumentActionsMenu({
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" onClick={checkArchiveDownload}>
           {/* Content outside Git is not indexed into the graph. */}
           {!dirty && !document.untracked ? (
             <DropdownMenuItem asChild>
@@ -162,6 +163,7 @@ export function DocumentActionsMenu({
                 `/api/documents/${document.id}/archive?projectId=${projectId}`,
               )}
               download
+              data-archive-download
             >
               <FolderArchive />
               <ItemLabel
