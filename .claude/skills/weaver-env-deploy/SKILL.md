@@ -317,7 +317,8 @@ PgBoss uses 2 publisher/4 worker connections; with Prisma 10 and Git locks 4 the
 four-process maximum is 68 connections, against Compose Postgres 150. Leave room
 for migrations, backup, diagnostics and administrative connections; each replica
 adds its own pools. CI serializes default-branch releases and, on GitHub, the tag and main runs of
-one commit (other tags run in their own group; GitLab serializes every build).
+one commit (`queue: max` keeps all of them waiting; other tags run in their own
+group; GitLab serializes every build).
 It stages all four smoke-tested
 runtime images under `weaver-ci-stage-<full SHA>`. A `weaver-ci-release-<full SHA>`
 manifest in the tools repository binds the commit, base path and exact registry

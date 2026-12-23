@@ -16,6 +16,8 @@ permissions:
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('checks-{0}', github.run_id) || format('release-{0}', github.sha) }}
   cancel-in-progress: false
+  # Without it, GitHub cancels an older waiting run, for example that of a second tag.
+  queue: max
 
 env:
   # Baked into the web image; another base path needs a rebuild with this changed.

@@ -479,7 +479,7 @@ test("tag and non-default branch pipelines cannot publish floating aliases", () 
   );
 });
 
-// GitHub keeps one waiting run per concurrency group and cancels an older one.
+// GitHub cancels an older waiting run of a group unless the group has `queue: max`.
 function githubGroups(github) {
   const workflow = readFileSync(".github/workflows/build-images.yml", "utf8");
   const format = (text, value) => text.replace("{0}", value);
@@ -518,6 +518,13 @@ test("a push to main cannot cancel the waiting build of a release tag", () => {
     githubGroups(pushOf("branch", "main", "d")).build,
     "default-branch builds still promote latest one at a time",
   );
+});
+
+test("several tags of one commit wait for their turn instead of being cancelled", () => {
+  const workflow = readFileSync(".github/workflows/build-images.yml", "utf8");
+  const [, settings] = /^concurrency:\n((?: {2}.+\n)+)/m.exec(workflow);
+  assert.match(settings, /^ {2}cancel-in-progress: false$/m);
+  assert.match(settings, /^ {2}queue: max$/m);
 });
 
 test("the tag and main builds of one commit never write its images at once", () => {
