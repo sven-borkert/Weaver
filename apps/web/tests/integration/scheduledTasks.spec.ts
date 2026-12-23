@@ -2099,7 +2099,6 @@ describe("scheduled task runner", () => {
         ".git",
         "weaver-trusted-commits",
       );
-      const ledger = await readFile(ledgerPath, "utf8");
       if (!trusted) await writeFile(ledgerPath, "");
       await expireAbandonedRuns(db, new Date(Date.now() + 3600000));
       expect(await latestRun(task.id)).toMatchObject(
