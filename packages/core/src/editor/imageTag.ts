@@ -1,6 +1,7 @@
 import { Extension, type JSONContent } from "@tiptap/core";
 import { parseImageReference } from "../documents/imageReferences";
 import { classifyImageSrc } from "../documents/images";
+import { decodeEntities } from "./entities";
 
 /** Transient mark on the text of a tag until the parser knows an image can stand there. */
 export const TAG_MARK = "imageTagSource";
@@ -49,23 +50,6 @@ const BLOCK_RE = new RegExp(
 );
 const ATTRIBUTE_RE = /([a-z]+)="([^"]*)"/g;
 const ALLOWED = new Set(["src", "alt", "title", "width", "height"]);
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&quot;": '"',
-  "&lt;": "<",
-  "&gt;": ">",
-  "&#39;": "'",
-  "&#9;": "\t",
-  "&#10;": "\n",
-  "&#13;": "\r",
-};
-
-const decode = (value: string): string =>
-  value.replace(
-    /&(?:amp|quot|lt|gt|#39|#9|#10|#13);/g,
-    (entity) => ENTITIES[entity]!,
-  );
-
 // Line breaks and tabs become references so the tag stays on one line and survives list indentation.
 const encode = (value: string): string =>
   value
@@ -102,7 +86,7 @@ export function parseImageTag(tag: string): ImageTagAttrs | null {
   const values = new Map<string, string>();
   for (const [, name, value] of match[1]!.matchAll(ATTRIBUTE_RE)) {
     if (!ALLOWED.has(name!) || values.has(name!)) return null;
-    values.set(name!, decode(value!));
+    values.set(name!, decodeEntities(value!));
   }
   const src = values.get("src");
   if (src === undefined) return null;
@@ -157,7 +141,7 @@ export const ImageTagInline = Extension.create({
   markdownTokenizer: {
     name: "imageTagInline",
     level: "inline",
-    start: (src) => src.indexOf("<img"),
+    start: () => -1,
     tokenize: (src) => {
       const match = INLINE_RE.exec(src);
       return match && parseImageTag(match[0])

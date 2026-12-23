@@ -701,6 +701,9 @@ importers:
       diff:
         specifier: ^9.0.0
         version: 9.0.0
+      entities:
+        specifier: ^8.1.0
+        version: 8.1.0
       jszip:
         specifier: 3.10.1
         version: 3.10.1

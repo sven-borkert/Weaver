@@ -145,8 +145,13 @@ describe("parseLogEntry", () => {
     expect(() => stored("bad\u0000text")).toThrow("null character");
   });
 
-  it("refuses an entry that would not read back as a valid page", () => {
-    expect(() => stored("- deploy\n  - ")).toThrow("unsupported Markdown");
+  it("reads back a nested bullet without text", () => {
+    const text = "- deploy\n  - \n- test\n";
+    expect(stored(text)).toBe(text);
+  });
+
+  it("refuses an entry the page cannot hold", () => {
+    expect(() => stored("- ![a](b.png)")).toThrow("unsupported Markdown");
   });
 
   it.each([

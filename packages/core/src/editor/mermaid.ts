@@ -3,7 +3,6 @@ import { codeFence } from "./markdownEscapes";
 
 const MERMAID_RE =
   /^(`{3,})mermaid[^\S\r\n]*\n([\s\S]*?)\n\1[^\S\r\n]*(?:\n|$)/;
-const MERMAID_START_RE = /(^|\n)(`{3,})mermaid[^\S\r\n]*\n/;
 
 export const Mermaid = Node.create({
   name: "mermaid",
@@ -40,10 +39,7 @@ export const Mermaid = Node.create({
   markdownTokenizer: {
     name: "mermaid",
     level: "block",
-    start: (src) => {
-      const match = MERMAID_START_RE.exec(src);
-      return match ? match.index + (match[1]?.length ?? 0) : -1;
-    },
+    start: () => -1,
     tokenize: (src) => {
       const match = MERMAID_RE.exec(src);
       return match

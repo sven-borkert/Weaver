@@ -1,4 +1,6 @@
 import { mergeAttributes, Node } from "@tiptap/core";
+import { lineBelowNested } from "./markdownEscapes";
+import { withoutBlankEnd } from "./sourceLines";
 
 export const CALLOUT_VARIANTS = [
   "NOTE",
@@ -60,7 +62,7 @@ export const Callout = Node.create({
   markdownTokenizer: {
     name: "callout",
     level: "block",
-    start: (src) => src.indexOf("> [!"),
+    start: () => -1,
     tokenize: (src, _tokens, lexer) => {
       const match = CALLOUT_RE.exec(src);
       if (!match) return undefined;
@@ -90,19 +92,18 @@ export const Callout = Node.create({
     };
   },
 
-  renderMarkdown: (node, helpers) => {
+  renderMarkdown: (node, helpers, context) => {
     // Implicit blank-line paragraphs only survive at the top level.
-    const body = (node.content ?? [])
-      .map((child) =>
-        isBlankParagraph(child)
-          ? EMPTY_PARAGRAPH_MARKDOWN
-          : helpers.renderChildren([child]),
-      )
-      .join("\n\n")
-      .trimEnd()
+    const blocks = (node.content ?? []).map((child, index) =>
+      isBlankParagraph(child)
+        ? EMPTY_PARAGRAPH_MARKDOWN
+        : helpers.renderChild!(child, index),
+    );
+    const body = withoutBlankEnd(blocks.join("\n\n"))
       .split("\n")
       .map((line) => (line.length > 0 ? `> ${line}` : ">"))
       .join("\n");
-    return `> [!${normalizeVariant(node.attrs?.variant)}]\n${body}`;
+    const variant = normalizeVariant(node.attrs?.variant);
+    return `${lineBelowNested(context)}> [!${variant}]\n${body}`;
   },
 });

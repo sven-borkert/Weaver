@@ -1,4 +1,5 @@
 import { mergeAttributes, Node, nodeInputRule } from "@tiptap/core";
+import { lineBelowNested } from "./markdownEscapes";
 
 // Bounds every delimiter scan, so a line of unmatched dollars stays linear.
 export const MAX_MATH_CHARS = 5_000;
@@ -6,15 +7,14 @@ export const MAX_MATH_CHARS = 5_000;
 const MATH_BLOCK_RE = new RegExp(
   `^ {0,3}\\$\\$((?:(?!\\$\\$|\\n[ \\t]*\\n)[\\s\\S]){1,${MAX_MATH_CHARS}})\\$\\$[ \\t]*(?:\\n|$)`,
 );
-const MATH_BLOCK_START_RE = /(^|\n) {0,3}\$\$/g;
 
 /** Typing the closing dollar of `$x$` makes a formula; a digit before the opener is a price. */
 const INLINE_MATH_INPUT_RE = /(?<![\\$\d])\$[^\s$](?:[^$\n]*[^\s$\\])?\$$/;
 
-type InlineMathMatch = { raw: string; source: string };
+type MathMatch = { raw: string; source: string };
 
 /** The formula `src` starts with: `$` hugs its content, and a closer before a digit is a price. */
-function matchInlineMath(src: string): InlineMathMatch | null {
+function matchInlineMath(src: string): MathMatch | null {
   if (!src.startsWith("$")) return null;
   if (src[1] === "$") {
     const end = src.slice(0, MAX_MATH_CHARS).indexOf("$$", 2);
@@ -39,21 +39,30 @@ function matchInlineMath(src: string): InlineMathMatch | null {
   return null;
 }
 
-/** Text that would read back as a formula gets its openers escaped. */
-export function escapeMathInText(encoded: string): string {
-  if (!encoded.includes("$")) return encoded;
-  let result = "";
-  for (let index = 0; index < encoded.length; index++) {
-    const char = encoded[index]!;
-    if (char === "\\") {
-      result += char + (encoded[++index] ?? "");
-    } else if (char === "$" && matchInlineMath(encoded.slice(index))) {
-      result += "\\$";
-    } else {
-      result += char;
-    }
-  }
-  return result;
+/** The display formula `src` starts with; it holds no blank line. */
+export function matchMathBlock(src: string): MathMatch | null {
+  const match = MATH_BLOCK_RE.exec(src);
+  return match?.[1]?.trim() ? { raw: match[0], source: match[1] } : null;
+}
+
+/** A dollar sign that could open a formula which ends in what follows the text. */
+const OPEN_MATH_RE = /^\${1,2}(?!\s)[^$\n]*$/;
+
+/** `encoded` with its dollar signs escaped if any would open a formula; `goesOn` when another one follows the text. */
+export function escapeMathInText(encoded: string, goesOn = false): string {
+  const parts = encoded.split(/(\\[^]|\$)/);
+  let at = 0;
+  const opens = parts.some((part) => {
+    const start = at;
+    at += part.length;
+    if (part !== "$") return false;
+    const rest = encoded.slice(start, start + MAX_MATH_CHARS);
+    return !!matchInlineMath(rest) || (goesOn && OPEN_MATH_RE.test(rest));
+  });
+  // One escaped alone could let the sign before it reach further.
+  return opens
+    ? parts.map((part) => (part === "$" ? "\\$" : part)).join("")
+    : encoded;
 }
 
 /** Saving before math existed escaped formulas as text; undo that when reading.
@@ -153,7 +162,7 @@ export const InlineMath = Node.create({
   markdownTokenizer: {
     name: "inlineMath",
     level: "inline",
-    start: (src) => src.indexOf("$"),
+    start: () => -1,
     tokenize: (src) => {
       const match = matchInlineMath(src);
       return match ? { type: "inlineMath", ...match } : undefined;
@@ -201,21 +210,10 @@ export const MathBlock = Node.create({
   markdownTokenizer: {
     name: "mathBlock",
     level: "block",
-    // Only the paragraph at hand can be interrupted, and a block holds no blank line.
-    start: (src) => {
-      const blank = src.search(/\n[ \t]*\n/);
-      const paragraph = blank < 0 ? src : src.slice(0, blank);
-      for (const match of paragraph.matchAll(MATH_BLOCK_START_RE)) {
-        const index = match.index + (match[1]?.length ?? 0);
-        if (MATH_BLOCK_RE.test(paragraph.slice(index))) return index;
-      }
-      return -1;
-    },
+    start: () => -1,
     tokenize: (src) => {
-      const match = MATH_BLOCK_RE.exec(src);
-      return match?.[1]?.trim()
-        ? { type: "mathBlock", raw: match[0], source: match[1] }
-        : undefined;
+      const match = matchMathBlock(src);
+      return match ? { type: "mathBlock", ...match } : undefined;
     },
   },
 
@@ -226,5 +224,6 @@ export const MathBlock = Node.create({
     },
   }),
 
-  renderMarkdown: (node) => mathBlockMarkdown(sourceOf(node.attrs)),
+  renderMarkdown: (node, _helpers, context) =>
+    lineBelowNested(context) + mathBlockMarkdown(sourceOf(node.attrs)),
 });

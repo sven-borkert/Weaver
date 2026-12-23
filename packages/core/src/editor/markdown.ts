@@ -13,12 +13,16 @@ import {
 } from "./imageTag";
 import {
   flattenTableCells,
+  isCodeText,
   literalAmpersands,
   literalAngleBrackets,
   literalFootnotes,
   withInlineCodeFences,
+  withItemStarts,
+  withPlainEdges,
 } from "./markdownEscapes";
 import { documentMarked, withLinkDefinitions } from "./markdownLexer";
+import { escapePlusSigns, writeInline } from "./markSigns";
 import { escapeMathInText, MAX_MATH_CHARS } from "./math";
 import { OUTSIDE_TABLE_CELLS } from "./tableCells";
 
@@ -149,9 +153,74 @@ export function validateDocumentContent(
 const marked = documentMarked();
 let manager: MarkdownManager | undefined;
 
-type TextEncoderHook = {
-  encodeTextForMarkdown: (...args: unknown[]) => string;
+type WriterHooks = {
+  encodeTextForMarkdown: (
+    text: string,
+    node: JSONContent,
+    parent?: JSONContent,
+  ) => string;
+  renderNodesWithMarkBoundaries: (
+    nodes: JSONContent[],
+    parent?: JSONContent,
+    separator?: string,
+    level?: number,
+  ) => string;
+  renderNodeToMarkdown: (
+    node: JSONContent,
+    parent?: JSONContent,
+    index?: number,
+    level?: number,
+  ) => string;
+  getMarkOpening: (type: string, mark: unknown) => string;
+  getMarkClosing: (type: string, mark: unknown) => string;
 };
+
+const positions = new WeakMap<JSONContent[], Map<JSONContent, number>>();
+
+/** Where `node` stands in `content`; searching it for every text would take quadratic time. */
+function positionOf(node: JSONContent, content: JSONContent[]): number {
+  let known = positions.get(content);
+  if (!known) {
+    known = new Map(content.map((child, at) => [child, at]));
+    positions.set(content, known);
+  }
+  return known.get(node) ?? -1;
+}
+
+/** `written`, which stands for the text of `node`, so that its neighbours do not change what it means. */
+function escapeAtNeighbours(
+  written: string,
+  node: JSONContent,
+  { content = [] }: JSONContent = {},
+): string {
+  const at = positionOf(node, content);
+  const next = content[at + 1];
+  const isLink =
+    next?.type === "crossref" ||
+    !!next?.marks?.some(({ type }) => type === "link");
+  let result = written;
+  // `!` would turn the link behind it into a picture.
+  if (isLink && result.endsWith("!")) result = result.replace(/!$/, "\\!");
+  // A closing dollar sign before a digit is a price.
+  if (content[at - 1]?.type === "inlineMath")
+    result = result.replace(/^\d/, (digit) => `&#${digit.charCodeAt(0)};`);
+  if (result.includes("+")) {
+    const isUnderlined = !!node.marks?.some(({ type }) => type === "underline");
+    const goesOn =
+      result.includes("++") && isBehind(content, at, /\+\+|"underline"/);
+    result = escapePlusSigns(result, isUnderlined, goesOn);
+  }
+  return result.includes("$")
+    ? escapeMathInText(result, isBehind(content, at, /\$|"inlineMath"/))
+    : result;
+}
+
+/** Whether an inline node behind the one at `at` holds what `pattern` finds. */
+function isBehind(content: JSONContent[], at: number, pattern: RegExp) {
+  for (let index = at + 1; index < content.length; index++)
+    if (pattern.test(JSON.stringify(content[index]))) return true;
+  return false;
+}
 
 function getManager(): MarkdownManager {
   if (!manager) {
@@ -159,15 +228,31 @@ function getManager(): MarkdownManager {
       extensions: documentExtensions(),
       marked: marked as unknown as MarkdownManager["instance"],
     });
-    // No public hook exists for text-node encoding; code text bypasses it untouched.
-    const hook = manager as unknown as TextEncoderHook;
-    const encode = hook.encodeTextForMarkdown.bind(manager);
-    hook.encodeTextForMarkdown = (...args) =>
-      escapeMathInText(
-        literalFootnotes(
-          literalAmpersands(literalAngleBrackets(encode(...args))),
-        ),
+    // No public hooks exist for text and its marks; code text bypasses the encoder untouched.
+    const hooks = manager as unknown as WriterHooks;
+    const writeBlocks = hooks.renderNodesWithMarkBoundaries.bind(manager);
+    hooks.renderNodesWithMarkBoundaries = (nodes, parent, separator, level) =>
+      nodes.some(({ type }) => type === "text")
+        ? writeInline(
+            nodes,
+            (mark) => [
+              hooks.getMarkOpening(mark.type, mark),
+              hooks.getMarkClosing(mark.type, mark),
+            ],
+            (node, index) =>
+              hooks.renderNodeToMarkdown(node, parent, index, level),
+            (markdown) =>
+              new marked.Lexer(marked.defaults).inlineTokens(markdown),
+          )
+        : writeBlocks(nodes, parent, separator, level);
+    const encode = hooks.encodeTextForMarkdown.bind(manager);
+    hooks.encodeTextForMarkdown = (text, node, parent) => {
+      if (parent?.type === "codeBlock" || isCodeText(node)) return text;
+      const written = literalFootnotes(
+        literalAmpersands(literalAngleBrackets(encode(text, node, parent))),
       );
+      return escapeAtNeighbours(written, node, parent);
+    };
   }
   return manager;
 }
@@ -304,22 +389,32 @@ function liftInlineImages(node: JSONContent): JSONContent {
   }
 }
 
-/** The ordered-list parser leaves an item with no text empty; the schema
- *  and the serializer both need the paragraph the bullet-list parser adds. */
+/** `node` with each kind of mark once: bold text inside bold text gets two of them. */
+function withSingleMarks(node: JSONContent): JSONContent {
+  const { marks = [] } = node;
+  const byType = new Map(marks.map((mark) => [mark.type, mark]));
+  return byType.size < marks.length
+    ? { ...node, marks: [...byType.values()] }
+    : node;
+}
+
+/** Adds the paragraph every item starts with and a quote is never without,
+ *  which the parser leaves out when there is no text. */
 function withItemParagraphs(node: JSONContent): JSONContent {
-  if (!node.content) return node;
+  if (!node.content) return withSingleMarks(node);
   const content = node.content.map(withItemParagraphs);
-  if (node.type === "listItem" && content.length === 0)
-    return { ...node, content: [{ type: "paragraph", content: [] }] };
-  // Items must start with a paragraph, so a leading formula stays in the line.
-  if (
-    (node.type === "listItem" || node.type === "taskItem") &&
-    content[0]?.type === "mathBlock"
-  )
+  const isItem = node.type === "listItem" || node.type === "taskItem";
+  const [first] = content;
+  // A leading formula stays in the line.
+  if (isItem && first?.type === "mathBlock")
     content[0] = {
       type: "paragraph",
-      content: [{ type: "inlineMath", attrs: content[0].attrs }],
+      content: [{ type: "inlineMath", attrs: first.attrs }],
     };
+  else if (
+    isItem ? first?.type !== "paragraph" : node.type === "blockquote" && !first
+  )
+    content.unshift({ type: "paragraph", content: [] });
   return { ...node, content };
 }
 
@@ -364,7 +459,11 @@ export function markdownBlocks(
 
 export function serializeDocumentBody(json: JSONContent): string {
   const markdown = getManager().serialize(
-    withTagSpacing(withInlineCodeFences(flattenTableCells(json, isInlineType))),
+    withTagSpacing(
+      withInlineCodeFences(
+        withPlainEdges(withItemStarts(flattenTableCells(json, isInlineType))),
+      ),
+    ),
   );
   return markdown.endsWith("\n") ? markdown : `${markdown}\n`;
 }

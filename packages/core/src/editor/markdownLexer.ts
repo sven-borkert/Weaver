@@ -7,24 +7,38 @@ import {
   type Tokens,
   type TokensList,
 } from "marked";
+import { decodeEntities, decodeText, unescapeText } from "./entities";
+import {
+  continuesParagraph,
+  EMPTY_PARAGRAPH_RE,
+  itemParagraph,
+  readBullets,
+} from "./listItems";
+import { MARK_TAGS, matchUnderline } from "./markSigns";
+import { matchMathBlock } from "./math";
+import { SourceLines } from "./sourceLines";
 
 type Links = TokensList["links"];
+type InlineRules = Tokenizer["rules"]["inline"];
 
-/** Link definitions the current parse may resolve and hide, and the labels its text used. */
-type Definitions = { links: Links; used: Set<string> };
-let definitions: Definitions | undefined;
+/** What the lexers of one parse share. */
+type Run = {
+  /** Link definitions the text may resolve and that disappear from it. */
+  links: Links;
+  /** Labels the text used. */
+  used: Set<string>;
+  /** Characters that openers without an end were searched through so far. */
+  scanned: number;
+};
+const newRun = (links: Links = noLinks(), scanned = 0): Run => ({
+  links,
+  used: new Set(),
+  scanned,
+});
+let currentRun: Run | undefined;
 
-const LABEL_RE = /\[((?:\\[\s\S]|[^[\]\\])+)\]/g;
-
-/** The links `text` can use; marked goes through all of them for every piece of text. */
-function linksFor(text: string): Links {
-  const links = Object.create(null) as Links;
-  for (const [, label] of text.matchAll(LABEL_RE)) {
-    const tag = label!.replace(/\s+/g, " ").toLowerCase();
-    const link = definitions?.links[tag];
-    if (link) links[tag] = link;
-  }
-  return links;
+function noLinks(): Links {
+  return Object.create(null) as Links;
 }
 
 // `[build]: failed` has the form of a definition, so only a target that looks like one counts.
@@ -32,62 +46,481 @@ const LINK_TARGET_RE =
   /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.|#|\.{0,2}\/)|\.[a-z][a-z\d]{1,4}(?:#.*)?$/i;
 const MAX_NARROWING_ROUNDS = 3;
 
+const LABEL_RE = /\[((?:\\[\s\S]|[^[\]\\]){1,999})\]/g;
+
+const MAX_BLOCK_DEPTH = 100;
+const MAX_INLINE_DEPTH = 30;
+const MAX_TEXT_PART = 2_000;
+/** How often unmarked lines may continue one quote; marked copies its paragraph each time. */
+const MAX_LAZY_RUNS = 5_000;
+const TEXT_PART = "textPart";
+
+/** How far one inline construct may reach. An opener without an end reads all text
+ *  after it, so a text full of them gets a shorter reach instead of quadratic time. */
+function reachOf({ scanned }: Run): number {
+  if (scanned < 20_000_000) return Infinity;
+  if (scanned < 40_000_000) return 5_000;
+  return scanned < 60_000_000 ? 500 : 50;
+}
+
+/** The links `text` can use; marked goes through all of them for every piece of text. */
+function linksFor(text: string, { links }: Run): Links {
+  const found = noLinks();
+  for (const [, label] of text.matchAll(LABEL_RE)) {
+    const tag = label!.replace(/\s+/g, " ").toLowerCase();
+    const link = links[tag];
+    if (link) found[tag] = link;
+  }
+  return found;
+}
+
+const COVERED_RE = new RegExp(
+  [
+    "\\\\[\\p{P}\\p{S}]",
+    "(?<ticks>`+)",
+    // A link with its target, in which parentheses may nest once.
+    "\\[(?:\\\\[^]|[^[\\]`\\\\]|(?<label>`+)[^`]+\\k<label>(?!`))*\\]" +
+      "\\((?:\\\\[^]|[^\\\\()]|\\((?:\\\\[^]|[^\\\\()])*\\))*\\)",
+    // Not every `<` opens a tag: `**<5** and >3`.
+    "<(?=[a-z/!?])[^<>]*>",
+  ].join("|"),
+  "giu",
+);
+
+/** `text` with links, code, tags and escapes covered, so the marks inside them count for nothing. */
+function coverMarks(text: string, links: Links, rules: InlineRules): string {
+  const cover = (match: string) => `[${"a".repeat(match.length - 2)}]`;
+  let source = text;
+  if (Object.keys(links).length > 0)
+    source = source.replace(rules.reflinkSearch, (match) =>
+      match.slice(match.lastIndexOf("[") + 1, -1) in links
+        ? cover(match)
+        : match,
+    );
+  const endOfCode = codeEnds(source);
+  let covered = "";
+  let at = 0;
+  COVERED_RE.lastIndex = 0;
+  for (let match; (match = COVERED_RE.exec(source));) {
+    const start = match.index;
+    const ticks = match.groups!.ticks;
+    const end = ticks
+      ? endOfCode(start, ticks.length)
+      : start + match[0].length;
+    if (end === undefined) continue;
+    const part = source.slice(start, end);
+    covered += source.slice(at, start);
+    covered += part.startsWith("\\") ? ".".repeat(part.length) : cover(part);
+    COVERED_RE.lastIndex = at = end;
+  }
+  return covered + source.slice(at);
+}
+
+/** Finds the end of the code that a run of backticks starts; the starts asked for must ascend. */
+function codeEnds(
+  text: string,
+): (start: number, length: number) => number | undefined {
+  const runs = new Map<number, number[]>();
+  for (const { 0: run, index } of text.matchAll(/`+/g)) {
+    const starts = runs.get(run.length);
+    if (starts) starts.push(index);
+    else runs.set(run.length, [index]);
+  }
+  for (const starts of runs.values()) starts.reverse();
+  return (start, length) => {
+    const starts = runs.get(length) ?? [];
+    while (starts.length > 0 && starts.at(-1)! <= start) starts.pop();
+    return starts.length > 0 ? starts.at(-1)! + length : undefined;
+  };
+}
+
+/** Where the last run of `mark` starts that can close a mark: one after a non-space. */
+function lastCloser(text: string, mark: string): number {
+  let at = text.lastIndexOf(mark);
+  while (at > 0 && (text[at - 1] === mark[0] || /\s/.test(text[at - 1]!)))
+    at = text.lastIndexOf(mark, at - 1);
+  return at;
+}
+
+/** marked looks for the `@` of an address through any run of its characters, at each of them. */
+const boundedAddress = ({ source, flags }: RegExp): RegExp =>
+  new RegExp(source.replace(/\]\+(?=\(?@)/g, "]{1,256}"), flags);
+
+const ADDRESS_RULES = {
+  text: boundedAddress(Lexer.rules.inline.gfm.text),
+  url: boundedAddress(Lexer.rules.inline.gfm.url),
+};
+
+const BLANK_LINE_RE = /\n.*\n/;
+const BLANK_END_RE = /\n[ \t]*\n[ \t]*$/;
+
+const TWO_LINES_RE = /^[^\n]*\n?[^\n]*/;
+/** Line breaks before a line that may start a formula block or a table. */
+const BLOCK_LINE_RE = /\n(?= {0,3}\$\$|[^\n]*\n {0,3}[|:-])/g;
+/** An escaped character, or a run of backticks with the code span it opens. */
+const CODE_SPAN_RE = /\\[^\n]|(`+)(?:[^\n]*?[^`\n]\1(?!`))?/g;
+
+/** A pipe in a code span belongs to the cell, although GFM would split there. */
+function escapeCodePipes(rows: string): string {
+  return rows.replace(CODE_SPAN_RE, (match, ticks?: string) =>
+    ticks ? match.replace(/\\?\|/g, "\\|") : match,
+  );
+}
+
+/** Text as it is to be shown; the editor library decodes only the text of `text` tokens, and in part. */
+const literal = (raw: string, text = decodeText(raw)): Tokens.Escape => ({
+  type: "escape",
+  raw,
+  text,
+});
+
+/** `token` with the character references in its target, title and description decoded. */
+function withDecodedTarget<T extends Tokens.Link | Tokens.Image>(token: T): T {
+  const { href, title } = token;
+  if (token.type === "image") token.text = unescapeText(token.text);
+  return {
+    ...token,
+    href: decodeEntities(href),
+    title: title && decodeEntities(title),
+  };
+}
+
+/** The link of a plain address, whose text is the address itself. */
+function withPlainText(
+  token: Tokens.Link | undefined,
+): Tokens.Link | undefined {
+  return (
+    token && { ...withDecodedTarget(token), tokens: [literal(token.text)] }
+  );
+}
+
+const SPACES_RE = /[ \t\n]*/y;
+
+/** Whether nothing in the link can carry its target, as in `[](target)`: such a link stays text. */
+const isEmptyLink = (token: Tokens.Link | Tokens.Image) =>
+  token.type === "link" &&
+  (token.tokens ?? []).every(
+    ({ type, raw }) => type === "br" || type === "inlineMath" || !raw.trim(),
+  );
+
 class DocumentTokenizer extends Tokenizer {
   private get document(): DocumentLexer {
     return this.lexer as DocumentLexer;
   }
 
+  // The schema has no HTML, and a browser would drop what it does not know: other tags stay text.
+  override tag(src: string): Tokens.Tag | undefined {
+    const raw = this.rules.inline.tag.exec(src)?.[0];
+    const type = raw && MARK_TAGS.get(raw);
+    if (!raw) return undefined;
+    const end = type ? src.indexOf(raw.replace("<", "</")) : -1;
+    if (type && end < 0) this.document.run.scanned += src.length;
+    if (!type || end < 0) return literal(raw, raw) as unknown as Tokens.Tag;
+    const text = src.slice(raw.length, end);
+    const tokens = this.lexer.inlineTokens(text);
+    const whole = src.slice(0, end + raw.length + 1);
+    return { type, raw: whole, text, tokens } as unknown as Tokens.Tag;
+  }
+
   override def(src: string): Tokens.Def | undefined {
     const token = super.def(src);
-    if (!token || !definitions) return token;
-    const link = definitions.links[token.tag];
-    // Inside a list item or quote the line would leave an empty bullet behind.
-    const accepted =
-      this.document.atTopLevel &&
-      link?.href === token.href &&
-      link.title === token.title;
-    return accepted ? token : undefined;
+    return token && this.document.acceptsDefinition(token) ? token : undefined;
+  }
+
+  private bulletList(src: string): Tokens.List | undefined {
+    const bullets = readBullets(new SourceLines(src));
+    if (bullets.length === 0) return undefined;
+    const last = bullets.at(-1)!;
+    last.raw = last.raw.trimEnd();
+    const raw = bullets.map((item) => item.raw).join("");
+    let loose = bullets
+      .slice(0, -1)
+      .some((item) => BLANK_END_RE.test(item.raw));
+    const items = bullets.map((item): Tokens.ListItem => {
+      this.lexer.state.top = false;
+      const tokens: Token[] = item.text.startsWith("\n")
+        ? [itemParagraph() as Token]
+        : [];
+      this.lexer.blockTokens(item.text, tokens);
+      loose ||= tokens.some(
+        ({ type, raw }) => type === "space" && BLANK_LINE_RE.test(raw),
+      );
+      return { type: "list_item", ...item, task: false, loose: false, tokens };
+    });
+    return { type: "list", raw, ordered: false, start: "", loose, items };
+  }
+
+  override list(src: string): Tokens.List | undefined {
+    const list = this.bulletList(src) ?? super.list(src);
+    for (const { tokens } of list?.items ?? []) {
+      const texts = tokens.filter(({ type }) => type === "text");
+      // In a compact list, text beside other blocks would lose its formatting.
+      const hasMore = tokens
+        .slice(1)
+        .some(({ type }) => /^(?:text|paragraph)$/.test(type));
+      if (list!.loose || hasMore)
+        for (const token of texts) token.type = "paragraph";
+    }
+    return list;
+  }
+
+  private startsTable(src: string): boolean {
+    const { inlineQueue } = this.lexer;
+    const queued = inlineQueue.length;
+    const table = super.table(escapeCodePipes(TWO_LINES_RE.exec(src)![0]));
+    inlineQueue.length = queued;
+    return !!table;
+  }
+
+  override table(src: string): Tokens.Table | undefined {
+    if (!this.startsTable(src)) return undefined;
+    const [raw] = this.rules.block.table.exec(src)!;
+    const table = super.table(escapeCodePipes(raw));
+    return table && { ...table, raw };
+  }
+
+  // The stock rule reads the rest of the quote again at each unmarked line.
+  override blockquote(src: string): Tokens.Blockquote | undefined {
+    const { other } = this.rules;
+    const lines = new SourceLines(src);
+    const isQuoted = (at: number) =>
+      other.blockquoteStart.test(lines.at(at) ?? "");
+    if (!isQuoted(0)) return undefined;
+    const { state } = this.lexer;
+    const { top } = state;
+    const tokens: Token[] = [];
+    const read = (text: string) => {
+      state.top = true;
+      this.lexer.blockTokens(text, tokens, true);
+      state.top = top;
+    };
+    const unquote = (text: string) =>
+      text
+        .replace(other.blockquoteSetextReplace, "\n    $1")
+        .replace(other.blockquoteSetextReplace2, "");
+    const continues = (at: number) =>
+      !!lines.at(at) &&
+      continuesParagraph(
+        lines.at(at)!,
+        lines.at(at + 1) === undefined ? "" : "\n",
+      );
+    let first = 0;
+    let end = 0;
+    for (let runs = 1; ; runs++) {
+      while (isQuoted(end)) end++;
+      if (end > first) read(unquote(lines.between(first, end)));
+      first = end;
+      if (/^ {0,3}>\s*$/.test(lines.at(end - 1)!)) break;
+      const last = tokens.at(-1);
+      if (!/^(?:paragraph|text|list|blockquote)$/.test(last?.type ?? "")) break;
+      while (continues(end)) end++;
+      if (end === first) break;
+      if (last?.type === "list" || last?.type === "blockquote") {
+        tokens.pop();
+        read(`${last.raw}\n${lines.between(first, end)}`);
+        first = end;
+      }
+      if (!isQuoted(end) || runs === MAX_LAZY_RUNS) {
+        if (end > first) read(unquote(lines.between(first, end)));
+        first = end;
+        break;
+      }
+    }
+    const raw = lines.between(0, first);
+    return { type: "blockquote", raw, tokens, text: unquote(raw) };
+  }
+
+  override lheading(src: string): Tokens.Heading | undefined {
+    if (!this.document.isUnderlined(src)) return undefined;
+    const token = super.lheading(src);
+    if (!token || !/\n {0,3}- +\n*$/.test(token.raw)) return token;
+    // A dash with a space behind it is a bullet without text, as the writer puts it.
+    this.lexer.inlineQueue.pop();
+    return undefined;
+  }
+
+  override paragraph(src: string): Tokens.Paragraph | undefined {
+    const token = super.paragraph(src);
+    for (const { index } of token?.raw.matchAll(BLOCK_LINE_RE) ?? []) {
+      const rest = src.slice(index + 1);
+      if (matchMathBlock(rest) || this.startsTable(rest)) {
+        this.lexer.inlineQueue.pop();
+        return super.paragraph(src.slice(0, index + 1));
+      }
+    }
+    return token;
+  }
+
+  override text(src: string): Tokens.Text | undefined {
+    this.document.cutText();
+    return super.text(src);
+  }
+
+  underline(src: string, masked: string, previous: string): Token | undefined {
+    const match = matchUnderline(masked, previous);
+    if (!match) return undefined;
+    const raw = src.slice(0, match.length);
+    const text = raw.slice(2, -2);
+    const tokens = this.lexer.inlineTokens(text);
+    return { type: "underline", raw, text, tokens };
+  }
+
+  override link(src: string): Tokens.Link | Tokens.Image | undefined {
+    return this.readLink(src, () => super.link(src));
   }
 
   override reflink(src: string, links: Links) {
+    const bracket: Tokens.Text = { type: "text", raw: "[", text: "[" };
     // A definition line that stayed visible must not turn its own label into a link.
-    if (this.document.startsLine(src) && this.rules.block.def.test(src)) {
-      const text: Tokens.Text = { type: "text", raw: "[", text: "[" };
-      return text;
-    }
+    if (this.document.startsLine && this.rules.block.def.test(src))
+      return bracket;
+    const { used } = this.document.run;
     const recorded = new Proxy(links, {
       get(target, label) {
         const link = target[label as string];
-        if (link) definitions?.used.add(label as string);
+        if (link) used.add(label as string);
         return link;
       },
     });
-    return super.reflink(src, recorded);
+    let text: Tokens.Text | undefined;
+    const token = this.readLink(src, () => {
+      const read = super.reflink(src, recorded);
+      if (read?.type !== "text") return read;
+      text = read;
+      return undefined;
+    });
+    return token ?? text;
+  }
+
+  /** The link or picture `read` finds, unless the text cannot hold it. */
+  private readLink(
+    src: string,
+    read: () => Tokens.Link | Tokens.Image | undefined,
+  ): Tokens.Link | Tokens.Image | undefined {
+    const { state } = this.lexer;
+    const { inLink } = state;
+    // A link inside another one would be two links on the same text.
+    if (inLink && !src.startsWith("!")) return undefined;
+    const token = read();
+    state.inLink = inLink;
+    return token && !isEmptyLink(token) ? withDecodedTarget(token) : undefined;
+  }
+
+  override autolink(src: string): Tokens.Link | undefined {
+    return withPlainText(super.autolink(src));
+  }
+
+  override url(src: string): Tokens.Link | undefined {
+    return withPlainText(super.url(src));
   }
 }
 
-/** marked's lexer with the context its tokenizer needs but does not get. */
+type Reading = {
+  source: string;
+  underline: number;
+  tokens: Token[];
+  isCut: boolean;
+};
+const newReading = (source: string, tokens: Token[]): Reading => ({
+  source,
+  underline: -1,
+  tokens,
+  isCut: false,
+});
+
+/** marked's lexer with a bound on its work and Weaver's rules for link definitions. */
 class DocumentLexer extends Lexer {
-  private depth: number;
-  private inlineSource = "";
+  readonly run: Run;
+  /** Whether the inline text at hand starts a line. */
+  startsLine = false;
   private readonly blocksOnly: boolean;
+  private blockDepth: number;
+  private inlineDepth = 0;
+  /** The blocks being read: their source, the next line of `=` or `-` in it, the tokens so far and whether a text among them was cut. */
+  private reading: Reading = newReading("", []);
 
   constructor(
     options: MarkedOptions = {},
     mode: { nested?: boolean; blocksOnly?: boolean } = {},
   ) {
-    super({ ...options, tokenizer: new DocumentTokenizer() });
-    this.depth = mode.nested ? 1 : 0;
+    super({
+      ...options,
+      // Every `start` hook searches the rest of the text for each paragraph and each word;
+      // `paragraph` and `readInline` look for the few constructs that need one.
+      extensions: options.extensions && {
+        ...options.extensions,
+        startBlock: undefined,
+        startInline: undefined,
+      },
+      tokenizer: new DocumentTokenizer(),
+    });
+    const { rules } = this.tools;
+    // The GFM rule reads all rows of a table, and of what only looks like one; see `paragraph`.
+    const { paragraph } = Lexer.rules.block.normal;
+    this.tools.rules = {
+      ...rules,
+      block: { ...rules.block, paragraph },
+      inline: { ...rules.inline, ...ADDRESS_RULES },
+      // The text of a link is read with its escapes, or `\[` in it would start another link.
+      other: { ...rules.other, outputLinkReplace: /(?!)/ },
+    };
+    this.run = currentRun ?? newRun();
+    this.blockDepth = mode.nested ? 1 : 0;
     this.blocksOnly = mode.blocksOnly ?? false;
   }
 
-  get atTopLevel(): boolean {
-    return this.depth === 1;
+  private get tools(): DocumentTokenizer {
+    return this.options.tokenizer as DocumentTokenizer;
   }
 
-  startsLine(rest: string): boolean {
-    const before = this.inlineSource.length - rest.length;
-    return before === 0 || this.inlineSource[before - 1] === "\n";
+  acceptsDefinition({ tag, href, title }: Tokens.Def): boolean {
+    if (this.blocksOnly) return true;
+    const link = this.run.links[tag];
+    // Inside a list item or quote the line would leave an empty bullet behind.
+    return this.blockDepth === 1 && link?.href === href && link.title === title;
+  }
+
+  /** Whether a line of `=` or `-` follows in the text before a blank line. */
+  isUnderlined(rest: string): boolean {
+    const { reading } = this;
+    const at = reading.source.length - rest.length;
+    if (reading.underline < at) {
+      const next = /\n(?: {0,3}(?:=+|-+) *(?=\n|$)|[ \t]*(?=\n))/g;
+      next.lastIndex = at;
+      reading.underline = next.exec(reading.source)?.index ?? Infinity;
+    }
+    const { underline } = reading;
+    return /^\n {0,3}[=-]/.test(reading.source.slice(underline, underline + 5));
+  }
+
+  /** marked copies a text for every line it adds to it, so a long one is read in parts. */
+  cutText(): void {
+    const last = this.reading.tokens.at(-1);
+    if (last?.type !== "text" || last.raw.length <= MAX_TEXT_PART) return;
+    last.type = TEXT_PART;
+    this.reading.isCut = true;
+  }
+
+  /** Joins the parts of each text in `tokens`; what they queued since `queued` is replaced as well. */
+  private joinText(tokens: Token[], queued: number): void {
+    const joined: Token[] = [];
+    const read = new Set<Token[] | undefined>();
+    let parts: Tokens.Text[] = [];
+    for (const token of tokens) {
+      const isPart = token.type === TEXT_PART;
+      if (isPart || parts.length > 0) parts.push(token as Tokens.Text);
+      else joined.push(token);
+      if (isPart || parts.length === 0) continue;
+      const raw = parts.map((part) => part.raw).join("");
+      const text = parts.map((part) => part.text).join("\n");
+      for (const part of parts) read.add(part.tokens);
+      joined.push({ type: "text", raw, text, tokens: this.inline(text) });
+      parts = [];
+    }
+    for (const entry of this.inlineQueue.splice(queued))
+      if (!read.has(entry.tokens)) this.inlineQueue.push(entry);
+    tokens.length = 0;
+    for (const token of joined) tokens.push(token);
   }
 
   override blockTokens(
@@ -102,30 +535,150 @@ class DocumentLexer extends Lexer {
   ): TokensList;
   override blockTokens(
     src: string,
-    tokens: Token[] = [],
+    given?: Token[],
     lastParagraphClipped = false,
   ): Token[] {
-    this.depth++;
+    const tokens = given ?? [];
+    // Only marked's own lists, which hand over an array, read bare text; the editor's blocks need paragraphs.
+    if (!given) this.state.top = true;
+    if (this.blockDepth >= MAX_BLOCK_DEPTH) {
+      const text = { raw: src, text: src, tokens: this.inline(src) };
+      tokens.push({ type: "paragraph", ...text });
+      this.state.top = true;
+      return tokens;
+    }
+    const { reading } = this;
+    const queued = this.inlineQueue.length;
+    this.reading = newReading(src, tokens);
+    this.blockDepth++;
     try {
-      return super.blockTokens(src, tokens, lastParagraphClipped);
+      super.blockTokens(src, tokens, lastParagraphClipped);
+      if (this.reading.isCut) this.joinText(tokens, queued);
+      return tokens;
     } finally {
-      this.depth--;
+      this.blockDepth--;
+      this.reading = reading;
     }
   }
 
   override inlineTokens(src: string, tokens: Token[] = []): Token[] {
     if (this.blocksOnly) return tokens;
-    const { inlineSource } = this;
-    const { links } = this.tokens;
-    this.inlineSource = src;
-    this.tokens.links = linksFor(src);
+    // The stock reader finds it by a `text` token.
+    if (EMPTY_PARAGRAPH_RE.test(src)) {
+      tokens.push({ type: "text", raw: src, text: decodeText(src) });
+      return tokens;
+    }
+    if (this.inlineDepth >= MAX_INLINE_DEPTH) {
+      if (src) tokens.push(literal(src));
+      return tokens;
+    }
+    const { startsLine } = this;
+    this.inlineDepth++;
     try {
-      return super.inlineTokens(src, tokens);
+      this.readInline(src, tokens);
+      return tokens;
     } finally {
-      this.inlineSource = inlineSource;
-      this.tokens.links = links;
+      this.inlineDepth--;
+      this.startsLine = startsLine;
     }
   }
+
+  /** marked's own loop, but its scans are bounded and its preparations take linear time. */
+  private readInline(source: string, tokens: Token[]): void {
+    const { tools, run } = this;
+    const links = linksFor(source, run);
+    const covered = /[*_~]|\+\+/.test(source)
+      ? coverMarks(source, links, tools.rules.inline)
+      : source;
+    const closers = new Map<string, number>();
+    const canClose = (at: number): boolean => {
+      const mark = source[at] === "+" ? "++" : source[at]!;
+      if (!closers.has(mark)) closers.set(mark, lastCloser(covered, mark));
+      return closers.get(mark)! > at;
+    };
+    const openers = /\$|\+\+/g;
+    let opener = -1;
+    let before = "";
+    for (let at = 0; at < source.length;) {
+      const end = at + reachOf(run);
+      const rest = source.slice(at, end);
+      this.startsLine = at === 0 || source[at - 1] === "\n";
+      const previous = before;
+      before = "";
+      const marks = () => covered.slice(at, end);
+      const isMark = /^(?:[*_~]|\+\+)/.test(rest);
+      const token: Token | undefined =
+        this.extensionToken(rest, tokens) ??
+        tools.escape(rest) ??
+        tools.tag(rest) ??
+        tools.link(rest) ??
+        tools.reflink(rest, links) ??
+        (isMark && canClose(at)
+          ? (tools.emStrong(rest, marks(), previous) ??
+            tools.del(rest, marks(), previous) ??
+            tools.underline(rest, marks(), previous))
+          : undefined) ??
+        tools.codespan(rest) ??
+        tools.br(rest) ??
+        tools.autolink(rest) ??
+        (this.state.inLink ? undefined : tools.url(rest));
+      // A bracket that opens nothing may come back as text.
+      const isFailed = token
+        ? token.type === "text"
+        : isMark
+          ? canClose(at)
+          : /^[<[!`]/.test(rest);
+      if (isFailed) run.scanned += rest.length;
+      if (token?.type === "br") {
+        // White space around a line break does not count.
+        SPACES_RE.lastIndex = at + token.raw.length;
+        token.raw += SPACES_RE.exec(source)![0];
+        dropSpacesAtEnd(tokens);
+      }
+      if (token) {
+        at += token.raw.length;
+        pushToken(tokens, isFailed ? literal(token.raw) : token);
+        continue;
+      }
+      if (opener <= at) {
+        openers.lastIndex = at + 1;
+        opener = openers.exec(source)?.index ?? Infinity;
+      }
+      const { raw } = tools.inlineText(
+        source.slice(at, Math.min(end, opener)),
+      )!;
+      at += raw.length;
+      before = raw.endsWith("_") ? previous : raw.slice(-1);
+      pushToken(tokens, literal(raw));
+    }
+  }
+
+  private extensionToken(src: string, tokens: Token[]): Token | undefined {
+    for (const read of this.options.extensions?.inline ?? []) {
+      const token = read.call({ lexer: this }, src, tokens);
+      if (token) return token;
+    }
+    return undefined;
+  }
+}
+
+/** Adds `token`; text joins the text before it. */
+function pushToken(tokens: Token[], token: Token): void {
+  const last = tokens.at(-1);
+  if (token.type === "escape" && last?.type === "escape") {
+    last.raw += token.raw;
+    (last as Tokens.Escape).text += (token as Tokens.Escape).text;
+  } else tokens.push(token);
+}
+
+function dropSpacesAtEnd(tokens: Token[]): void {
+  const last = tokens.at(-1);
+  if (last?.type !== "escape") return;
+  const { text } = last as Tokens.Escape;
+  let end = text.length;
+  while (end > 0 && " \t\n".includes(text[end - 1]!)) end--;
+  if (end === 0) tokens.pop();
+  else last.text = text.slice(0, end);
 }
 
 /** A marked instance of its own, so extensions registered elsewhere never reach it. */
@@ -139,9 +692,8 @@ export function documentMarked(): Marked {
 }
 
 function linkDefinitions(markdown: string, defaults: MarkedOptions): Links {
-  const links = Object.create(null) as Links;
+  const links = noLinks();
   if (!markdown.includes("]:")) return links;
-  definitions = undefined;
   // Without the editor's own blocks, which never call `def` for some list items.
   const options = { ...defaults, extensions: null };
   const lexer = new DocumentLexer(options, { blocksOnly: true });
@@ -159,22 +711,21 @@ export function withLinkDefinitions<T>(
   { defaults }: Marked,
   parse: () => T,
 ): T {
-  const outer = definitions;
+  const outer = currentRun;
   try {
-    let links = linkDefinitions(markdown, defaults);
+    let run = newRun(linkDefinitions(markdown, defaults));
     for (let round = 0; ; round++) {
-      const labels = Object.keys(links);
-      definitions = { links, used: new Set() };
+      currentRun = run;
       const result = parse();
-      const { used } = definitions;
-      if (labels.every((label) => used.has(label))) return result;
-      const next = Object.create(null) as Links;
+      const labels = Object.keys(run.links);
+      const used = labels.filter((label) => run.used.has(label));
+      if (used.length === labels.length) return result;
+      const links = noLinks();
       if (round < MAX_NARROWING_ROUNDS)
-        for (const label of labels)
-          if (used.has(label)) next[label] = links[label]!;
-      links = next;
+        for (const label of used) links[label] = run.links[label]!;
+      run = newRun(links, run.scanned);
     }
   } finally {
-    definitions = outer;
+    currentRun = outer;
   }
 }

@@ -54,8 +54,10 @@ Shared repository readers, advisory locks, recovery and transport primitives use
 | `packages/core/src/services/documentHeaderUpgrade.ts`                                                                                      | `upgradeDocumentHeaders`: legacy YAML, missing authors and missing review blocks                                       |
 | `apps/web/src/app/(workspace)/projects/[projectId]/documents/_components/{DocumentReviewLine,MarkReviewedDialog,ReviewSettingsDialog}.tsx` | Header review line, mark-as-reviewed confirm, review settings dialog                                                   |
 | `packages/core/src/editor/markdown.ts`                                                                                                     | Deterministic TipTap JSON ↔ Markdown conversion and crossref labels                                                    |
-| `packages/core/src/editor/markdownLexer.ts`                                                                                                | `documentMarked()`: Weaver's own `marked` instance and lexer; which link definitions are hidden                        |
-| `packages/core/src/editor/orderedList.ts`                                                                                                  | `MarkdownOrderedList`: ported ordered-list tokenizer with the separator-aware content indent                           |
+| `packages/core/src/editor/markdownLexer.ts`                                                                                                | `documentMarked()`: Weaver's own `marked` lexer with bounded work; quotes, bullets, tables, tags, link definitions     |
+| `packages/core/src/editor/{listItems,listMarkers,orderedList,taskList}.ts`                                                                 | Line-by-line readers for numbered lists, checklists and bullets; what counts as a list marker                          |
+| `packages/core/src/editor/markSigns.ts`                                                                                                    | Writes bold, italic, struck and underlined text so that it is read back; the `++` rule                                 |
+| `packages/core/src/editor/entities.ts`                                                                                                     | Character references such as `&copy;`: decoded on reading, protected on writing                                        |
 | `packages/core/src/editor/mermaid.ts`                                                                                                      | Dedicated Mermaid Markdown/HTML atom and adaptive fence handling                                                       |
 | `packages/core/src/editor/math.ts`                                                                                                         | `inlineMath`/`mathBlock` atoms, `$` delimiter rules, repair of formulas saved as text                                  |
 | `apps/web/src/lib/editor/math-render.ts`                                                                                                   | The one KaTeX call (`trust: false`, `maxSize`), shared by reader, editor and PDF                                       |
@@ -411,8 +413,7 @@ id>` for an image of a prepared OneNote notebook (`read_onenote` renders page
   pass `classifyImageSrc` or be a well-formed `weaver-image:` reference
   (`parseImageReference`). `height` is dropped; an invalid or missing `width`
   leaves an image without width (saved back as plain Markdown). Anything else —
-  other tags, attributes, quoting, casing, sources — keeps the raw-HTML handling
-  it always had. Do not widen it: Markdown arrives from imports, Git pulls, the
+  other tags, attributes, quoting, casing, sources — stays text. Do not widen it: Markdown arrives from imports, Git pulls, the
   assistant and MCP clients.
 - The tokenizers never create an image. `ImageTagInline` emits the tag's source
   as a text node with the transient `imageTagSource` mark, so bold and links
@@ -483,10 +484,10 @@ src>` can become an image without width and unknown attributes are dropped.
   letter, `\_ \* \[ \] \~` and the backtick escape (not inside `\text{}`), `&lt;`
   and friends, and in inline formulas outside `\begin` a `\\` before a space. A real
   `a\\b` is misread, and escapes the old parser removed (`\{`, `\,`, `\%`) are gone until
-  the file is imported again. `escapeMathInText` keeps literal text literal, per text
-  node: `$a **b** c$` as marked text reads back as a formula, and a formula followed
-  directly by a digit reads back as text. Marks do not apply to the atom, as for
-  crossrefs. `validateDocumentContent` caps a source at `MAX_MATH_CHARS`. Render only through
+  the file is imported again. `escapeMathInText` escapes every dollar sign of a text
+  node when one of them would open a formula, also one that ends in a later node; a
+  digit directly behind a formula is written as a character reference. Marks do not
+  apply to the atom, as for crossrefs. `validateDocumentContent` caps a source at `MAX_MATH_CHARS`. Render only through
   `renderMathHtml`, which turns a renderer failure into one error span; `maxSize` caps
   positive sizes only, so both stylesheets clip formulas to their wrapper.
 
@@ -562,16 +563,20 @@ src>` can become an image without width and unknown attributes are dropped.
   text node, so block and table escapes are post-render `renderMarkdown`
   overrides in `extensions.ts` with pure helpers in `markdownEscapes.ts`.
   `MarkdownParagraph` escapes a rendered line whose start would open a block
-  on re-parse (`\#`, `\-`, `\+`, `1\.`, `1\)`, `\---`, `\>`; on lines after a
-  hard break also any leading `#` and a setext `\=` underline). The manager
+  on re-parse (`\#`, `\-`, `\+`, `1\.`, `i\)`, `\---`, `\>`, `\$$`; on lines after a
+  hard break also any leading `#`, a setext underline and the `-|-` head of a
+  table). Line breaks in a row are written as `<br>`, and a heading writes all of
+  its line breaks that way. The manager
   entity-encodes `<`, `>` and `&` in text; `serializeDocumentBody` wraps its
   private `encodeTextForMarkdown` with `literalAngleBrackets`, which restores
   `>` and any `<` that cannot open a tag or autolink, except in URL-like words
   (a literal `>` would extend a GFM autolink). Documented
   normalizations: a paragraph's leading whitespace is trimmed to at most three
-  spaces (no CommonMark escape exists for an indented-code start),
-  whitespace-only paragraphs disappear, and list items and callouts trim edge
-  whitespace. Table cells: `MarkdownTable` escapes every `|` of a rendered cell
+  spaces (no CommonMark escape exists for an indented-code start), and completely
+  in a list item or below a list; whitespace-only paragraphs disappear, except the
+  first one of an item with a block below it, which is written as `&nbsp;`; marks
+  leave the white space at their edges and line breaks (`withPlainEdges`).
+  Table cells: `MarkdownTable` escapes every `|` of a rendered cell
   as `\|` (also inside code spans; the parser restores it), and
   `serializeDocumentBody` flattens a multi-block cell to one paragraph whose
   blocks are joined by `hardBreak`, rendered as `<br>`; the `HtmlLineBreak`
@@ -593,14 +598,31 @@ src>` can become an image without width and unknown attributes are dropped.
   serialize as `&nbsp;`;
   a callout with no body parses as one empty paragraph. Plain URLs and emails become links on parse (GFM autolink)
   and the serializer does not neutralize them — wanted for assistant/MCP text.
-  Ordered lists parse through `MarkdownOrderedList` (`editor/orderedList.ts`), a port of
-  the `@tiptap/extension-list` tokenizer whose content indent forgot the `.`/`)` separator,
-  leaving a stray space on every continuation line and dropping every fenced block after the
-  first in an item (the stock code-block handler rejects a fence whose `raw` starts with a
-  space). Keep the lenient any-indented-line continuation: the serializer indents item
-  children by two spaces whatever the marker width, so stored documents rely on it.
   `MarkdownCodeBlock` accepts a fence indented by up to three spaces, as CommonMark does.
-  A line with the form of a link definition is hidden only when it stands at the top level,
+- Marks are written by `writeInline` (`editor/markSigns.ts`): it uses the usual signs,
+  lets the lexer read them back and writes the marks that it would not find again as
+  tags, as in `a<strong>(b)</strong>c`. The lexer reads exactly `<strong>`, `<em>`,
+  `<del>`, `<u>`, `<br>` and the accepted `<img>`; every other tag, comment or HTML
+  block stays text. Directly behind a letter or digit, `++` underlines only a whole word,
+  so `C++11 and C++14` is text. Character references are decoded on reading
+  (`editor/entities.ts`); the writer protects a literal `&copy;` as `&amp;copy;`.
+- Lists are read line by line by `readListItems` (numbered lists, checklists) and
+  `readBullets` (`editor/listItems.ts`), because the readers of `marked` and TipTap read
+  the rest of the document again at each item and lose blocks inside items. Keep the
+  lenient any-indented-line continuation: the serializer indents item children by two
+  spaces whatever the marker width, so stored documents rely on it. A marker is a number,
+  one letter or a small roman numeral, and letters only continue in order
+  (`editor/listMarkers.ts`); `Dr. Smith` is text. An item always starts with a paragraph
+  (`itemParagraph`), even without text. `lineBelowNested` writes the blank line that keeps
+  a block out of the list or quote above it, and a rule in an item is written as `***`.
+- Reading takes time in proportion to the length, whatever the text contains
+  (`editor/markdownLexer.ts`; `readingTime.test.ts` reads long texts full of each opener).
+  Nesting is limited, and an opener without an end searches less far once a text has
+  many of them. A tokenizer must not search beyond what it reads and returns `-1` from
+  `start`: `marked` calls that hook for each paragraph and word. A new construct that may
+  interrupt text belongs into `paragraph` or `readInline`. Also avoid `indexOf` over the
+  children while writing (`positionOf` in `editor/markdown.ts`).
+- A line with the form of a link definition is hidden only when it stands at the top level,
   its target looks like a URL or path and the text links to its label; every other one
   (`[Warning]: Restart!`, an unused `[1]: https://…`) stays text. `withLinkDefinitions`
   (`editor/markdownLexer.ts`) decides that with a block-only scan and up to three parses.
@@ -608,7 +630,8 @@ src>` can become an image without width and unknown attributes are dropped.
   `marked` or the manager directly. Footnotes (`[^1]`, `[^1]: note`) are text and are written
   without escapes (`literalFootnotes`).
   A new node or mark needs a JSON → Markdown → JSON round-trip fixture with
-  hostile punctuation in `markdown.test.ts`.
+  hostile punctuation in `markdown.test.ts`, and one inside and next to lists, quotes
+  and callouts in `saveAndReopen.test.ts`.
 - All repository writes and their derived-index transaction stay inside one
   `withProjectRepo(projectId, ...)` critical section. Re-read mutable document
   rows after entering the lock.
@@ -967,7 +990,8 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   the reply's `<replace_selection>`/`<insert>` Markdown previews with the
   canonical renderer. Formatted: `insertGeneratedMarkdown` (cursor or selection
   end) and `replaceGeneratedMarkdown` (refuses `CellSelection`) apply one
-  undoable transaction at the mapped bookmark. Source: `spliceGeneratedSource`
+  undoable transaction at the mapped bookmark, without padding formatted text with
+  spaces: the writer keeps marks beside any text. Source: `spliceGeneratedSource`
   validates the whole result, then `applySourceEdit` types it into the field
   after the dialog returns focus (native undo; `setRangeText` fallback), and
   refuses when the field changed meanwhile.

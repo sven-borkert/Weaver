@@ -4,6 +4,7 @@ import {
   InputRule,
   mergeAttributes,
   type AnyExtension,
+  type Mark,
   type Node as TiptapNode,
 } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
@@ -18,7 +19,6 @@ import {
   TableKit,
 } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
-import TaskList from "@tiptap/extension-task-list";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { common, createLowlight } from "lowlight";
@@ -35,10 +35,12 @@ import {
   TAG_TRAIL_ATTR,
 } from "./imageTag";
 import {
-  altText,
   codeFence,
   escapeBlockStarts,
   escapeCellPipes,
+  headingLine,
+  labelText,
+  lineBelowNested,
   linkDestination,
   quotedTitle,
 } from "./markdownEscapes";
@@ -47,6 +49,7 @@ import { MathPlot } from "./math-plot";
 import { Mermaid } from "./mermaid";
 import { MarkdownOrderedList } from "./orderedList";
 import { inTableCell } from "./tableCells";
+import { MarkdownTaskList } from "./taskList";
 
 export const codeBlockLowlight = createLowlight(common);
 
@@ -85,7 +88,8 @@ export const MarkdownCodeBlock = CodeBlockLowlight.extend({
   renderMarkdown: (node, helpers) => {
     const body = node.content ? helpers.renderChildren(node.content) : "";
     const fence = codeFence(body);
-    return `${fence}${text(node.attrs?.language)}\n${body}\n${fence}`;
+    const language = text(node.attrs?.language).replaceAll("`", "");
+    return `${fence}${language}\n${body}\n${fence}`;
   },
 });
 
@@ -117,7 +121,7 @@ export const MarkdownImage = Image.extend({
     const href = imageLink(node.attrs.href);
     return href ? ["a", { href, ...LINK_ATTRIBUTES }, image] : image;
   },
-  renderMarkdown: (node) => {
+  renderMarkdown: (node, _helpers, context) => {
     const src = text(node.attrs?.src);
     const alt = text(node.attrs?.alt);
     const title = text(node.attrs?.title);
@@ -132,11 +136,10 @@ export const MarkdownImage = Image.extend({
         node.attrs?.[TAG_TRAIL_ATTR] ? "\n" : ""
       }`;
     }
-    return linked(
-      `![${altText(alt)}](${linkDestination(src)}${
-        title ? quotedTitle(title) : ""
-      })`,
-    );
+    const image = `![${labelText(alt)}](${linkDestination(src)}${
+      title ? quotedTitle(title) : ""
+    })`;
+    return lineBelowNested(context) + linked(image);
   },
 });
 
@@ -158,20 +161,59 @@ const MarkdownLink = Link.extend({
   },
 });
 
-const stockNode = (name: string) =>
-  flattenExtensions([StarterKit]).find(
-    (extension) => extension.name === name,
-  ) as TiptapNode;
+const stockExtension = (name: string) =>
+  flattenExtensions([StarterKit]).find((extension) => extension.name === name)!;
+const stockNode = (name: string) => stockExtension(name) as TiptapNode;
+
+/** A tokenizer that reads nothing, for what the document lexer reads itself. */
+const readByLexer = (name: string, level: "block" | "inline") => ({
+  name,
+  level,
+  start: () => -1,
+  tokenize: () => undefined,
+});
+
+const MarkdownUnderline = (stockExtension("underline") as Mark).extend({
+  // The stock tokenizer takes `C++ and C++` for underlined text.
+  markdownTokenizer: readByLexer("underline", "inline"),
+});
 const StockParagraph = stockNode("paragraph");
 const stockParagraphMarkdown = StockParagraph.config.renderMarkdown!;
 
 const MarkdownParagraph = StockParagraph.extend({
+  renderMarkdown: (node, helpers, context) => {
+    const lines = escapeBlockStarts(
+      stockParagraphMarkdown(node, helpers, context),
+    );
+    // Leading spaces would move it into the list above, or what follows out of its item.
+    return (context.previousNode?.type ?? "").endsWith("List") ||
+      (context.parentType ?? "").endsWith("Item")
+      ? lines.trimStart()
+      : lines;
+  },
+});
+
+const StockHeading = stockNode("heading");
+const stockHeadingMarkdown = StockHeading.config.renderMarkdown!;
+
+const MarkdownHeading = StockHeading.extend({
   renderMarkdown: (node, helpers, context) =>
-    escapeBlockStarts(stockParagraphMarkdown(node, helpers, context)),
+    headingLine(stockHeadingMarkdown(node, helpers, context)),
+});
+
+const StockBlockquote = stockNode("blockquote");
+const stockQuoteMarkdown = StockBlockquote.config.renderMarkdown!;
+
+const MarkdownBlockquote = StockBlockquote.extend({
+  renderMarkdown: (node, helpers, context) =>
+    lineBelowNested(context) + stockQuoteMarkdown(node, helpers, context),
 });
 
 // A cell has no form for a rule: a pasted one is left out, typed dashes stay text.
 const MarkdownHorizontalRule = stockNode("horizontalRule").extend({
+  // Dashes directly below the text of a list item would make it a heading.
+  renderMarkdown: (_node, _helpers, { parentType }) =>
+    parentType === "listItem" || parentType === "taskItem" ? "***" : "---",
   parseHTML: () => [
     {
       tag: "hr",
@@ -193,6 +235,8 @@ const MarkdownHorizontalRule = stockNode("horizontalRule").extend({
 });
 
 const MarkdownTable = Table.extend({
+  // The stock tokenizer loses a line directly below a table.
+  markdownTokenizer: readByLexer("table", "block"),
   renderMarkdown: (node, helpers) =>
     renderTableToMarkdown(node, {
       ...helpers,
@@ -219,13 +263,26 @@ const UnmergedTableHeader = TableHeader.extend({
   },
 });
 
+/** The schema has no HTML, and a browser would drop what it does not know: a block of it stays text. */
+const LiteralHtml = Extension.create({
+  name: "literalHtml",
+  markdownTokenName: "html",
+  parseMarkdown: ({ raw = "" }, helpers) => {
+    // Spaces at the end of a line would come back as a line break.
+    const lines = raw.split("\n").map((line) => line.trimEnd());
+    return helpers.createNode("paragraph", {}, [
+      helpers.createTextNode(lines.join("\n").trimEnd()),
+    ]);
+  },
+});
+
 // Cells emit `<br>` for hard breaks; the server has no DOMParser to read it back.
 const HtmlLineBreak = Extension.create({
   name: "htmlLineBreak",
   markdownTokenizer: {
     name: "htmlLineBreak",
     level: "inline",
-    start: (src) => src.indexOf("<br"),
+    start: () => -1,
     tokenize: (src) => {
       const match = /^<br\s*\/?>/i.exec(src);
       return match ? { type: "br", raw: match[0] } : undefined;
@@ -249,14 +306,20 @@ export function documentExtensions(
 ): AnyExtension[] {
   return [
     StarterKit.configure({
+      blockquote: false,
       code: false,
       codeBlock: false,
+      heading: false,
       horizontalRule: false,
       link: false,
       orderedList: false,
       paragraph: false,
+      underline: false,
     }),
+    MarkdownUnderline,
     MarkdownParagraph,
+    MarkdownHeading,
+    MarkdownBlockquote,
     MarkdownHorizontalRule,
     MarkdownOrderedList,
     MarkdownLink.configure({ HTMLAttributes: LINK_ATTRIBUTES }),
@@ -274,10 +337,11 @@ export function documentExtensions(
     UnmergedTableCell,
     UnmergedTableHeader,
     HtmlLineBreak,
+    LiteralHtml,
     overrides.image ?? MarkdownImage,
     ImageTagBlock,
     ImageTagInline,
-    TaskList,
+    MarkdownTaskList,
     TaskItem.configure({ nested: true }),
     Markdown,
     overrides.crossref ?? Crossref,

@@ -136,9 +136,9 @@ describe("insertGeneratedMarkdown", () => {
   });
 
   it.each([
-    ["A1B2", "$x$", "A$x$ 1B2\n"],
-    ["text", "**word,**", "t**word,** ext\n"],
-    ["text", "~~word,~~", "t~~word,~~ ext\n"],
+    ["A1B2", "$x$", "A$x$&#49;B2\n"],
+    ["text", "**word,**", "t<strong>word,</strong>ext\n"],
+    ["text", "~~word,~~", "t<del>word,</del>ext\n"],
   ])(
     "preserves inline formatting on save when inserting into %s",
     (body, snippet, expected) => {
@@ -155,10 +155,18 @@ describe("insertGeneratedMarkdown", () => {
     },
   );
 
-  it("keeps the bullet list intact when a block cannot survive Markdown serialization", () => {
+  it("inserts formatted text beside an address that is no link yet", () => {
+    const editor = editorWith("See more");
+    editor.view.dispatch(editor.state.tr.insertText("http://a.b or ", 5));
+    const bookmark = editor.state.selection.getBookmark();
+
+    expect(insertGeneratedMarkdown(editor, bookmark, "**Now:**")).toBe(true);
+    expect(editor.state.doc.textContent).toBe("Now:See http://a.b or more");
+  });
+
+  it("splits the text of a list item around a diagram", () => {
     const editor = editorWith("- List text");
     editor.commands.setTextSelection(5);
-    const before = editor.state.doc;
     const bookmark = editor.state.selection.getBookmark();
 
     expect(
@@ -167,20 +175,34 @@ describe("insertGeneratedMarkdown", () => {
         bookmark,
         "```mermaid\nflowchart LR\nA --> B\n```",
       ),
-    ).toBe(false);
-    expect(editor.state.doc).toBe(before);
+    ).toBe(true);
+    const item = editor.state.doc.firstChild!.firstChild!;
+    expect(item.children.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      "mermaid",
+      "paragraph",
+    ]);
+    const stored = parseDocumentBody(serializeDocumentBody(editor.getJSON()));
+    expect(editor.schema.nodeFromJSON(stored).eq(editor.state.doc)).toBe(true);
   });
 
   it("keeps paragraph text separate from an inserted ordered list", () => {
     const editor = editorWith("existing image");
     editor.commands.setTextSelection(9);
-    const before = editor.state.doc;
     const bookmark = editor.state.selection.getBookmark();
 
     expect(
       insertGeneratedMarkdown(editor, bookmark, "2. inserted\n3. list"),
-    ).toBe(false);
-    expect(editor.state.doc).toBe(before);
+    ).toBe(true);
+    const { content } = parseDocumentBody(
+      serializeDocumentBody(editor.getJSON()),
+    );
+    expect(content?.map((node) => node.type)).toEqual([
+      "paragraph",
+      "orderedList",
+      "paragraph",
+    ]);
+    expect(content?.[2]?.content).toEqual([{ type: "text", text: "image" }]);
   });
 
   it("keeps adjacent ordered lists from merging when saved", () => {

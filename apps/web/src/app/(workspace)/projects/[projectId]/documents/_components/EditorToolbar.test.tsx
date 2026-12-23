@@ -952,32 +952,50 @@ describe("EditorToolbar", () => {
       expect(button(label).props.disabled).toBe(false);
   });
 
-  it.each(["bulletList", "orderedList"])(
-    "declines insertion at an empty %s item that would change on save",
-    async (type) => {
-      const editor = realEditor([
-        {
-          type,
-          content: [{ type: "listItem", content: [{ type: "paragraph" }] }],
-        },
-      ]);
-      const before = editor.getJSON();
-      await act(() => {
-        tree = create(
-          <EditorToolbar
-            projectId="project"
-            editor={editor}
-            disabled={false}
-            crossReferenceOpen={false}
-            onCrossReferenceOpenChange={vi.fn()}
-            onViewSource={vi.fn()}
-          />,
-        );
-      });
-
-      await act(() =>
-        (button("Math plot").props as { onClick: () => void }).onClick(),
+  const emptyList = (type: string) => ({
+    type,
+    content: [{ type: "listItem", content: [{ type: "paragraph" }] }],
+  });
+  const insertPlot = async (editor: Editor) => {
+    await act(() => {
+      tree = create(
+        <EditorToolbar
+          projectId="project"
+          editor={editor}
+          disabled={false}
+          crossReferenceOpen={false}
+          onCrossReferenceOpenChange={vi.fn()}
+          onViewSource={vi.fn()}
+        />,
       );
+    });
+    await act(() =>
+      (button("Math plot").props as { onClick: () => void }).onClick(),
+    );
+  };
+
+  it.each(["bulletList", "orderedList"])(
+    "inserts a math plot at an empty %s item",
+    async (type) => {
+      const editor = realEditor([emptyList(type)]);
+      await insertPlot(editor);
+      const [list] = parseDocumentBody(
+        serializeDocumentBody(editor.getJSON()),
+      ).content!;
+      expect(list!.content![0]!.content!.map((node) => node.type)).toEqual([
+        "paragraph",
+        "mathPlot",
+      ]);
+      expect(toast.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["bulletList", "orderedList"])(
+    "declines insertion next to a second %s, as a save would join them",
+    async (type) => {
+      const editor = realEditor([emptyList(type), emptyList(type)]);
+      const before = editor.getJSON();
+      await insertPlot(editor);
       expect(editor.getJSON()).toEqual(before);
       expect(toast.error).toHaveBeenCalledWith(
         "Try inserting the math plot in a paragraph outside the list.",

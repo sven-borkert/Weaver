@@ -53,6 +53,7 @@
     "@weaver/git-store": "workspace:*",
     "cron-parser": "^5.10.0",
     "diff": "^9.0.0",
+    "entities": "^8.1.0",
     "jszip": "3.10.1",
     "lowlight": "^3.3.0",
     "marked": "^17.0.6",

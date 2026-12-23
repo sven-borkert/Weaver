@@ -1,4 +1,6 @@
-import type { JSONContent } from "@tiptap/core";
+import type { JSONContent, RenderContext } from "@tiptap/core";
+import { escapeEntities, REFERENCE } from "./entities";
+import { startsLetteredList } from "./listMarkers";
 
 export function longestBacktickRun(text: string): number {
   let longest = 0;
@@ -14,28 +16,33 @@ export function codeFence(source: string): string {
 
 // CommonMark link destination: bare when unambiguous, otherwise <bracketed>.
 export function linkDestination(url: string): string {
+  // A backslash counts for itself unless it stands before punctuation or at the end.
+  const target = escapeEntities(url.replace(/\\(?=[!-/:-@[-`{-~]|$)/g, "\\\\"));
   let depth = 0;
   let bare = url !== "" && !/[\s<>\x00-\x1f]/.test(url);
-  for (let index = 0; bare && index < url.length; index++) {
-    const char = url[index];
+  for (let index = 0; bare && index < target.length; index++) {
+    const char = target[index];
     if (char === "\\") index++;
     else if (char === "(") depth++;
     else if (char === ")" && --depth < 0) bare = false;
   }
-  return bare && depth === 0 ? url : `<${url.replace(/[\\<>]/g, "\\$&")}>`;
+  return bare && depth === 0
+    ? target
+    : `<${escapeEntities(url.replace(/[\\<>]/g, "\\$&"))}>`;
 }
 
 export function quotedTitle(title: string): string {
-  return ` "${title.replace(/[\\"]/g, "\\$&")}"`;
+  return ` "${escapeEntities(title.replace(/[\\"]/g, "\\$&"))}"`;
 }
 
-export function altText(alt: string): string {
-  return alt.replace(/[\\[\]]/g, "\\$&");
+/** `text` for the square brackets of a link or picture. */
+export function labelText(text: string): string {
+  return escapeEntities(text.replace(/[\\[\]]/g, "\\$&"));
 }
 
 type CodeAttrs = { fence: number; pad: boolean; segment?: number };
 
-const isCodeText = (node: JSONContent): boolean =>
+export const isCodeText = (node: JSONContent): boolean =>
   node.type === "text" &&
   (node.marks ?? []).some((mark) => mark.type === "code");
 
@@ -57,6 +64,93 @@ function withoutCode(node: JSONContent): JSONContent {
   const { marks = [], ...rest } = node;
   const kept = marks.filter((mark) => mark.type !== "code");
   return kept.length ? { ...rest, marks: kept } : rest;
+}
+
+/** `content` without the marks named `type` on the white space at the ends of each run of text that has them. */
+function trimMark(content: JSONContent[], type: string): JSONContent[] {
+  const markOf = (node: JSONContent | undefined): string | undefined => {
+    if (node?.type !== "text") return undefined;
+    const mark = node.marks?.find((mark) => mark.type === type);
+    return mark && JSON.stringify(mark);
+  };
+  const trimmed: JSONContent[] = [];
+  for (let start = 0; start < content.length;) {
+    const mark = markOf(content[start]);
+    let end = start + 1;
+    while (mark && markOf(content[end]) === mark) end++;
+    if (!mark) trimmed.push(content[start]!);
+    else trimmed.push(...trimRun(content.slice(start, end), type));
+    start = end;
+  }
+  return trimmed;
+}
+
+function trimRun(run: JSONContent[], type: string): JSONContent[] {
+  const plain = (node: JSONContent, text: string): JSONContent => {
+    const marks = node.marks!.filter((mark) => mark.type !== type);
+    const { marks: _marks, ...rest } = node;
+    return { ...rest, ...(marks.length > 0 ? { marks } : {}), text };
+  };
+  let first = 0;
+  let last = run.length - 1;
+  while (first <= last && isBlank(run[first]!)) first++;
+  while (last > first && isBlank(run[last]!)) last--;
+  return run.flatMap((node, index) => {
+    const { text = "" } = node;
+    if (index < first || index > last) return [plain(node, text)];
+    const from = index === first ? text.length - text.trimStart().length : 0;
+    const to = index === last ? text.trimEnd().length : text.length;
+    return [
+      ...(from > 0 ? [plain(node, text.slice(0, from))] : []),
+      { ...node, text: text.slice(from, to) },
+      ...(to < text.length ? [plain(node, text.slice(to))] : []),
+    ];
+  });
+}
+
+const isBlank = ({ type, text }: JSONContent): boolean =>
+  type === "hardBreak" || (type === "text" && !text?.trim());
+
+/** Whether a blank line is written above `block` in a list item. */
+const isSetApart = ({ type, attrs }: JSONContent): boolean =>
+  type === "paragraph" ||
+  type === "table" ||
+  (type === "image" && attrs?.width != null);
+
+/** `node` with a sign in each blank paragraph that a list item starts with above
+ *  a blank line, which would end the item otherwise. */
+export function withItemStarts(node: JSONContent): JSONContent {
+  if (!node.content) return node;
+  const content = node.content.map(withItemStarts);
+  const [first, second] = content;
+  if (
+    /^(?:list|task)Item$/.test(node.type ?? "") &&
+    first?.type === "paragraph" &&
+    (first.content ?? []).every(isBlank) &&
+    second &&
+    isSetApart(second)
+  )
+    content[0] = { ...first, content: [{ type: "text", text: "\u00a0" }] };
+  return { ...node, content };
+}
+
+/** `node` without marks where Markdown cannot write them: on line breaks and on
+ *  white space beside anything that does not have the same mark. */
+export function withPlainEdges(node: JSONContent): JSONContent {
+  if (!node.content) return node;
+  let content = node.content.map((child): JSONContent => {
+    if (child.type !== "hardBreak" || !child.marks)
+      return withPlainEdges(child);
+    const { marks: _marks, ...rest } = child;
+    return rest;
+  });
+  const types = new Set<string>();
+  for (const { marks = [] } of content)
+    for (const { type } of marks) types.add(type);
+  // Where code ends depends on the other marks; see `withInlineCodeFences`.
+  types.delete("code");
+  for (const type of types) content = trimMark(content, type);
+  return { ...node, content };
 }
 
 // Mark renderers never see their text, so the fence travels on transient attrs.
@@ -82,7 +176,6 @@ export function withInlineCodeFences(node: JSONContent): JSONContent {
       .map((child) => child.text ?? "")
       .join("");
     const run = longestBacktickRun(text);
-    // The serializer hoists edge whitespace out of the span before fencing it.
     const inner = text.trim();
     const pad = inner.startsWith("`") || inner.endsWith("`");
     if (inner === "") {
@@ -105,7 +198,7 @@ export function withInlineCodeFences(node: JSONContent): JSONContent {
     segment++;
     start = end;
   }
-  return { ...node, content };
+  return { ...node, content: trimMark(content, "code") };
 }
 
 // GFM splits table rows on unescaped pipes; the parser restores `\|` in cells.
@@ -129,13 +222,26 @@ function escapeLineStart(line: string, continuation: boolean): string {
     return value.replace(/^( {0,3})-/, "$1\\-");
   if (/^ {0,3}[-+](?:\s|$)/.test(value))
     return value.replace(/^( {0,3})([-+])/, "$1\\$2");
-  if (/^ {0,3}\d{1,9}[.)](?:\s|$)/.test(value))
-    return value.replace(/^( {0,3}\d{1,9})([.)])/, "$1\\$2");
-  // A `=` line after a hard break would underline a setext heading.
-  if (continuation && /^ {0,3}=+[ \t]*$/.test(value))
-    return value.replace(/^( {0,3})=/, "$1\\=");
+  if (/^ {0,3}\d{1,9}[.)](?:\s|$)/.test(value) || startsLetteredList(value))
+    return value.replace(/[.)]/, "\\$&");
+  // Below another line, `=` or `-` would make it a heading and `-|-` the head of a table.
+  if (
+    continuation &&
+    /^ {0,3}(?:=+[ \t]*|(?=[^-]*-)[|:-][-|: \t]*)$/.test(value)
+  )
+    return value.replace(/[=|:-]/, "\\$&");
   if (/^ {0,3}>/.test(value)) return value.replace(/^( {0,3})>/, "$1\\>");
+  // Two of them would start a formula block that ends lines below.
+  if (/^ {0,3}\$\$/.test(value)) return value.replace("$", () => "\\$");
   return value;
+}
+
+/** `rendered` in the one line a heading has; number signs at its end would not count as text. */
+export function headingLine(rendered: string): string {
+  return rendered
+    .replace(/ {2}\n/g, "<br>")
+    .replace(/\n/g, " ")
+    .replace(/(\s)(#+\s*)$/, "$1\\$2");
 }
 
 // The manager entity-encodes `<`/`>`; keep them literal unless `<` could open a tag or autolink.
@@ -148,13 +254,12 @@ export function literalAngleBrackets(encoded: string): string {
   );
 }
 
+const LITERAL_AMPERSAND_RE = new RegExp(`&amp;(?!${REFERENCE})`, "g");
+
 // The manager entity-encodes every `&`; only one that would start an entity
 // reference (`&name;`, `&#123;`, `&#x1F;`) needs it, so keep the rest literal.
 export function literalAmpersands(encoded: string): string {
-  return encoded.replace(
-    /&amp;(?![A-Za-z][A-Za-z0-9]{0,31};|#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};)/g,
-    "&",
-  );
+  return encoded.replace(LITERAL_AMPERSAND_RE, "&");
 }
 
 // Weaver reads a footnote as text; escaping it would break it for other Markdown readers.
@@ -165,12 +270,39 @@ export function literalFootnotes(encoded: string): string {
   );
 }
 
+/** `line` with the no-break spaces at its edges written out; readers drop them like plain ones. */
+function keepEdgeSpaces(line: string): string {
+  if (!line.includes("\u00a0")) return line;
+  const start = line.length - line.trimStart().length;
+  const end = Math.max(start, line.trimEnd().length);
+  const written = (space: string) => space.replaceAll("\u00a0", "&nbsp;");
+  return (
+    written(line.slice(0, start)) +
+    line.slice(start, end) +
+    written(line.slice(end))
+  );
+}
+
+const isBlankLine = (line: string | undefined) => /^[ \t]*$/.test(line ?? "");
+
 // Rendered paragraph text whose line start would open a block construct on re-parse.
 export function escapeBlockStarts(rendered: string): string {
-  return rendered
-    .split("\n")
-    .map((line, index) => escapeLineStart(line, index > 0))
-    .join("\n");
+  const lines = rendered.split("\n");
+  let last = lines.length - 1;
+  while (last > 0 && isBlankLine(lines[last])) last--;
+  return lines
+    .map((line, index) => {
+      const isBlank = isBlankLine(line);
+      const text = isBlank
+        ? line
+        : escapeLineStart(keepEdgeSpaces(line), index > 0);
+      if (index === lines.length - 1) return text;
+      // A blank line would end the paragraph, so line breaks in a row are tags.
+      return index < last && (isBlank || isBlankLine(lines[index + 1]))
+        ? `${text.trimEnd()}<br>`
+        : `${text}\n`;
+    })
+    .join("");
 }
 
 // A line break here would reach the cell as `<br>` in the middle of the picture's Markdown.
@@ -215,3 +347,13 @@ export function flattenTableCells(
     content: node.content.map((child) => flattenTableCells(child, isInline)),
   };
 }
+
+/** The blank line that keeps a block in a list item out of the list or quote right above it. */
+export const lineBelowNested = ({
+  parentType,
+  previousNode,
+}: RenderContext): string =>
+  /^(?:list|task)Item$/.test(parentType ?? "") &&
+  /^(?:\w+List|blockquote|callout)$/.test(previousNode?.type ?? "")
+    ? "\n"
+    : "";

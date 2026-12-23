@@ -1,0 +1,117 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vitest";
+import { readBullets } from "./listItems";
+import {
+  parseDocumentBody,
+  serializeDocumentBody,
+  validateDocumentContent,
+} from "./markdown";
+import { SourceLines } from "./sourceLines";
+
+/** The blocks of a document in short: `bulletList(listItem(paragraph("a")))`. */
+const outline = (node: JSONContent): string =>
+  node.type === "text"
+    ? JSON.stringify(node.text)
+    : `${node.type}(${(node.content ?? []).map(outline).join(" ")})`;
+const read = (markdown: string): string[] => {
+  const document = parseDocumentBody(markdown);
+  validateDocumentContent(document);
+  return (document.content ?? []).map(outline);
+};
+const p = (text: string) => `paragraph("${text}")`;
+
+describe("the items of a list", () => {
+  it.each([
+    ["- a\n\nb", ["- a\n\n"], ["a"]],
+    ["- a\n- b\n* c", ["- a\n", "- b\n"], ["a", "b"]],
+    ["- a\n- [ ] b", ["- a\n"], ["a"]],
+    ["-\n  a", ["-\n  a\n"], ["\na"]],
+    ["-\n\n  a", ["-\n\n"], [""]],
+    ["- a\nb\n# c", ["- a\nb\n"], ["a\nb"]],
+    ["- a\n\t- b\n\t\tc", ["- a\n\t- b\n\t\tc\n"], ["a\n  - b\n  \tc"]],
+    ["-     a", ["-     a\n"], ["    a"]],
+    ["- - -", [], []],
+  ])("are found in %j", (source, raws, texts) => {
+    const items = readBullets(new SourceLines(source));
+    expect(items.map(({ raw }) => raw)).toEqual(raws);
+    expect(items.map(({ text }) => text)).toEqual(texts);
+  });
+
+  it("are read one by one from a text of any length", () => {
+    const lines = new SourceLines("- a\nb".concat("\n".repeat(1_000_000)));
+    const started = performance.now();
+    for (let at = 0; at < 1_000; at++) lines.at(at);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+});
+
+describe("numbered items and tasks", () => {
+  it.each([
+    [
+      "indented less than the item above",
+      "  1. a\n  2. b\n 3. c\n4. d\n",
+      [
+        `orderedList(listItem(${p("a")}) listItem(${p("b")}) listItem(${p("c")}) listItem(${p("d")}))`,
+      ],
+    ],
+    [
+      "with blank lines between them",
+      "- [ ] a\n\n- [x] b\n",
+      [`taskList(taskItem(${p("a")}) taskItem(${p("b")}))`],
+    ],
+    [
+      "with text over several lines",
+      "- [ ] a\n  b\nc\n- [ ] d\n",
+      [`taskList(taskItem(${p("a\\nb\\nc")}) taskItem(${p("d")}))`],
+    ],
+    [
+      "in each other",
+      "1. a\n   - [ ] b\n     - c\n       1. d\n2. e\n",
+      [
+        `orderedList(listItem(${p("a")} taskList(taskItem(${p("b")} bulletList(listItem(${p("c")} orderedList(listItem(${p("d")}))))))) listItem(${p("e")}))`,
+      ],
+    ],
+    [
+      "next to bullets",
+      "- a\n- [ ] b\n- c\n",
+      [
+        `bulletList(listItem(${p("a")}))`,
+        `taskList(taskItem(${p("b")}))`,
+        `bulletList(listItem(${p("c")}))`,
+      ],
+    ],
+    [
+      "above a line of another block",
+      "- [ ] a\n# b\n",
+      [`taskList(taskItem(${p("a")}))`, `heading("b")`],
+    ],
+  ])("are read %s", (_name, markdown, blocks) => {
+    expect(read(markdown)).toEqual(blocks);
+  });
+});
+
+describe("text in a list item", () => {
+  it("keeps its marks below another block", () => {
+    const [list] = parseDocumentBody("- a\n  # b\n  *c*\n").content!;
+    expect(list!.content![0]!.content!.at(-1)).toEqual({
+      type: "paragraph",
+      content: [{ type: "text", marks: [{ type: "italic" }], text: "c" }],
+    });
+  });
+
+  it("comes back whole however long it is", () => {
+    const lines = Array.from({ length: 3_000 }, (_, index) => `line ${index}`);
+    lines[1_000] = `**${lines[1_000]}`;
+    lines[2_000] = `${lines[2_000]}**`;
+    const document = parseDocumentBody(`- ${lines.join("\n  ")}\n- end\n`);
+    const [first] = document.content![0]!.content!;
+    const [start, bold, end] = first!.content![0]!.content!;
+    expect(start!.text).toMatch(/^line 0\nline 1\n[^]*line 999\n$/);
+    expect(bold!.marks).toEqual([{ type: "bold" }]);
+    expect(bold!.text).toMatch(/^line 1000\n[^]*line 2000$/);
+    expect(end!.text).toMatch(/^\nline 2001\n[^]*line 2999$/);
+    expect(parseDocumentBody(serializeDocumentBody(document))).toEqual(
+      document,
+    );
+  });
+});

@@ -71,10 +71,7 @@ function trimTextblockEdges(node: Node): Node {
   return node.copy(Fragment.fromArray(node.children.map(trimTextblockEdges)));
 }
 
-function survivesMarkdownSave(
-  schema: Schema,
-  content: Node | Fragment,
-): boolean {
+function survivesMarkdownSave(schema: Schema, content: Fragment): boolean {
   const expected = schema.topNodeType.create(null, content);
   const saved = serializeDocumentBody(expected.toJSON() as JSONContent);
   const actual = schema.nodeFromJSON(parseDocumentBody(saved));
@@ -103,42 +100,9 @@ function insertInline(
   $cursor: ResolvedPos,
   content: Fragment,
 ) {
-  const left = $cursor.nodeBefore;
-  const right = $cursor.nodeAfter;
-  const formattedBoundary = [
-    left,
-    content.firstChild,
-    content.lastChild,
-    right,
-  ].some((node) => node && (!node.isText || node.marks.length > 0));
-  const space = Fragment.from(state.schema.text(" "));
-  const prefixes =
-    formattedBoundary && left && !/\s$/.test(left.text ?? "")
-      ? [Fragment.empty, space]
-      : [Fragment.empty];
-  const suffixes =
-    formattedBoundary && right && !/^\s/.test(right.text ?? "")
-      ? [Fragment.empty, space]
-      : [Fragment.empty];
-
-  // Markdown delimiters can require padding when they touch existing text.
-  for (const prefix of prefixes) {
-    for (const suffix of suffixes) {
-      const tr = state.tr;
-      const end = insertExact(
-        tr,
-        prefix.append(content).append(suffix),
-        $cursor.pos,
-      );
-      if (
-        end !== null &&
-        (!formattedBoundary ||
-          survivesMarkdownSave(state.schema, tr.doc.resolve(end).parent))
-      )
-        return { end, tr };
-    }
-  }
-  return null;
+  const tr = state.tr;
+  const end = insertExact(tr, content, $cursor.pos);
+  return end === null ? null : { tr, end };
 }
 
 function insertBlocks(

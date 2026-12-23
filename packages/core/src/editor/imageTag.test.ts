@@ -615,7 +615,7 @@ describe("image tags in list items", () => {
     ]);
     expect(
       settled(`- [ ] ${tag}\n  more\n`).content![0]!.content![0]!.content,
-    ).toEqual([para(tag), para("more")]);
+    ).toEqual([para(`${tag}\nmore`)]);
   });
 
   it("reads a tag that is a list item's whole second paragraph", () => {

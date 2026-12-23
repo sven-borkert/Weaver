@@ -153,6 +153,18 @@ describe("link definitions", () => {
     expect(links(markdown)[0]).toEqual(["2", `${target}/2`]);
   });
 
+  it("stay fast in large numbers", () => {
+    const definitions = Array.from(
+      { length: 5_000 },
+      (_, index) => `[s${index}]: https://example.com/${index}`,
+    );
+    const used = definitions.map((_, index) => `See [s${index}].`);
+    const started = performance.now();
+    expect(lines(definitions.join("\n\n"))).toHaveLength(5_000);
+    expect(links([...used, ...definitions].join("\n\n"))).toHaveLength(5_000);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   it("report the same blocks as the parser reads", () => {
     const types = (markdown: string) =>
       markdownBlocks(markdown).map(({ type }) => type);

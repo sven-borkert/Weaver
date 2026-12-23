@@ -944,11 +944,12 @@ table, knowledge, role, AI, and service code lives in
 
 The shared [document extensions](../packages/core/src/editor/extensions.ts)
 allow inline code to coexist with emphasis and links, preserving valid Markdown
-through import acceptance, validation, and editor round trips, and parse numbered
-lists through Weaver's own [ordered-list tokenizer](../packages/core/src/editor/orderedList.ts),
-whose content indent counts the marker separator. The parser runs on Weaver's own
-[lexer](../packages/core/src/editor/markdownLexer.ts), which hides a link definition only
-when the text links to it.
+through import acceptance, validation, and editor round trips. The parser runs on
+Weaver's own [lexer](../packages/core/src/editor/markdownLexer.ts), which reads any text
+in time proportional to its length, keeps HTML as text and hides a link definition only
+when the text links to it. [Lists](../packages/core/src/editor/listItems.ts) are read
+line by line, and [marks](../packages/core/src/editor/markSigns.ts) are written as tags
+where signs such as `**` would count as text.
 
 Documents and Tables both list their folder's contents through the shared
 [`ContentExplorerScreen`](../apps/web/src/components/explorer/ContentExplorerScreen.tsx)

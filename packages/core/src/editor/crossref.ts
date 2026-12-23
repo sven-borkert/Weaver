@@ -1,4 +1,6 @@
 import { mergeAttributes, Node } from "@tiptap/core";
+import { unescapeText } from "./entities";
+import { labelText } from "./markdownEscapes";
 
 export const CROSSREF_URI_PREFIXES = {
   document: "weaver://document/",
@@ -11,14 +13,6 @@ const UUID_RE = new RegExp(`^${UUID}$`);
 const CROSSREF_MD_RE = new RegExp(
   `^\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(weaver://(document|table)/(${UUID})\\)`,
 );
-
-function escapeLabel(label: string): string {
-  return label.replace(/\\/g, "\\\\").replace(/[[\]]/g, "\\$&");
-}
-
-function unescapeLabel(label: string): string {
-  return label.replace(/\\([\\[\]])/g, "$1");
-}
 
 function getTargetId(node: { attrs?: Record<string, unknown> }): string {
   const targetId = node.attrs?.targetId;
@@ -59,7 +53,7 @@ export const Crossref = Node.create({
   markdownTokenizer: {
     name: "crossref",
     level: "inline",
-    start: (src) => src.indexOf("["),
+    start: () => -1,
     tokenize: (src) => {
       const match = CROSSREF_MD_RE.exec(src);
       if (!match) return undefined;
@@ -79,7 +73,7 @@ export const Crossref = Node.create({
     attrs: {
       targetType: token.targetType === "table" ? "table" : "document",
       targetId: token.targetId as string,
-      label: unescapeLabel(token.label as string) || null,
+      label: unescapeText(token.label as string) || null,
     },
   }),
 
@@ -87,6 +81,6 @@ export const Crossref = Node.create({
     const label = (node.attrs?.label as string | null) ?? "Untitled";
     const targetType =
       node.attrs?.targetType === "table" ? "table" : "document";
-    return `[${escapeLabel(label)}](${CROSSREF_URI_PREFIXES[targetType]}${getTargetId(node)})`;
+    return `[${labelText(label)}](${CROSSREF_URI_PREFIXES[targetType]}${getTargetId(node)})`;
   },
 });

@@ -24,7 +24,7 @@ describe("lines directly under an image tag, without a blank line", () => {
       "a table",
       "| a |\n| --- |\n| 1 |",
       "| a |\n| --- |\n| 1 |",
-      "| a |\n| --- |\n| 1 |",
+      "| a |\n\\| --- |\n| 1 |",
     ],
   ])(
     "reads %s as paragraph text, like the HTML block the tag line used to be",
