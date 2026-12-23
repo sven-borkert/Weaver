@@ -14,6 +14,7 @@ import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import { Skeleton } from "~/components/ui/skeleton";
 import { dataUnlessAccessError } from "~/lib/query-presentation";
+import { useUnsavedChangesGuard } from "~/lib/use-unsaved-changes-guard";
 import { api } from "~/trpc/react";
 
 function localDateParts(now: Date) {
@@ -92,6 +93,7 @@ function LogCompose({
 }) {
   const utils = api.useUtils();
   const [text, setText] = useState("");
+  useUnsavedChangesGuard(normalizeLogText(text).length > 0);
   const [last, setLast] = useState<{
     documentId: string;
     title: string;

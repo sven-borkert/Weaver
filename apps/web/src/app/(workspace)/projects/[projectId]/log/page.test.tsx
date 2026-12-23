@@ -18,6 +18,10 @@ const mocked = vi.hoisted(() => ({
   conflict: false,
   pending: false,
   mutate: vi.fn(),
+  guard: vi.fn(),
+}));
+vi.mock("~/lib/use-unsaved-changes-guard", () => ({
+  useUnsavedChangesGuard: mocked.guard,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -156,6 +160,18 @@ describe("ProjectLogPage", () => {
     afterEach(async () => {
       await act(async () => renderer.unmount());
       vi.unstubAllGlobals();
+    });
+
+    it("guards typed text until it is sent", async () => {
+      expect(mocked.guard).toHaveBeenLastCalledWith(true);
+      await submit();
+      expect(mocked.guard).toHaveBeenLastCalledWith(false);
+    });
+
+    it("keeps guarding the text when it could not be sent", async () => {
+      mocked.conflict = true;
+      await submit();
+      expect(mocked.guard).toHaveBeenLastCalledWith(true);
     });
 
     it("keeps the field focusable but read-only while the entry is saved", async () => {

@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { applyTrpcErrorToForm } from "~/lib/trpcErrors";
+import { useUnsavedChangesGuard } from "~/lib/use-unsaved-changes-guard";
 import { api } from "~/trpc/react";
 import { FolderPicker } from "../../documents/_components/FolderPicker";
 import { TableFolderPicker } from "../../tables/_components/TableFolderPicker";
@@ -200,6 +201,9 @@ function ReviewForm({
   });
   const { register, handleSubmit, control, setError, reset, formState } = form;
   const hasLocalEdits = Object.keys(formState.dirtyFields).length > 0;
+  useUnsavedChangesGuard(hasLocalEdits);
+  // A decided import has nothing left to save; this lifts the guard before leaving.
+  const discardEdits = () => reset(form.getValues());
   const newerDraft =
     file.draft && draft && file.draft.revision > draft.revision
       ? file.draft
@@ -251,6 +255,7 @@ function ReviewForm({
   });
   const accept = api.ingestion.accept.useMutation({
     onSuccess: async (result) => {
+      discardEdits();
       toast.success(
         result.targetKind === "document"
           ? "Document created from the import"
@@ -272,6 +277,7 @@ function ReviewForm({
   });
   const reject = api.ingestion.reject.useMutation({
     onSuccess: async () => {
+      discardEdits();
       toast.success("Import rejected");
       setRejectOpen(false);
       await invalidate();

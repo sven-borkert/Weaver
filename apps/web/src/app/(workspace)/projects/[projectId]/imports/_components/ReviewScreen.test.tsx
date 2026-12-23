@@ -15,6 +15,14 @@ const mutations = vi.hoisted(() => ({
   update: vi.fn(),
   accept: vi.fn(),
   toastError: vi.fn(),
+  acceptSuccess: undefined as ((result: unknown) => Promise<void>) | undefined,
+  rejectSuccess: undefined as (() => Promise<void>) | undefined,
+  invalidate: vi.fn<() => Promise<void> | undefined>(),
+  push: vi.fn(),
+  guard: vi.fn(),
+}));
+vi.mock("~/lib/use-unsaved-changes-guard", () => ({
+  useUnsavedChangesGuard: mutations.guard,
 }));
 vi.mock("sonner", () => ({
   toast: { error: mutations.toastError, success: vi.fn() },
@@ -54,18 +62,27 @@ vi.mock("~/trpc/react", () => ({
         },
       },
       accept: {
-        useMutation: (options: { onError: (error: MutationError) => void }) => {
+        useMutation: (options: {
+          onError: (error: MutationError) => void;
+          onSuccess: (result: unknown) => Promise<void>;
+        }) => {
           mutations.acceptError = options.onError;
+          mutations.acceptSuccess = options.onSuccess;
           return { isPending: false, mutate: mutations.accept };
         },
       },
-      reject: { useMutation: () => ({ isPending: false, mutate: vi.fn() }) },
+      reject: {
+        useMutation: (options: { onSuccess: () => Promise<void> }) => {
+          mutations.rejectSuccess = options.onSuccess;
+          return { isPending: false, mutate: vi.fn() };
+        },
+      },
     },
     folder: { tree: { useQuery: () => mocked.documentFolders } },
     tableFolder: { tree: { useQuery: () => mocked.tableFolders } },
     useUtils: () => ({
       ingestion: {
-        getFile: { invalidate: vi.fn() },
+        getFile: { invalidate: mutations.invalidate },
         getBatch: { invalidate: vi.fn() },
         listBatches: { invalidate: vi.fn() },
       },
@@ -85,7 +102,9 @@ vi.mock("next/link", () => ({
     children: React.ReactNode;
   }) => <a href={href}>{children}</a>,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mutations.push }),
+}));
 vi.mock("../../documents/_components/FolderPicker", () => ({
   FolderPicker: ({
     value,
@@ -332,6 +351,59 @@ describe("ReviewScreen", () => {
       }),
     );
   });
+  it("guards edits of the draft until they are saved", async () => {
+    await mountReview();
+    expect(mutations.guard).toHaveBeenLastCalledWith(false);
+    await editTitle("Saved title");
+    expect(mutations.guard).toHaveBeenLastCalledWith(true);
+    await submitSave();
+    await act(async () =>
+      mutations.updateSuccess!({
+        ...readyDocument,
+        draft: {
+          ...readyDocument.draft!,
+          revision: 1,
+          proposedTitle: "Saved title",
+          proposedFolderPath: "",
+        },
+      }),
+    );
+    expect(mutations.guard).toHaveBeenLastCalledWith(false);
+  });
+
+  it.each([
+    [
+      "accepting",
+      () =>
+        mutations.acceptSuccess!({
+          targetKind: "document",
+          resourceId: "doc-1",
+        }),
+    ],
+    ["rejecting", () => mutations.rejectSuccess!()],
+  ])("lifts the guard before leaving after %s", async (_name, succeed) => {
+    mutations.push.mockClear();
+    await mountReview();
+    await editTitle("Never saved");
+    let refreshed!: () => void;
+    mutations.invalidate.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        refreshed = resolve;
+      }),
+    );
+    let done!: Promise<void>;
+    await act(async () => {
+      done = succeed();
+    });
+    expect(mutations.guard).toHaveBeenLastCalledWith(false);
+    expect(mutations.push).not.toHaveBeenCalled();
+    await act(async () => {
+      refreshed();
+      await done;
+    });
+    expect(mutations.push).toHaveBeenCalledOnce();
+  });
+
   it.each(["markdown", "rows", "draft", "unknown", "columns", undefined])(
     "shows non-rendered %s mutation errors visibly",
     (field) => {
