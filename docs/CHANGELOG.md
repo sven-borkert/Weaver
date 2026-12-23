@@ -25,6 +25,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 - Image builds still stop on every production advisory. An advisory that does not affect Weaver can now be excepted with a reason and an end date in `scripts/audit-exceptions.json`.
 - AI correction of Log entries only fixes spelling and grammar. If a correction changes anything else, the entry is saved as typed.
+- You can run two ZIP downloads at a time, and all users together eight. Weaver says so when a download cannot start.
 
 ### Fixed
 
@@ -55,6 +56,10 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Reverting a wiki run that ended early also reverts the pages written just before it stopped.
 - One failing scheduled task run no longer keeps other runs shown as running. A result that cannot be verified is marked as failed.
 - Audit entries of admin tools with a date filter keep the project and the argument names.
+- Downloading a folder as ZIP no longer fails when it holds a file pulled from Git with a colon, backslash or control character in its name. Such names get a dash in the ZIP. `unzip` on macOS and Linux shows names with umlauts correctly.
+- Large documents and images kept out of Git no longer all load into memory for a ZIP download.
+- Setting reviewers for a folder, or marking it reviewed, ends the review exemption of the wiki pages in it.
+- Importing several hundred folders into a folder kept out of Git works.
 
 ## [0.1.256] - 2026-12-16
 

@@ -8,6 +8,10 @@ const deflate = promisify(deflateRaw);
 /** Without ZIP64 the end record counts no further. */
 const MAX_ENTRIES = 0xffff;
 const UTF8_NAMES = 0x0800;
+/** unzip converts the names of entries that were made on MS-DOS. */
+const MADE_ON_UNIX = 3 << 8;
+const FILE_MODE = 0o100644;
+const DIRECTORY_MODE = 0o40755;
 
 function safeArchivePath(path: string): string {
   if (
@@ -54,7 +58,7 @@ function record(
   let at = 4;
   const u16 = (value: number) => (at = header.writeUInt16LE(value, at));
   const u32 = (value: number) => (at = header.writeUInt32LE(value, at));
-  if (central) u16(20);
+  if (central) u16(MADE_ON_UNIX | 20);
   u16(20);
   u16(UTF8_NAMES);
   u16(entry.method);
@@ -69,7 +73,8 @@ function record(
     u16(0);
     u16(0);
     u16(0);
-    u32(entry.directory ? 0x10 : 0);
+    u16(entry.directory ? 0x10 : 0);
+    u16(entry.directory ? DIRECTORY_MODE : FILE_MODE);
     u32(entry.offset);
   }
   return Buffer.concat([header, entry.name]);

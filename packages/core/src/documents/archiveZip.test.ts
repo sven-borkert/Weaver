@@ -184,6 +184,37 @@ describe("createArchiveStream", () => {
     );
   });
 
+  it("marks every entry as made on Unix, so that unzip keeps its UTF-8 name", async () => {
+    const bytes = await collect(
+      createArchiveStream({
+        plan: PLAN,
+        date: new Date("2026-09-01T10:00:00Z"),
+        readBlob: (file) => Promise.resolve(CONTENT[file.sha]!),
+      }),
+    );
+
+    const entries: { name: string; system: number; mode: string }[] = [];
+    let at = bytes.readUInt32LE(bytes.length - 6);
+    while (bytes.readUInt32LE(at) === 0x02014b50) {
+      const length = bytes.readUInt16LE(at + 28);
+      entries.push({
+        name: bytes.toString("utf8", at + 46, at + 46 + length),
+        system: bytes.readUInt8(at + 5),
+        mode: bytes.readUInt16LE(at + 40).toString(8),
+      });
+      at += 46 + length;
+    }
+
+    expect(entries).toEqual([
+      { name: "archive/", system: 3, mode: "40755" },
+      { name: "deep/", system: 3, mode: "40755" },
+      { name: "deep/idea.md", system: 3, mode: "100644" },
+      { name: "plan.assets/", system: 3, mode: "40755" },
+      { name: "plan.assets/chart.png", system: 3, mode: "100644" },
+      { name: "plan.md", system: 3, mode: "100644" },
+    ]);
+  });
+
   it("fails the stream when a blob cannot be read", async () => {
     const stream = createArchiveStream({
       rootName: "notes",

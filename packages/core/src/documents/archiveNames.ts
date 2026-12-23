@@ -78,12 +78,18 @@ function folderNames(children: Children): Map<string, string> {
     (a, b) => rank(a.name) - rank(b.name) || (a.name < b.name ? -1 : 1),
   );
   const taken = new Set<string>();
+  // The number to try next: thousands of names can come down to one.
+  const next = new Map<string, number>();
   const names = new Map<string, string>();
   for (const unit of units) {
     if (paired.has(unit.name)) continue;
-    for (let n = 1; !names.has(unit.name); n++) {
-      const stem = `${portableName(unit.stem)}${n === 1 ? "" : `-${n}`}`;
-      const wanted = [`${stem}${portableName(unit.extension)}`];
+    const base = portableName(unit.stem);
+    const extension = portableName(unit.extension);
+    const key = `${base}/${extension}/${unit.assets ? 1 : 0}`.toLowerCase();
+    for (let n = next.get(key) ?? 1; !names.has(unit.name); n++) {
+      next.set(key, n + 1);
+      const stem = `${base}${n === 1 ? "" : `-${n}`}`;
+      const wanted = [`${stem}${extension}`];
       if (unit.assets) wanted.push(`${stem}${ASSETS_SUFFIX}`);
       if (wanted.some((name) => taken.has(name.toLowerCase()))) continue;
       for (const name of wanted) taken.add(name.toLowerCase());
@@ -110,7 +116,7 @@ function portablePaths(plan: ArchivePlan): Map<string, string> {
 
 /** Link destinations of Markdown links, reference definitions and image tags. */
 const DESTINATION_RE =
-  /(\]\(\s*|^ {0,3}\[[^\]\n]+\]:[ \t]*|<img\b[^>\n]*?[ \t]src=")(<[^<>\n]*>|(?<=src=")[^"\n]*|(?:[^\s()<>"]|\([^\s()]*\))+)/gm;
+  /(\]\(\s*|^ {0,3}\[[^\]\n]+\]:[ \t]*|<img\b[^<>\n]*?[ \t]src=")(<[^<>\n]*>|(?<=src=")[^"\n]*|(?:[^\s()<>"]|\([^\s()]*\))+)/gm;
 
 function decodeSegment(segment: string): string {
   try {

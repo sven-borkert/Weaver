@@ -92,4 +92,33 @@ describe("portableArchivePlan", () => {
       ].join("\n"),
     );
   });
+
+  it("numbers ten thousand colliding names in linear time", () => {
+    const refused = [
+      ":",
+      "\\",
+      ..."\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008",
+    ];
+    const names = Array.from({ length: 10_000 }, (_, index) =>
+      [...String(index).padStart(4, "0")]
+        .map((digit) => refused[Number(digit)])
+        .join(""),
+    );
+    const started = performance.now();
+    const [files] = renamed(names.map((name) => `${name}.md`));
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(new Set(files).size).toBe(10_000);
+    expect(files).toContain("-----10000.md");
+  });
+
+  it("reads a line of unfinished image tags in linear time", async () => {
+    const source = "<img ".repeat(100_000);
+    const result = portableArchivePlan(
+      plan(["a:b.md", "a:b.assets/p:q.png"]),
+      () => Promise.resolve(Buffer.from(source)),
+    );
+    const started = performance.now();
+    expect((await result.files[0]!.load!())!.toString()).toBe(source);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });

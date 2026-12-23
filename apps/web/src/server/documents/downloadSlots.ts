@@ -1,5 +1,7 @@
 import type { Readable } from "node:stream";
 
+import { processSingleton } from "@weaver/core/diagnostics/processState";
+
 import { problem } from "~/server/ingestion/multipartUpload";
 
 const PER_USER = 2;
@@ -34,11 +36,10 @@ export function createDownloadSlots() {
 }
 
 // Both download routes share the places, also when Next bundles them apart.
-const shared = globalThis as typeof globalThis & {
-  weaverDownloadSlots?: ReturnType<typeof createDownloadSlots>;
-};
-export const downloadSlots = (shared.weaverDownloadSlots ??=
-  createDownloadSlots());
+export const downloadSlots = processSingleton(
+  "document-download-slots",
+  createDownloadSlots,
+);
 
 export function downloadsBusy(): Response {
   const response = problem(429, "Too many downloads are running");

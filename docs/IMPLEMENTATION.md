@@ -849,9 +849,13 @@ returns the committed `.md` blob byte for byte as `<slug>.md`, and
 [`/api/projects/[projectId]/folders/archive`](../apps/web/src/app/api/projects/[projectId]/folders/archive/route.ts)
 (`?path=a/b`, no path for the project root) streams a ZIP of one pinned
 revision. [`documents/archive.ts`](../packages/core/src/documents/archive.ts)
-selects the files and
+selects the files,
+[`documents/archiveNames.ts`](../packages/core/src/documents/archiveNames.ts)
+gives them names every system accepts, and Weaver's own ZIP writer
 [`documents/archiveZip.ts`](../packages/core/src/documents/archiveZip.ts)
-writes them, reading one blob at a time. The documents explorer links to both
+writes them, reading one blob at a time.
+[`downloadSlots.ts`](../apps/web/src/server/documents/downloadSlots.ts) limits
+the ZIP downloads that run at once. The documents explorer links to both
 through [`lib/documents/download.ts`](../apps/web/src/lib/documents/download.ts)
 and puts the document link on the drag payload
 ([`lib/explorer/drag.ts`](../apps/web/src/lib/explorer/drag.ts)).
