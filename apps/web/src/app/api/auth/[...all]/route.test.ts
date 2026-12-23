@@ -14,6 +14,7 @@ vi.mock("@weaver/core/diagnostics/writer", () => ({
   trackDiagnosticTask: mocks.track,
 }));
 
+import { noteRefusedSignIn } from "~/server/auth/signInEvents";
 import { POST } from "./route";
 
 describe("failed password sign-in", () => {
@@ -52,4 +53,28 @@ describe("failed password sign-in", () => {
       expect(mocks.findUser).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["never answers", () => new Promise(() => undefined)],
+    ["fails", () => Promise.reject(new Error("database down"))],
+  ])("answers at once when the account lookup %s", async (_name, lookup) => {
+    mocks.findUser.mockImplementation(lookup);
+    mocks.handler.mockImplementation(async (request) => {
+      noteRefusedSignIn(request, "Someone@example.test");
+      return new Response("refused", { status: 401 });
+    });
+
+    const response = await POST(
+      new Request("http://localhost/api/auth/sign-in/email", {
+        method: "POST",
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe("refused");
+    expect(mocks.findUser).toHaveBeenCalledWith({
+      where: { email: "someone@example.test" },
+      select: { id: true },
+    });
+  });
 });
