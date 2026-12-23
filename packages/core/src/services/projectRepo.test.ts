@@ -5,6 +5,7 @@ const gitStoreDoubles = vi.hoisted(() => ({
   withProjectRepo: vi.fn(),
   withExistingProjectRepo: vi.fn(),
   withExistingProjectRepoReader: vi.fn(),
+  withProjectRepoReader: vi.fn(),
 }));
 
 vi.mock("@weaver/git-store", () => gitStoreDoubles);
@@ -13,6 +14,7 @@ import {
   withExistingProjectRepo,
   withExistingProjectRepoReader,
   withProjectRepo,
+  withProjectRepoReader,
 } from "./projectRepo";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
@@ -33,6 +35,11 @@ describe("core project repository boundary", () => {
       "reading under a lock",
       withExistingProjectRepoReader,
       gitStoreDoubles.withExistingProjectRepoReader,
+    ],
+    [
+      "holding back",
+      withProjectRepoReader,
+      gitStoreDoubles.withProjectRepoReader,
     ],
   ])("maps only a lock timeout while %s a writer", async (_name, call, raw) => {
     raw.mockRejectedValueOnce(new RepoLockTimeoutError(PROJECT_ID));

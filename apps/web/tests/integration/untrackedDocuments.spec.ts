@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import JSZip from "jszip";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Appearance } from "@weaver/core/appearance/metadata";
 import { newFolderMetadata } from "@weaver/core/documents/folderMetadata";
 import { FakeJobQueue, setJobQueueForTests } from "@weaver/core/jobs/queue";
@@ -29,6 +29,7 @@ import {
   listDocumentsToReview,
   listRecentlyReviewed,
 } from "@weaver/core/services/documentReview";
+import * as gitStore from "@weaver/git-store";
 import { openProjectRepo } from "@weaver/git-store";
 import { createPrismaClient } from "../../../../packages/db/src/factory";
 import {
@@ -1111,4 +1112,236 @@ describe("importing many folders into a folder kept out of Git", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await db.untrackedFolder.count({ where: { projectId } })).toBe(1);
   });
+});
+
+describe("content in Git and outside Git changed at the same moment", () => {
+  beforeEach(async () => {
+    await resetDb();
+    setJobQueueForTests(new FakeJobQueue());
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setJobQueueForTests(null);
+  });
+
+  async function someoneWaitsForTheProject() {
+    const [row] = await getPrisma().$queryRaw<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting FROM pg_locks
+      WHERE locktype = 'advisory' AND NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+    return row!.waiting > 0;
+  }
+
+  /** Starts `other` when the Git write has made its checks and is about to commit. */
+  async function beforeCommitOf<T>(
+    write: () => Promise<unknown>,
+    other: () => Promise<T>,
+  ): Promise<PromiseSettledResult<T>> {
+    const original = gitStore.withProjectRepo;
+    let running: Promise<PromiseSettledResult<T>> | undefined;
+    vi.spyOn(gitStore, "withProjectRepo").mockImplementation((projectId, fn) =>
+      original(projectId, (repo) =>
+        fn({
+          ...repo,
+          commitAll: async (...args) => {
+            let settled = false;
+            running ??= Promise.allSettled([other()]).then(([result]) => {
+              settled = true;
+              return result!;
+            });
+            await vi.waitFor(
+              async () =>
+                expect(settled || (await someoneWaitsForTheProject())).toBe(
+                  true,
+                ),
+              { timeout: 8000, interval: 20 },
+            );
+            return repo.commitAll(...args);
+          },
+        }),
+      ),
+    );
+    await write();
+    return running!;
+  }
+
+  it("gives both new documents a slug of their own", async () => {
+    const { caller, projectId } = await setup("race-create");
+    const create = (untracked: boolean) =>
+      caller.document.create({
+        projectId,
+        folderPath: [],
+        title: "Plan",
+        contentJson: EMPTY,
+        untracked,
+      });
+
+    const outside = await beforeCommitOf(
+      () => create(false),
+      () => create(true),
+    );
+
+    expect(outside).toMatchObject({
+      status: "fulfilled",
+      value: { slug: "plan-2" },
+    });
+  });
+
+  it("gives a renamed document a slug that a new one in Git does not have", async () => {
+    const { caller, projectId } = await setup("race-rename");
+    const notes = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Notes",
+      contentJson: EMPTY,
+      untracked: true,
+    });
+
+    const renamed = await beforeCommitOf(
+      () =>
+        caller.document.create({
+          projectId,
+          folderPath: [],
+          title: "Plan",
+          contentJson: EMPTY,
+        }),
+      () =>
+        caller.document.update({
+          projectId,
+          documentId: notes.id,
+          baseCommitSha: notes.headCommitSha,
+          title: "Plan",
+          content: { kind: "markdown", contentJson: EMPTY },
+        }),
+    );
+
+    expect(renamed).toMatchObject({
+      status: "fulfilled",
+      value: { slug: "plan-2" },
+    });
+  });
+
+  it("saves without waiting for a Git writer while the slug stays", async () => {
+    const { caller, projectId } = await setup("race-save");
+    const notes = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Notes",
+      contentJson: EMPTY,
+      untracked: true,
+    });
+
+    const saved = await gitStore.withProjectRepo(projectId, () =>
+      caller.document.update({
+        projectId,
+        documentId: notes.id,
+        baseCommitSha: notes.headCommitSha,
+        title: "Notes!",
+        content: { kind: "markdown", contentJson: BODY("second draft") },
+      }),
+    );
+
+    expect(saved.slug).toBe("notes");
+  });
+
+  it.each(["create", "move", "createFolder", "moveFolder"] as const)(
+    "puts nothing into a folder that is being deleted (%s)",
+    async (action) => {
+      const { caller, projectId } = await setup(`race-delete-${action}`);
+      await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+      const draft = await caller.document.create({
+        projectId,
+        folderPath: [],
+        title: "Draft",
+        contentJson: EMPTY,
+        untracked: true,
+      });
+      await caller.folder.create({
+        projectId,
+        parentPath: [],
+        name: "Scratch",
+        untracked: true,
+      });
+
+      const added = await beforeCommitOf<unknown>(
+        () => caller.folder.delete({ projectId, path: ["team"] }),
+        () =>
+          ({
+            create: () =>
+              caller.document.create({
+                projectId,
+                folderPath: ["team"],
+                title: "Late",
+                contentJson: EMPTY,
+                untracked: true,
+              }),
+            move: () =>
+              caller.document.move({
+                projectId,
+                documentId: draft.id,
+                folderPath: ["team"],
+              }),
+            createFolder: () =>
+              caller.folder.create({
+                projectId,
+                parentPath: ["team"],
+                name: "Late",
+                untracked: true,
+              }),
+            moveFolder: () =>
+              caller.folder.move({
+                projectId,
+                path: ["scratch"],
+                newParentPath: ["team"],
+              }),
+          })[action](),
+      );
+
+      expect(added).toMatchObject({
+        status: "rejected",
+        reason: { code: "NOT_FOUND" },
+      });
+      const tree = await caller.folder.tree({ projectId });
+      expect(tree.folders).toEqual(["scratch"]);
+      expect(tree.documents.map(({ path }) => path)).toEqual(["draft.md"]);
+    },
+  );
+
+  it.each(["create", "rename"] as const)(
+    "refuses a folder that is being created in Git (%s)",
+    async (action) => {
+      const { caller, projectId } = await setup(`race-folder-${action}`);
+      await caller.folder.create({
+        projectId,
+        parentPath: [],
+        name: "Scratch",
+        untracked: true,
+      });
+
+      const outside = await beforeCommitOf<unknown>(
+        () => caller.folder.create({ projectId, parentPath: [], name: "Team" }),
+        () =>
+          action === "create"
+            ? caller.folder.create({
+                projectId,
+                parentPath: [],
+                name: "Team",
+                untracked: true,
+              })
+            : caller.folder.rename({
+                projectId,
+                path: ["scratch"],
+                name: "Team",
+              }),
+      );
+
+      expect(outside).toMatchObject({
+        status: "rejected",
+        reason: { code: "CONFLICT" },
+      });
+      expect(
+        (await caller.folder.tree({ projectId })).untrackedFolders,
+      ).toEqual(["scratch"]);
+    },
+  );
 });

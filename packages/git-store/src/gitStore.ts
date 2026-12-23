@@ -1884,15 +1884,21 @@ export async function withExistingProjectRepo<T>(
   });
 }
 
+/** Holds back every writer while `fn` runs, also when the project has no repository yet. */
+export async function withProjectRepoReader<T>(
+  projectId: string,
+  fn: (repo: ProjectRepoReader | null) => Promise<T>,
+): Promise<T> {
+  return withProjectSharedLock(projectId, async () =>
+    fn(await openProjectRepo(projectId)),
+  );
+}
+
 export async function withExistingProjectRepoReader<T>(
   projectId: string,
   fn: (repo: ProjectRepoReader) => Promise<T>,
 ): Promise<T | null> {
-  return withProjectSharedLock(projectId, async () => {
-    const dir = repoDir(projectId);
-    if (!(await exists(path.join(dir, ".git")))) return null;
-    return fn(makeRepoReader(makeRepo(dir)));
-  });
+  return withProjectRepoReader(projectId, async (repo) => repo && fn(repo));
 }
 
 export async function openProjectRepo(

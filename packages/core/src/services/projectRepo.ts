@@ -3,6 +3,7 @@ import {
   withExistingProjectRepo as withExistingProjectRepoRaw,
   withExistingProjectRepoReader as withExistingProjectRepoReaderRaw,
   withProjectRepo as withProjectRepoRaw,
+  withProjectRepoReader as withProjectRepoReaderRaw,
   type ProjectRepoReader,
   type ProjectRepoWriter,
 } from "@weaver/git-store";
@@ -71,6 +72,17 @@ export async function withExistingProjectRepoReader<T>(
 ): Promise<T | null> {
   try {
     return await withExistingProjectRepoReaderRaw(projectId, fn);
+  } catch (error) {
+    return mapLockTimeout(error);
+  }
+}
+
+export async function withProjectRepoReader<T>(
+  projectId: string,
+  fn: (repo: ProjectRepoReader | null) => Promise<T>,
+): Promise<T> {
+  try {
+    return await withProjectRepoReaderRaw(projectId, fn);
   } catch (error) {
     return mapLockTimeout(error);
   }

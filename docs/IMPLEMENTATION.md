@@ -1249,7 +1249,8 @@ icons). The public document, folder, review, properties, appearance, image and
 download services dispatch to it, so `folder.tree` merges untracked documents
 (`untracked: true`, `index: null`) and folders (`untrackedFolders`), and
 `document.get` returns the same shape with `untracked: true`. Slugs stay unique
-across both stores; tracked folder moves carry untracked content along, deleting
+across both stores (a write that takes a slug or folder path holds the shared
+project lock before its own); tracked folder moves carry untracked content along, deleting
 a tracked folder with untracked content is refused, and Git content cannot move
 into an untracked folder. History/diff/restore, change summaries, knowledge
 indexing, graph and remote send stay Git-only: the History and Index tabs and

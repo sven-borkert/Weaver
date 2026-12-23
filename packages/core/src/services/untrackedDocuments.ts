@@ -73,6 +73,7 @@ import {
   resolveProjectAccess,
   type ProjectActor,
 } from "./projectAccess";
+import { withProjectRepoReader } from "./projectRepo";
 import {
   committedReviewerCheck,
   defaultReviewFor,
@@ -261,6 +262,24 @@ async function withUntrackedWrite<T>(
     await assertProjectRole(tx, projectId, actor, role);
     return write(tx);
   }, limits);
+}
+
+/**
+ * For writes that take a slug or a folder path. Git writers check the same
+ * names under the project lock, so this holds them back meanwhile. The project
+ * lock always comes before the untracked one.
+ */
+async function withUntrackedClaim<T>(
+  db: PrismaClient,
+  projectId: string,
+  actor: ProjectActor,
+  write: (tx: Tx) => Promise<T>,
+  limits?: typeof LARGE_WRITE,
+): Promise<T> {
+  await assertProjectRole(db, projectId, actor, "Editor");
+  return withProjectRepoReader(projectId, () =>
+    withUntrackedWrite(db, projectId, actor, write, "Editor", limits),
+  );
 }
 
 /** Committed (HEAD) document folders; empty when the project has no repository yet. */
@@ -488,7 +507,7 @@ export async function createUntrackedDocument(
     (input.assets?.length ?? 0) > 0
   )
     throw new CoreError("BAD_REQUEST", "This file kind does not hold images");
-  return withUntrackedWrite(db, input.projectId, actor, async (tx) => {
+  return withUntrackedClaim(db, input.projectId, actor, async (tx) => {
     await assertFolderExists(
       tx,
       input.projectId,
@@ -656,6 +675,10 @@ async function replaceAssets(
   }
 }
 
+function changesSlug(title: string, next = title): boolean {
+  return slugify(next) !== slugify(title);
+}
+
 export async function saveUntrackedDocument(
   db: PrismaClient,
   input: {
@@ -672,7 +695,16 @@ export async function saveUntrackedDocument(
 ): Promise<DocumentResult> {
   if (input.title !== undefined) assertDocumentTitle(input.title);
   const prepared = await prepareContent(db, input.projectId, input.content);
-  return withUntrackedWrite(db, input.projectId, actor, async (tx) => {
+  const before = await db.untrackedDocument.findFirst({
+    where: { id: input.documentId, projectId: input.projectId },
+    select: { title: true },
+  });
+  // Only a new slug waits for Git writers. A save in between fails the revision check below.
+  const run =
+    before && changesSlug(before.title, input.title)
+      ? withUntrackedClaim
+      : withUntrackedWrite;
+  return run(db, input.projectId, actor, async (tx) => {
     const row = await lockRow(tx, input.projectId, input.documentId);
     if (row.kind !== input.content.kind)
       throw new CoreError(
@@ -689,7 +721,7 @@ export async function saveUntrackedDocument(
     const title = input.title ?? old.title;
     let slug = row.slug;
     let path = row.path;
-    if (title !== old.title && slugify(title) !== slugify(old.title)) {
+    if (changesSlug(old.title, title)) {
       slug = await allocateSlug(tx, input.projectId, title, row.id);
       path = docPath(row.path.split("/").slice(0, -1), slug, row.kind);
     }
@@ -1023,7 +1055,7 @@ export async function moveUntrackedDocument(
   input: { projectId: string; documentId: string; folderPath: string[] },
   actor: EnrichedActor,
 ): Promise<DocumentResult> {
-  return withUntrackedWrite(db, input.projectId, actor, async (tx) => {
+  return withUntrackedClaim(db, input.projectId, actor, async (tx) => {
     const row = await lockRow(tx, input.projectId, input.documentId);
     await assertFolderExists(
       tx,
@@ -1449,7 +1481,7 @@ export async function createUntrackedFolder(
   assertFolderTarget(segments);
   if (segments.length > MAX_FOLDER_DEPTH)
     throw new CoreError("BAD_REQUEST", "folder depth exceeds 10");
-  return withUntrackedWrite(db, input.projectId, actor, async (tx) => {
+  return withUntrackedClaim(db, input.projectId, actor, async (tx) => {
     await assertFolderExists(
       tx,
       input.projectId,
@@ -1489,9 +1521,9 @@ export async function ensureUntrackedFolders(
   },
   actor: FolderActor,
 ): Promise<void> {
-  // Read once for all folders: a lookup each would not fit the transaction.
-  const tracked = await trackedFolders(input.projectId);
   const write = async (tx: Tx) => {
+    // Read once for all folders: a lookup each would not fit the transaction.
+    const tracked = await trackedFolders(input.projectId);
     const where = { projectId: input.projectId };
     const select = { path: true };
     const existing = new Set(
@@ -1543,14 +1575,7 @@ export async function ensureUntrackedFolders(
         update: {},
       });
   };
-  await withUntrackedWrite(
-    db,
-    input.projectId,
-    actor,
-    write,
-    "Editor",
-    LARGE_WRITE,
-  );
+  await withUntrackedClaim(db, input.projectId, actor, write, LARGE_WRITE);
 }
 
 async function moveUntrackedFolderInTx(
@@ -1615,7 +1640,7 @@ export async function renameUntrackedFolder(
 ): Promise<{ path: string[] }> {
   const name = requireFolderName(input.name);
   const to = [...input.path.slice(0, -1), slugify(name)];
-  await withUntrackedWrite(db, input.projectId, actor, (tx) =>
+  await withUntrackedClaim(db, input.projectId, actor, (tx) =>
     moveUntrackedFolderInTx(tx, input.projectId, input.path, to, actor, name),
   );
   return { path: to };
@@ -1627,7 +1652,7 @@ export async function moveUntrackedFolder(
   actor: FolderActor,
 ): Promise<{ path: string[] }> {
   const to = [...input.newParentPath, input.path.at(-1)!];
-  await withUntrackedWrite(db, input.projectId, actor, (tx) =>
+  await withUntrackedClaim(db, input.projectId, actor, (tx) =>
     moveUntrackedFolderInTx(tx, input.projectId, input.path, to, actor),
   );
   return { path: to };

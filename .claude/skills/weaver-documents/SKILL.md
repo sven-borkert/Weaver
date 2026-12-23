@@ -909,7 +909,11 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   it has already left, so a repeated one would hide an update). Every write that can
   change the header's review calls `syncUntrackedReviewers`: the review queue,
   its count and Recently reviewed merge both stores. Inside `withUntrackedWrite`
-  use `tx` only, never the root client. Keep slugs unique across
+  use `tx` only, never the root client. A write that takes a slug or a folder path
+  goes through `withUntrackedClaim`, which holds the shared project lock first, so
+  no Git writer is between its checks and its commit; other saves must not wait for
+  Git writers. The order is always project lock, then `lockUntracked`: never call a
+  claim inside `withProjectRepo`. Keep slugs unique across
   `Document` and `UntrackedDocument`, carry untracked paths in tracked folder
   moves, refuse deleting a tracked folder that holds untracked content, and refuse
   moving Git content into an untracked folder. Depth checks count untracked

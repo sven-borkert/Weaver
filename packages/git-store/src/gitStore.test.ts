@@ -7,6 +7,7 @@ import {
   readFile,
   readdir,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -465,6 +466,24 @@ describe("Git-store contracts", () => {
       expect.objectContaining({ mode: "shared" }),
       expect.any(Function),
     );
+  });
+
+  it("holds the shared lock for a project without a repository and creates none", async () => {
+    const { repoDir, withProjectRepoReader } = await import("./gitStore");
+    const projectId = "78787878-7878-4878-8878-787878787878";
+
+    const seen = await withProjectRepoReader(projectId, async (repo) => repo);
+
+    expect(seen).toBeNull();
+    expect(lockDoubles.withProjectAdvisoryLock).toHaveBeenCalledWith(
+      expect.anything(),
+      projectId,
+      expect.objectContaining({ mode: "shared" }),
+      expect.any(Function),
+    );
+    await expect(stat(repoDir(projectId))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("keeps dirty worktree content invisible to unlocked readers", async () => {

@@ -34,6 +34,9 @@ pull claims; `weaver-env-deploy` for SSH trust and network policy.
 - `withExistingProjectRepoReader` holds the shared project lock and exposes
   the reader facade. Use it when the operation needs its existing shared-lock
   contract, such as history/diff coordination. It does not perform recovery.
+- `withProjectRepoReader` is the same lock for work that must run without a
+  repository as well (its callback gets null). Database writes use it to keep Git
+  writers out while they check committed names; the project lock is not re-entrant.
 - `withProjectRepo` takes the exclusive lock, ensures the repository and runs
   recovery before invoking its writer callback. `withExistingProjectRepo`
   takes the same lock/recovery path but returns null for missing repositories.
