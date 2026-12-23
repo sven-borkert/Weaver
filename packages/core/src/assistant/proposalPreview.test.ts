@@ -352,6 +352,22 @@ describe("the preview of a table with very many select options", () => {
     expect(preview.truncated).toBe(false);
   });
 
+  it("holds the old and new options of a column that gets another type", () => {
+    const [lamp, stage, ...others] = columns as [TableColumn, ...TableColumn[]];
+    const retyped: TableColumn[] = [
+      { ...lamp, type: "select", options: others[0]!.options },
+      { ...stage!, type: "select", options: others[1]!.options },
+    ];
+    const preview = change(table, {
+      ...table,
+      columns: [...retyped, ...others],
+      rows: [],
+    });
+    expect(preview.columns.slice(0, 2)).toEqual(retyped);
+    expect(preview.previousColumns).toEqual([lamp, stage]);
+    expect(preview.truncated).toBe(false);
+  });
+
   it("holds the rows of a new table and tells that options are missing", () => {
     expect(newTablePreview(table, [])).toMatchObject({
       title: "Products",

@@ -10,7 +10,11 @@ import {
   presentTableDiff,
 } from "./presentation";
 import type { TableDiff } from "@weaver/core/tables/diff";
-import type { TableColumn, TableRow } from "@weaver/core/tables/types";
+import type {
+  ColumnType,
+  TableColumn,
+  TableRow,
+} from "@weaver/core/tables/types";
 
 const ROW_1 = "11111111-1111-4111-8111-111111111111";
 const ROW_2 = "22222222-2222-4222-8222-222222222222";
@@ -440,11 +444,17 @@ describe("presentTableDiff with the old columns", () => {
     type: "select" as const,
     options,
   });
-  const optionsChanged = (before: TableColumn, after: TableColumn) =>
+  const changed = (
+    change:
+      | { kind: "options" }
+      | { kind: "retyped"; from: ColumnType; to: ColumnType },
+    before: TableColumn,
+    after: TableColumn,
+  ) =>
     presentTableDiff(
       {
         titleChange: null,
-        columnChanges: [{ kind: "options", columnId: STATUS }],
+        columnChanges: [{ ...change, columnId: STATUS }],
         columnsReordered: false,
         rowsReordered: false,
         addedRows: [],
@@ -454,6 +464,8 @@ describe("presentTableDiff with the old columns", () => {
       [after],
       [before],
     )[0]!.items;
+  const optionsChanged = (before: TableColumn, after: TableColumn) =>
+    changed({ kind: "options" }, before, after);
 
   it("names every option that changes", () => {
     expect(
@@ -470,6 +482,30 @@ describe("presentTableDiff with the old columns", () => {
         status(option(DONE, "Done"), option(OPEN, "Open")),
       ),
     ).toEqual(["Options of Status: order changed"]);
+  });
+
+  it("names the options that change together with the type", () => {
+    const retyped = (before: TableColumn, after: TableColumn) =>
+      changed(
+        { kind: "retyped", from: before.type, to: after.type },
+        before,
+        after,
+      );
+    const before = status(option(OPEN, "Open"), option(DONE, "Done"));
+    expect(retyped(before, { ...before, type: "multiselect" })).toEqual([
+      "Retyped Status: select → multiselect: Open, Done",
+    ]);
+    expect(
+      retyped(before, {
+        ...status(option(OPEN, "Rejected"), option(LATE, "Late")),
+        type: "multiselect",
+      }),
+    ).toEqual([
+      "Retyped Status: select → multiselect: Rejected, Late (added Late, renamed Open → Rejected, removed Done)",
+    ]);
+    expect(
+      retyped({ ...before, type: "text", options: undefined }, before),
+    ).toEqual(["Retyped Status: text → select: Open, Done"]);
   });
 });
 

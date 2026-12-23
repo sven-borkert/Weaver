@@ -251,16 +251,14 @@ function rowName(row: TableRow, index: number, columns: TableColumn[]): string {
 export function tableChangePreview(from: TableData, to: TableData): unknown {
   const diff = diffTables(from, to);
   const removedColumns = new Map<string, TableColumn>();
+  const addedColumns = new Set<string>();
   const redefinedColumns = new Set<string>();
-  // Their options are part of the change, so the card shows all of them.
-  const withNewOptions = new Set<string>();
   for (const change of diff.columnChanges) {
     if (change.kind === "removed")
       removedColumns.set(change.column.id, change.column);
+    if (change.kind === "added") addedColumns.add(change.column.id);
     if (change.kind === "retyped" || change.kind === "options")
       redefinedColumns.add(change.columnId);
-    if (change.kind === "options") withNewOptions.add(change.columnId);
-    if (change.kind === "added") withNewOptions.add(change.column.id);
   }
   const names = new Map(
     from.rows.map((row, index) => [row.id, rowName(row, index, from.columns)]),
@@ -285,8 +283,11 @@ export function tableChangePreview(from: TableData, to: TableData): unknown {
   ]);
   const frameFor = (values: unknown[]) => {
     const within = options.within(values);
+    // Their options are part of the change, so the card shows all of them.
     const cut = (column: TableColumn) =>
-      withNewOptions.has(column.id) ? column : within(column);
+      addedColumns.has(column.id) || redefinedColumns.has(column.id)
+        ? column
+        : within(column);
     return {
       columns: to.columns.map(cut),
       previousColumns: previousColumns.map(cut),

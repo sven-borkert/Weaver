@@ -267,7 +267,9 @@ export function presentCellChanges(
   );
 }
 
-function optionChanges(before: TableColumn, after: TableColumn): string {
+type WithOptions = Pick<TableColumn, "options">;
+
+function optionChanges(before: WithOptions, after: WithOptions): string {
   const from = before.options ?? [];
   const to = after.options ?? [];
   const oldOptions = byId(from);
@@ -315,8 +317,13 @@ export function presentTableDiff(
         return `Removed ${change.column.name} (${columnTypeText(change.column)})`;
       case "renamed":
         return `Renamed ${change.from} → ${change.to}`;
-      case "retyped":
-        return `Retyped ${columnLabel(change.columnId, displayColumns)}: ${change.from} → ${columnTypeText({ ...findColumn(change.columnId), type: change.to })}`;
+      case "retyped": {
+        const before = findColumn(change.columnId, previousColumns ?? []);
+        const after = { ...findColumn(change.columnId), type: change.to };
+        const changes =
+          before?.options && after.options ? optionChanges(before, after) : "";
+        return `Retyped ${columnLabel(change.columnId, displayColumns)}: ${change.from} → ${columnTypeText(after)}${changes && ` (${changes})`}`;
+      }
       case "options": {
         const before = findColumn(change.columnId, previousColumns ?? []);
         const after = findColumn(change.columnId);
