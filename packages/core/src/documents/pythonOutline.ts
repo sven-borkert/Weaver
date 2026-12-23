@@ -52,10 +52,8 @@ function tripleQuoteAfter(line: string, open: string | null): string | null {
 }
 
 function endsSignature(line: string): boolean {
-  return (
-    line.trimEnd().endsWith(":") ||
-    line.replace(/#.*$/, "").trimEnd().endsWith(":")
-  );
+  const [code = ""] = line.split("#", 1);
+  return line.trimEnd().endsWith(":") || code.trimEnd().endsWith(":");
 }
 
 /**

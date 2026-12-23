@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeTaskBudget,
   cutToBytes,
+  isCutAway,
   fitWithinBudget,
   renderDigest,
   renderTableSample,
@@ -152,6 +153,25 @@ describe("cutToBytes", () => {
         (char) => char === "😀" || "\n\n_[truncated]_".includes(char),
       ),
     ).toBe(true);
+  });
+});
+
+describe("isCutAway", () => {
+  it("tells whether anything but the marker is left", () => {
+    expect(isCutAway(cutToBytes("ä".repeat(50), 20))).toBe(false);
+    expect(isCutAway(cutToBytes("ä".repeat(50), 16))).toBe(true);
+    expect(isCutAway(cutToBytes("ä".repeat(50), 3))).toBe(true);
+    expect(isCutAway("{}")).toBe(false);
+  });
+
+  it("reads 200,000 spaces in time", () => {
+    const cut = cutToBytes(
+      `"${" ".repeat(200_000)}x${"y".repeat(100)}`,
+      200_050,
+    );
+    const started = performance.now();
+    expect(isCutAway(cut)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });
 

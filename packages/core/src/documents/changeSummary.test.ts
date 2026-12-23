@@ -82,6 +82,12 @@ describe("change summary prompt", () => {
     expect(usableSummary(text)).toBeNull();
   });
 
+  it("refuses a long answer before it looks for Markdown", () => {
+    const started = performance.now();
+    expect(usableSummary("[".repeat(100_000))).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
   it("accepts and trims a plain line", () => {
     expect(usableSummary("  Clarify the rollback steps ")).toBe(
       "Clarify the rollback steps",

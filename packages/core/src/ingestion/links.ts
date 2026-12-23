@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withoutEnd } from "../documents/textEnds";
 import { MAX_DOCUMENT_SECTION_ANCHOR_CHARACTERS } from "../knowledge/sectionAnchors";
 import { zUuid } from "../security/uuid";
 
@@ -30,19 +31,12 @@ export const proposedLinksSchema = z
   .max(MAX_PROPOSED_LINKS);
 export type ProposedLink = z.infer<typeof proposedLinkSchema>;
 
-// A loop: /-+$/ takes quadratic time on a long run that does not end the word.
-function withoutTrailing(text: string, char: string): string {
-  let end = text.length;
-  while (end > 0 && text[end - 1] === char) end -= 1;
-  return text.slice(0, end);
-}
-
 /** Distinct significant words joined with `or`, so websearch_to_tsquery matches any of them. */
 export function linkQueryFor(text: string): string | null {
   const candidates = [
     ...new Set(
       (text.toLowerCase().match(WORD_RE) ?? []).map((word) =>
-        withoutTrailing(word, "-"),
+        withoutEnd(word, "-"),
       ),
     ),
   ].filter((word) => word.length >= 4);
@@ -65,7 +59,7 @@ function headingText(line: string): string | null {
   const body = line.slice(opening[0].length).trim();
   if (!body) return null;
   // A body of hashes only keeps the first one.
-  const text = (withoutTrailing(body, "#") || "#").trimEnd();
+  const text = (withoutEnd(body, "#") || "#").trimEnd();
   return /[\r\u2028\u2029]/.test(text) ? null : text;
 }
 

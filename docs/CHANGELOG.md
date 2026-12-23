@@ -9,6 +9,12 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Updated three dependencies with published advisories (Word import, scheduling and diagrams). Word files can no longer bring their own conversion rules.
 - IDs are compared regardless of upper and lower case. Before, an administrator could make themselves Owner of any project by writing their own user ID in capitals, and an index rebuild with a project ID in capitals emptied the document or table list.
 - Opening, importing or saving a document takes a few seconds at most, whatever it contains. Before, 100,000 characters of certain patterns could block the server for minutes, and a small table with a very wide header could use up its memory. A table that lacks more than 12,500 cells stays text.
+- Long title and heading lines, thousands of identical headings and long comment lines in Python documents no longer block the server, the knowledge index or the assistant.
+- A small CSV file with a very wide row can no longer use up the server's memory. Importing a table checks your project role before it reads the file.
+- A heading line with a long run of spaces no longer stalls imports.
+- Grouping a table by two multi-select columns stops with an explanation instead of using too much memory.
+- Every way to write a document, including the assistant and MCP, limits its images to 64 MiB in total.
+- Office files whose ZIP structure can be read in two ways are refused.
 
 ### Changed
 
@@ -16,6 +22,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 
 ### Fixed
 
+- Titles and headings that are cut to 200 characters no longer end in half an emoji.
 - Saving a document no longer deletes pictures in table cells. Diagrams and horizontal rules, which a Markdown table cell cannot hold, are refused there instead of disappearing.
 - A picture inside a link, such as a badge, keeps its link.
 - Saving a document no longer deletes lines such as `[Warning]: Restart!` or a list of sources such as `[1]: https://…`. They have the form of a Markdown link definition and are hidden only when the text links to them. Footnotes stay as they were written.
@@ -27,6 +34,7 @@ All notable changes to Weaver. Format: Keep a Changelog; versions match package.
 - Bold, italic, struck and underlined text keeps its formatting beside letters, punctuation and other formatted text. `C++ and C++` keeps its plus signs and is no longer underlined.
 - Dollar signs around formatted text no longer turn it into a formula, and a formula directly before a digit stays a formula.
 - Line breaks in a row, line breaks in headings and lines such as `--` or `=` no longer split a paragraph or turn it into a heading or table.
+- A table with one long cell among many short rows is no longer refused as too long. Its columns are lined up only as long as the document has room for that. No-break spaces in table cells are kept.
 - Documents with a link inside a link, an empty first list item, or a list item or quote that starts in an unusual way can be opened again.
 - **Ask the assistant** inserts formatted answers directly beside other text without adding spaces, and no longer refuses them in paragraphs with a plain web or e-mail address.
 

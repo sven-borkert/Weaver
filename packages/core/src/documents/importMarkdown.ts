@@ -1,5 +1,6 @@
 import { parseDocumentFile, parseTitleHeading } from "./frontmatter";
 import type { DocumentReview } from "./review";
+import { cutWhole } from "./textEnds";
 
 const TITLE_MAX = 200;
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n(?:\r?\n)?/;
@@ -9,9 +10,8 @@ const LEADING_LINE_RE = /^(?:\r?\n)*([^\r\n]*)(?:\r?\n|$)(?:\r?\n)?/;
 
 function yamlTitle(block: string): string | null {
   for (const line of block.split(/\r?\n/)) {
-    const entry = /^title:\s*(.*)$/.exec(line);
-    if (!entry) continue;
-    const raw = entry[1]!.trim();
+    if (!line.startsWith("title:")) continue;
+    const raw = line.slice("title:".length).trim();
     if (raw.startsWith('"')) {
       try {
         const parsed: unknown = JSON.parse(raw);
@@ -68,9 +68,10 @@ export function titleFromFileName(fileName: string): string {
   const stem = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
   const words = stem.replace(/[_-]+/g, " ").trim();
   if (!words) return "Untitled import";
-  return (words.charAt(0).toUpperCase() + words.slice(1))
-    .slice(0, TITLE_MAX)
-    .trim();
+  return cutWhole(
+    words.charAt(0).toUpperCase() + words.slice(1),
+    TITLE_MAX,
+  ).trim();
 }
 
 export function importTitle(text: string, fileName: string): string {
@@ -78,7 +79,7 @@ export function importTitle(text: string, fileName: string): string {
   const candidate = (title ?? titleFromFileName(fileName))
     .replace(/[\r\n\u2028\u2029\u0000]+/g, " ")
     .trim();
-  return (candidate || titleFromFileName(fileName)).slice(0, TITLE_MAX).trim();
+  return cutWhole(candidate || titleFromFileName(fileName), TITLE_MAX).trim();
 }
 
 /** The review block of an imported Weaver document file, or null. */

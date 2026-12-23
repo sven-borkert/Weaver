@@ -12,7 +12,6 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import Image from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
 import {
-  renderTableToMarkdown,
   Table,
   TableCell,
   TableHeader,
@@ -49,6 +48,7 @@ import { MathPlot } from "./math-plot";
 import { Mermaid } from "./mermaid";
 import { MarkdownOrderedList } from "./orderedList";
 import { inTableCell } from "./tableCells";
+import { tableMarkdown } from "./tableMarkdown";
 import { MarkdownTaskList } from "./taskList";
 
 export const codeBlockLowlight = createLowlight(common);
@@ -238,15 +238,9 @@ const MarkdownTable = Table.extend({
   // The stock tokenizer loses a line directly below a table.
   markdownTokenizer: readByLexer("table", "block"),
   renderMarkdown: (node, helpers) =>
-    renderTableToMarkdown(node, {
-      ...helpers,
-      // A cell keeps one space of each run; the stock writer looks for a line break at all of them.
-      renderChildren: (nodes, separator) =>
-        escapeCellPipes(helpers.renderChildren(nodes, separator)).replace(
-          /[ \t]+/g,
-          " ",
-        ),
-    }),
+    tableMarkdown(node, (child) =>
+      escapeCellPipes(helpers.renderChildren([child])),
+    ),
 });
 
 // Pasted merged cells collapse to single cells; the server validator stays as backstop.

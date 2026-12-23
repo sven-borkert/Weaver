@@ -62,13 +62,14 @@ function changedExcerpts(before: string, after: string) {
 export function usableSummary(text: string): string | null {
   if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/.test(text)) return null;
   const summary = text.trim();
+  if (summary.length === 0 || summary.length > 120) return null;
   if (
     /^(?:["'].+["']|“.+”|‘.+’|\{.*\}|\[.*\])$/.test(summary) ||
     /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(summary) ||
     /(\*\*|__|~~).+\1|^(\*|_).+\2$|!?\[[^\]]*\]\([^)]*\)/.test(summary)
   )
     return null;
-  return summary.length > 0 && summary.length <= 120 ? summary : null;
+  return summary;
 }
 
 export function changeSummaryBudget(model: {

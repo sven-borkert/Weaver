@@ -13,6 +13,7 @@ import {
   type DocumentReview,
   type ReviewerRef,
 } from "./review";
+import { withoutClosingHashes } from "./textEnds";
 
 /** `id` is null for an author outside Weaver; `name` is the name at write time. */
 export type DocumentAuthor = { id: string | null; name: string };
@@ -253,9 +254,11 @@ export function composeTitleHeading(title: string): string {
 
 /** The title of an ATX level-1 heading line, or null when `line` is not one. */
 export function parseTitleHeading(line: string): string | null {
-  const match = /^ {0,3}# +([^\n]*?)(?: +#+)? *$/.exec(line);
-  if (!match) return null;
-  const title = match[1]!.replace(/\\([!-/:-@[-`{-~])/g, "$1").trim();
+  const start = /^ {0,3}# +/.exec(line);
+  if (!start) return null;
+  const title = withoutClosingHashes(line.slice(start[0].length), " ")
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    .trim();
   return title.length > 0 ? title : null;
 }
 

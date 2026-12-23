@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { parseDocumentBody, serializeDocumentBody } from "../editor/markdown";
+import { codeEnds } from "../editor/markdownLexer";
 import { CoreError } from "../errors";
 import { trackedLink } from "./links";
 
@@ -39,7 +40,8 @@ const EXTERNAL_RE = /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i;
 const LINK_RE =
   /\[\[([^\[\]\r\n|]{1,300})\]\]|(?<!!)\[((?:\\.|[^\[\]\\\r\n])*)\]\(([^()\s]+)\)/g;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
-const CODE_SPAN_RE = /(`+)(?:(?!\1)[\s\S])*?\1(?!`)/g;
+/** An escaped character, or backticks that may open code. */
+const TICKS_RE = /\\[^]|`+/g;
 
 function resolveRelativePath(
   folderPath: readonly string[],
@@ -77,10 +79,14 @@ function splitProse(markdown: string): Array<{ text: string; prose: boolean }> {
   const flushProse = () => {
     if (!buffer) return;
     let last = 0;
-    for (const span of buffer.matchAll(CODE_SPAN_RE)) {
-      parts.push({ text: buffer.slice(last, span.index), prose: true });
-      parts.push({ text: span[0], prose: false });
-      last = span.index + span[0].length;
+    const endOfCode = codeEnds(buffer);
+    for (const { 0: ticks, index } of buffer.matchAll(TICKS_RE)) {
+      if (index < last || ticks.startsWith("\\")) continue;
+      const end = endOfCode(index, ticks.length);
+      if (end === undefined) continue;
+      parts.push({ text: buffer.slice(last, index), prose: true });
+      parts.push({ text: buffer.slice(index, end), prose: false });
+      last = end;
     }
     parts.push({ text: buffer.slice(last), prose: true });
     buffer = "";

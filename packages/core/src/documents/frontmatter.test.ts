@@ -324,6 +324,35 @@ describe("title heading", () => {
     expect(parseTitleHeading("#no space")).toBeNull();
     expect(parseTitleHeading("# ")).toBeNull();
   });
+  it.each([
+    ["# #", "#"],
+    ["# ##  ", "##"],
+    ["#  # #", "#"],
+    ["# a # #", "a #"],
+    ["# C#", "C#"],
+    ["# a \\# #", "a #"],
+    ["# a \\#", "a #"],
+    ["# a #\t", "a #"],
+    ["# a\t#", "a\t#"],
+    ["# a\u2028b #", "a\u2028b"],
+    ["#\ta", null],
+    ["    # a", null],
+    ["#   ##", "##"],
+    ["#    ", null],
+  ])("reads %j as %j", (line, title) => {
+    expect(parseTitleHeading(line)).toBe(title);
+  });
+  it.each([
+    ["spaces", `# a${" ".repeat(200_000)}b`],
+    ["spaces and hashes", `# a${" #".repeat(100_000)}b`],
+    ["hashes", `# a ${"#".repeat(200_000)}b`],
+    ["only spaces", `#${" ".repeat(200_000)}`],
+  ])("reads a line of 200,000 characters in time: %s", (_name, line) => {
+    const started = performance.now();
+    const title = parseTitleHeading(line);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(title).toBe(line.slice(2).trim() || null);
+  });
 });
 
 it.each(["\u2028", "\u2029"])(

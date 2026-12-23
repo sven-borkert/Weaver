@@ -61,6 +61,15 @@ describe("pythonDefinitions", () => {
       { kind: "def", name: "b", line: 6, bodyLine: 7, start: 6, end: 8 },
     ]);
   });
+  it("reads a comment of 200,000 characters in time", () => {
+    const comment = `# ${"#".repeat(200_000)}\u2028x`;
+    const started = performance.now();
+    const [found] = pythonDefinitions(
+      `def f( ${comment}\n    x: int,\n):  ${comment}\n    return x\n`,
+    );
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(found?.bodyLine).toBe(3);
+  });
   it("finds the body after a signature with a trailing comment", () => {
     expect(
       pythonDefinitions(

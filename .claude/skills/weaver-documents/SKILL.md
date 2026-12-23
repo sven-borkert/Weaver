@@ -577,6 +577,9 @@ src>` can become an image without width and unknown attributes are dropped.
   in a list item or below a list; whitespace-only paragraphs disappear, except the
   first one of an item with a block below it, which is written as `&nbsp;`; marks
   leave the white space at their edges and line breaks (`withPlainEdges`).
+  Tables are written by `tableMarkdown` (`editor/tableMarkdown.ts`): the columns line up
+  unless the padding alone would exceed `MAX_MARKDOWN_CHARS`, and the validator refuses a
+  table with more cells than a document can hold.
   Table cells: `MarkdownTable` escapes every `|` of a rendered cell
   as `\|` (also inside code spans; the parser restores it), and
   `serializeDocumentBody` flattens a multi-block cell to one paragraph whose
@@ -624,8 +627,10 @@ src>` can become an image without width and unknown attributes are dropped.
   budgets hold for a whole document: quotes read again for the lines below them
   (`MAX_REREAD`) and cells that fill up short table rows (`MAX_ADDED_CELLS`; a table beyond
   it stays text). `editor/boundedRules.ts` replaces the rules of `marked` that try every
-  split of a long run. Patterns such as `/\s+$/` do that too; use `trimEnd` or
-  `trimSpaceEnd`. A tokenizer must not search beyond what it reads and returns `-1` from
+  split of a long run. Patterns such as `/\s+$/`, ` +#*$` or `:\s*(.*)$` do that too,
+  the last one as soon as a line contains U+2028: use `trim` and `documents/textEnds.ts`
+  (`withoutEnd`, `withoutClosingHashes`; `cutWhole` cuts without splitting an emoji).
+  A tokenizer must not search beyond what it reads and returns `-1` from
   `start`: `marked` calls that hook for each paragraph and word. A new construct that may
   interrupt text belongs into `nextBlock` or `readInline`. Also avoid `indexOf` over the
   children while writing (`positionOf` in `editor/markdown.ts`).

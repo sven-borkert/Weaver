@@ -3,10 +3,10 @@ import { pythonDefinitions } from "../documents/pythonOutline";
 import {
   MAX_KNOWLEDGE_CHUNK_CHARACTERS,
   MAX_KNOWLEDGE_CHUNKS,
-  MAX_KNOWLEDGE_HEADING_COMPONENT_CHARACTERS,
   contentHash,
   type KnowledgeChunk,
 } from "./chunking";
+import { canonicalHeadingComponent } from "./sectionAnchors";
 
 export type ChunkPythonInput = {
   documentId: string;
@@ -20,14 +20,6 @@ export type ChunkPythonInput = {
 
 type Group = { headingPath: string[]; lines: string[] };
 
-function bounded(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, MAX_KNOWLEDGE_HEADING_COMPONENT_CHARACTERS);
-}
-
 function trimBlankEdges(lines: string[]): string[] {
   let from = 0;
   let to = lines.length;
@@ -39,7 +31,7 @@ function trimBlankEdges(lines: string[]): string[] {
 /** Groups in file order: module-level code under the title, one group per top-level definition. */
 function pythonGroups(text: string, title: string): Group[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const root = bounded(title);
+  const root = canonicalHeadingComponent(title);
   const groups: Group[] = [];
   const push = (headingPath: string[], from: number, to: number) => {
     const body = trimBlankEdges(lines.slice(from, to));
@@ -49,7 +41,10 @@ function pythonGroups(text: string, title: string): Group[] {
   for (const definition of pythonDefinitions(text)) {
     push([root], cursor, definition.start);
     push(
-      [root, bounded(`${definition.kind} ${definition.name}`)],
+      [
+        root,
+        canonicalHeadingComponent(`${definition.kind} ${definition.name}`),
+      ],
       definition.start,
       definition.end,
     );

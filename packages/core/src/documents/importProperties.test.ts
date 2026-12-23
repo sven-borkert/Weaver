@@ -41,6 +41,14 @@ describe("importedProperties", () => {
     expect(importedProperties(header({ reviewExempt: true }))).toBeUndefined();
   });
 
+  it("reads lines of 200,000 characters in time", () => {
+    const run = " ".repeat(200_000);
+    const text = `---\ntype:${run}entity\u2028x\ntags:\n  -${run}a\u2028x\n  -${run}b\n---\n`;
+    const started = performance.now();
+    expect(importedProperties(text)?.tags).toContain("b");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("returns undefined for plain files", () => {
     expect(importedProperties("# T\n\nBody\n")).toBeUndefined();
   });

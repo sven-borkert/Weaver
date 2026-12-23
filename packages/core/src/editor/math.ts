@@ -88,8 +88,10 @@ const sourceOf = (attrs: Record<string, unknown> | undefined): string =>
 
 function inlineMathMarkdown(source: string): string {
   const escaped = source
-    .replace(/\s*\n\s*/g, " ")
-    .trim()
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ")
     .replace(/\\[\s\S]|\$/g, (match) => (match === "$" ? "\\$" : match));
   if (!escaped) return "";
   // A trailing lone backslash would escape the closing dollar.

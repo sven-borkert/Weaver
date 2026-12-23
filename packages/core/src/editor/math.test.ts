@@ -233,6 +233,25 @@ describe("math block Markdown", () => {
   });
 });
 
+describe("formulas with long runs of spaces", () => {
+  it("are written in time", () => {
+    const formula = inline(`x${" ".repeat(4_998)}y`);
+    const started = performance.now();
+    const markdown = serializeDocumentBody(
+      doc(paragraph(...Array.from({ length: 380 }, () => formula))),
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(markdown).toContain("$x");
+  });
+
+  it("lose the white space around their line breaks", () => {
+    const markdown = serializeDocumentBody(
+      doc(paragraph(inline(" a \n\t\n b  c\r\n"))),
+    );
+    expect(markdown).toBe("$a b  c$\n");
+  });
+});
+
 describe("validation", () => {
   it("accepts formulas", () => {
     expect(() =>

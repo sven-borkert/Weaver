@@ -37,23 +37,26 @@ function yamlFields(block: string): Map<string, string | string[]> {
   const fields = new Map<string, string | string[]>();
   const lines = block.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const entry = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(lines[i]!);
-    if (!entry) continue;
-    const key = entry[1]!.toLowerCase();
+    const line = lines[i]!;
+    const start = /^([A-Za-z][\w-]*):/.exec(line);
+    if (!start) continue;
+    const key = start[1]!.toLowerCase();
     if (fields.has(key)) continue;
-    if (entry[2]!.trim() === "") {
+    const value = line.slice(start[0].length).trim();
+    if (value === "") {
       const items: string[] = [];
       while (i + 1 < lines.length) {
-        const item = /^\s*-\s+(.*)$/.exec(lines[i + 1]!);
+        const next = lines[i + 1]!;
+        const item = /^\s*-\s/.exec(next);
         if (!item) break;
-        items.push(scalar(item[1]!));
+        items.push(scalar(next.slice(item[0].length)));
         i++;
       }
       fields.set(key, items);
     } else if (key === "tags" || key === "aliases") {
-      fields.set(key, inlineList(entry[2]!));
+      fields.set(key, inlineList(value));
     } else {
-      fields.set(key, scalar(entry[2]!));
+      fields.set(key, scalar(value));
     }
   }
   return fields;

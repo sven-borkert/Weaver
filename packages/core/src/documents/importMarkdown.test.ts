@@ -90,6 +90,17 @@ describe("importTitle", () => {
     const long = "x".repeat(300);
     expect(importTitle(`---\ntitle: ${long}\n---\n`, "a.md")).toHaveLength(200);
   });
+  it("caps a title between characters", () => {
+    const long = "x".repeat(199);
+    expect(importTitle(`# ${long}😀 end`, "a.md")).toBe(long);
+    expect(importTitle("", `${long}😀 end.md`)).toBe(`X${long.slice(1)}`);
+  });
+  it("reads a title line of 200,000 characters in time", () => {
+    const line = `title:${" ".repeat(200_000)}a\u2028b`;
+    const started = performance.now();
+    expect(importTitle(`---\n${line}\n---\n`, "file.md")).toBe("a b");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
   it("sanitizes JSON-escaped paragraph separators from a quoted frontmatter title", () => {
     const title = importTitle(
       '---\ntitle: "para one\\u2028para two"\n---\n',

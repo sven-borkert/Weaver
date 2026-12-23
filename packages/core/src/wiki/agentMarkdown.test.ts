@@ -124,6 +124,20 @@ describe("preprocessAgentMarkdown", () => {
     expect(result.unresolvedLinks).toEqual([]);
   });
 
+  it("resolves links behind backticks that open no code", async () => {
+    const source = "\\` [[Alpha]] \\` and ``` [[Alpha]] ``";
+    expect((await run(source)).markdown).toBe(
+      source.replaceAll("[[Alpha]]", `[Alpha](weaver://document/${DOC})`),
+    );
+  });
+
+  it("reads 200,000 backticks that open no code in time", async () => {
+    const started = performance.now();
+    const result = await run(`a ${"`".repeat(200_000)} [[Alpha]]`);
+    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(result.markdown).toContain(`[Alpha](weaver://document/${DOC})`);
+  });
+
   it("looks a repeated target up once", async () => {
     let calls = 0;
     await preprocessAgentMarkdown(

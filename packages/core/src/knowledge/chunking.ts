@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   MAX_DOCUMENT_SECTION_HEADING_CHARACTERS,
+  canonicalHeadingComponent,
   projectDocumentSectionAnchors,
 } from "./sectionAnchors";
 
@@ -233,7 +234,7 @@ export function chunkMarkdown(input: ChunkMarkdownInput): KnowledgeChunk[] {
 
 function markdownBlocks(markdown: string, title: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
-  const titleHeading = boundedHeadingComponent(title);
+  const titleHeading = canonicalHeadingComponent(title);
   const headingLevels: string[] = [];
   let navigationAnchor: string | null = null;
   let paragraph: string[] = [];
@@ -339,14 +340,6 @@ function markdownBlocks(markdown: string, title: string): MarkdownBlock[] {
   flushEmptyHeading();
 
   return blocks;
-}
-
-function boundedHeadingComponent(value: string): string {
-  return value
-    .normalize("NFKC")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, MAX_KNOWLEDGE_HEADING_COMPONENT_CHARACTERS);
 }
 
 function isFenceEnd(line: string, marker: "`" | "~", length: number): boolean {

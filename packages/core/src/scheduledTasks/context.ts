@@ -245,6 +245,11 @@ export function cutToBytes(text: string, maxBytes: number): string {
   return `${text.slice(0, end)}${TRUNCATION_MARKER}`;
 }
 
+/** Whether `cutToBytes` left nothing of a text. */
+export function isCutAway(cut: string): boolean {
+  return ["", TRUNCATION_MARKER.trim()].includes(cut.trim());
+}
+
 /** Stored rows key their cells by column id; the sample renders human column names. */
 function flattenTableRows(
   columns: Array<{ id: string; name: string }>,

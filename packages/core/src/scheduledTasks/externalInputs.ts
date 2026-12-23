@@ -23,7 +23,7 @@ import {
   prepareExternalCall,
 } from "../services/externalMcp";
 import { assertProjectRole } from "../services/projectAccess";
-import { cutToBytes } from "./context";
+import { cutToBytes, isCutAway } from "./context";
 import type { TaskFailureCode } from "./scheduleSchema";
 
 export type SavedExternalInput = ExternalInput & { id: string };
@@ -313,7 +313,7 @@ export async function fetchTaskExternalInputs(
       const room = share - Buffer.byteLength(prefix + suffix);
       const raw = externalInputJson(result.output);
       const body = cutToBytes(raw, room);
-      if (!body || (body !== raw && !body.replace(/\s*_\[truncated\]_$/, "")))
+      if (isCutAway(body))
         throw new ExternalInputFailure("EXTERNAL_CONTEXT_LIMIT");
       source.truncated ||= body !== raw;
       summary.truncated = source.truncated;

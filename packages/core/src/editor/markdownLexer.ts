@@ -7,6 +7,7 @@ import {
   type Tokens,
   type TokensList,
 } from "marked";
+import { withoutEnd } from "../documents/textEnds";
 import {
   BLOCK_RULES,
   INLINE_RULES,
@@ -24,7 +25,7 @@ import {
 } from "./listItems";
 import { MARK_TAGS, matchUnderline } from "./markSigns";
 import { matchMathBlock } from "./math";
-import { SourceLines, trimSpaceEnd } from "./sourceLines";
+import { SourceLines } from "./sourceLines";
 
 type Links = TokensList["links"];
 type InlineRules = Tokenizer["rules"]["inline"];
@@ -137,7 +138,7 @@ function coverMarks(text: string, links: Links, rules: InlineRules): string {
 }
 
 /** Finds the end of the code that a run of backticks starts; the starts asked for must ascend. */
-function codeEnds(
+export function codeEnds(
   text: string,
 ): (start: number, length: number) => number | undefined {
   const runs = new Map<number, number[]>();
@@ -763,7 +764,7 @@ function pushToken(tokens: Token[], token: Token): void {
 function dropSpacesAtEnd(tokens: Token[]): void {
   const last = tokens.at(-1);
   if (last?.type !== "escape") return;
-  last.text = trimSpaceEnd((last as Tokens.Escape).text);
+  last.text = withoutEnd((last as Tokens.Escape).text, " \t\r\n");
   if (last.text === "") tokens.pop();
 }
 

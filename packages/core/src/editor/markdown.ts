@@ -2,6 +2,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import type { MarkdownToken } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import { classifyImageSrc } from "../documents/images";
+import { withoutEnd } from "../documents/textEnds";
 import { CANONICAL_UUID_RE } from "../tables/validation";
 import { documentExtensions } from "./extensions";
 import { withImageLink } from "./imageLink";
@@ -25,8 +26,8 @@ import {
 import { documentMarked, withLinkDefinitions } from "./markdownLexer";
 import { escapePlusSigns, writeInline } from "./markSigns";
 import { escapeMathInText, MAX_MATH_CHARS } from "./math";
-import { trimSpaceEnd } from "./sourceLines";
 import { OUTSIDE_TABLE_CELLS } from "./tableCells";
+import { isTableTooLarge } from "./tableMarkdown";
 
 let schema: ReturnType<typeof getSchema> | undefined;
 
@@ -103,6 +104,8 @@ function validateContentBounds(json: unknown): void {
         const refused = OUTSIDE_TABLE_CELLS.get(object.type);
         if (refused) throw new Error(`${refused} must be outside table cells`);
       }
+      if (object.type === "table" && isTableTooLarge(object))
+        throw new Error("table too large");
       const tableCell =
         object.type === "tableCell" || object.type === "tableHeader";
       if (tableCell) {
@@ -457,7 +460,7 @@ export function appendDocumentBlocks(
   body: string,
   blocks: JSONContent[],
 ): string | null {
-  const base = trimSpaceEnd(body);
+  const base = withoutEnd(body, " \t\r\n");
   if (!base) return null;
   const added = serializeDocumentBody({ type: "doc", content: blocks });
   const joined = `${base}\n\n${added}`;
