@@ -67,7 +67,9 @@ See `weaver-admin` for the operational insight services and shared paging contra
   `password`/`oidc`, the client `address`, and for a failed single sign-on a
   short error `code`). A session that only replaces one (password change) is not
   a sign-in. Never record the typed e-mail address: people type passwords there.
-  The account lookup of a failure is not awaited.
+  The account of a failure comes from the address Better Auth parsed
+  (`onSignInRefused`, only after a 401/403 from the password check) and its
+  lookup is not awaited. Never parse the request body again.
 - `system:admin` implies `llm:admin`, is effective on a personal key only while its owner remains a global Admin, and is never an OAuth scope. Admin contracts live in `ADMIN_TOOLS`, never `ASSISTANT_TOOLS`; admin services begin with `assertSystemAdmin` (LLM services use `assertLlmAdmin`).
 - The Diagnostics page uses React Hook Form plus Zod, preserves dirty fields across refetch, and synchronously serializes save/prune from validation or confirmation through mutation settlement.
 - The Events list defaults to Info and above using `excludeDebug: true` before pagination. Exact severity takes precedence; Debug and All severities are explicit choices. Unfiltered service/MCP reads retain all severities. Routine `project.git-sync`, `task.tick`, and `assistant.reconcile` start/completion rows use debug; failures stay error. Debug remains captured at Standard/Verbose and follows normal event retention. Migration `20260921001300_routine_job_diagnostic_severity` reclassifies historical info rows for those checks without deleting them.

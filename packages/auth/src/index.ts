@@ -2,6 +2,7 @@ import { createPinnedFetch } from "@weaver/config/outboundFetch";
 import type { OidcResolver } from "@weaver/config/oidc";
 import { revokeSelfContainedToken } from "./oauthRevocation";
 import { oidcPlugin, type WeaverOidcOptions } from "./oidc";
+import { signInRefusalPlugin } from "./signInRefusal";
 import {
   isAllowedWhilePasswordChangeRequired,
   isPasswordChangeRequired,
@@ -181,6 +182,8 @@ export type WeaverAuthOptions = {
   basePath?: string;
   /** Runs after every session creation; `signIn` is set only when a sign-in created it. */
   onSignIn?: (userId: string, signIn?: SignIn) => Promise<void>;
+  /** Runs when the password check refused a sign-in; `email` must never be kept. */
+  onSignInRefused?: (request: Request, email: string) => void;
   /** The consumer must summarize before logging: this error is unsanitized. */
   onSignInError?: (error: unknown) => void;
   /** The consumer must summarize before logging: this error is unsanitized. */
@@ -361,6 +364,9 @@ export function createWeaverAuth(options: WeaverAuthOptions) {
       : { rateLimit: { enabled: options.rateLimitEnabled } }),
     plugins: [
       admin({ adminRoles: ["Admin"], defaultRole: "User" }),
+      ...(options.onSignInRefused
+        ? [signInRefusalPlugin(options.onSignInRefused)]
+        : []),
       organization({ allowUserToCreateOrganization: false }),
       ...(options.oidc || options.oidcResolver
         ? [

@@ -10,7 +10,7 @@ import { nextCookies } from "better-auth/next-js";
 import { env } from "~/env";
 import { normalizeBasePath, withBasePath } from "~/lib/basePath";
 import { captureError } from "@weaver/core/diagnostics/writer";
-import { recordSignIn } from "./signInEvents";
+import { noteRefusedSignIn, recordSignIn } from "./signInEvents";
 
 export const MCP_RESOURCE_URL = mcpResourceUrl(env);
 /** Public auth mount, base path included: the JWT `iss` and advertised endpoints (spec §26.6). */
@@ -43,6 +43,7 @@ export const auth = createWeaverAuth({
       data: { lastLoginAt: new Date() },
     });
   },
+  onSignInRefused: noteRefusedSignIn,
   onSignInError: (error) =>
     captureError({
       event: "auth.plugin.failed",

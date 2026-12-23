@@ -116,6 +116,63 @@ describe("sign-in audit events", () => {
     expect(stored).not.toContain("wrong-password-123");
   });
 
+  it.each([
+    "application/x-www-form-urlencoded",
+    "APPLICATION/X-WWW-Form-Urlencoded",
+  ])(
+    "names only the account that was tried for two email fields sent as %s",
+    async (contentType) => {
+      const first = await makeUser("User", "audit-first");
+      const second = await makeUser("User", "audit-second");
+      const send = (password: string) =>
+        POST(
+          new Request(`${AUTH_URL}/sign-in/email`, {
+            method: "POST",
+            headers: {
+              "content-type": contentType,
+              origin: new URL(AUTH_URL).origin,
+            },
+            body: new URLSearchParams([
+              ["email", first.email],
+              ["email", second.email],
+              ["password", password],
+            ]).toString(),
+          }),
+        );
+
+      const refused = await send("wrong-password-123");
+      await vi.waitFor(async () =>
+        expect(await events("auth.signin.failed")).toHaveLength(1),
+      );
+      const [row] = await events("auth.signin.failed");
+
+      // The right password shows which of the two Better Auth takes.
+      const accepted = await send(TEST_PASSWORD);
+      if (refused.status === 401) {
+        const body = (await accepted.json()) as { user: { id: string } };
+        expect(row!.userId).toBe(body.user.id);
+      } else {
+        expect(row!.userId).toBeNull();
+      }
+    },
+  );
+
+  it("names the account when a banned user's password was right", async () => {
+    const user = await makeUser("User", "audit-banned");
+    await getPrisma().user.update({
+      where: { id: user.id },
+      data: { banned: true },
+    });
+
+    expect((await signIn(user.email, TEST_PASSWORD)).status).toBe(403);
+
+    await vi.waitFor(async () =>
+      expect(await events("auth.signin.failed")).toEqual([
+        expect.objectContaining({ userId: user.id, statusCode: 403 }),
+      ]),
+    );
+  });
+
   it("records a failed single sign-on with its error code", async () => {
     const response = await GET(
       new Request(`${AUTH_URL}/callback/oidc?error=access_denied`, {

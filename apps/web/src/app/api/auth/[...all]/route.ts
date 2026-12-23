@@ -19,12 +19,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const submitted = new URL(request.url).pathname.endsWith("/sign-in/email")
-    ? request.clone()
-    : undefined;
-  const response = await handlers.POST(withAuthRequestBasePath(request));
-  if (submitted && response.status >= 400) {
-    recordFailedPasswordSignIn(submitted, response.status);
+  const forwarded = withAuthRequestBasePath(request);
+  const response = await handlers.POST(forwarded);
+  if (
+    response.status >= 400 &&
+    new URL(request.url).pathname.endsWith("/sign-in/email")
+  ) {
+    recordFailedPasswordSignIn(forwarded, response.status);
   }
   return response;
 }

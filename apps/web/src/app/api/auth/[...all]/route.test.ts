@@ -1,0 +1,55 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  handler: vi.fn<(request: Request) => Promise<Response>>(),
+  findUser: vi.fn(),
+  emit: vi.fn(),
+  track: vi.fn<(task: Promise<unknown>) => void>(),
+}));
+vi.mock("~/server/auth", () => ({ auth: { handler: mocks.handler } }));
+vi.mock("~/env", () => ({ env: { WEAVER_AUTH_TRUST_PROXY: true } }));
+vi.mock("@weaver/db", () => ({ db: { user: { findUnique: mocks.findUser } } }));
+vi.mock("@weaver/core/diagnostics/writer", () => ({
+  emitDiagnostic: mocks.emit,
+  trackDiagnosticTask: mocks.track,
+}));
+
+import { POST } from "./route";
+
+describe("failed password sign-in", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([400, 415, 429])(
+    "records a %i refusal without reading the body or asking for the account",
+    async (status) => {
+      mocks.handler.mockResolvedValue(new Response(null, { status }));
+      const request = new Request("http://localhost/api/auth/sign-in/email", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-real-ip": "203.0.113.9",
+        },
+        body: JSON.stringify({ email: "someone@example.test" }),
+      });
+      const clone = vi.spyOn(request, "clone");
+
+      expect((await POST(request)).status).toBe(status);
+
+      const events = [
+        ...mocks.emit.mock.calls.map(([event]) => event as object),
+        ...(await Promise.all(mocks.track.mock.calls.map(([task]) => task))),
+      ];
+      expect(events).toEqual([
+        expect.objectContaining({
+          event: "auth.signin.failed",
+          statusCode: status,
+          details: { method: "password", address: "203.0.113.9" },
+        }),
+      ]);
+      expect(events[0]).not.toHaveProperty("userId", expect.anything());
+      expect(clone).not.toHaveBeenCalled();
+      expect(request.bodyUsed).toBe(false);
+      expect(mocks.findUser).not.toHaveBeenCalled();
+    },
+  );
+});

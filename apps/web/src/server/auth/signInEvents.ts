@@ -21,16 +21,19 @@ export function recordSignIn(userId: string, signIn: SignIn): void {
   });
 }
 
-/** The account that the typed e-mail address belongs to; the address itself is never kept. */
-async function accountOf(submitted: Request): Promise<string | undefined> {
+// What Better Auth parsed from a request, held only until its event is written.
+const triedAddresses = new WeakMap<Request, string>();
+
+export function noteRefusedSignIn(request: Request, email: string): void {
+  triedAddresses.set(request, email);
+}
+
+/** The account that the typed address belongs to; the address itself is never kept. */
+async function accountOf(request: Request): Promise<string | undefined> {
+  const email = triedAddresses.get(request);
+  triedAddresses.delete(request);
+  if (email === undefined) return undefined;
   try {
-    const text = await submitted.text();
-    const email = submitted.headers
-      .get("content-type")
-      ?.includes("application/x-www-form-urlencoded")
-      ? new URLSearchParams(text).get("email")
-      : (JSON.parse(text) as { email?: unknown } | null)?.email;
-    if (typeof email !== "string") return undefined;
     const user = await db.user.findUnique({
       where: { email: email.toLowerCase() },
       select: { id: true },
@@ -41,14 +44,15 @@ async function accountOf(submitted: Request): Promise<string | undefined> {
   }
 }
 
+/** `request` is the one Better Auth answered; its body is not read again. */
 export function recordFailedPasswordSignIn(
-  submitted: Request,
+  request: Request,
   status: number,
 ): void {
-  const details = { method: "password", address: address(submitted.headers) };
+  const details = { method: "password", address: address(request.headers) };
   // Not awaited: the lookup must not show in the response time.
   trackDiagnosticTask(
-    accountOf(submitted).then((userId) => ({
+    accountOf(request).then((userId) => ({
       event: "auth.signin.failed",
       severity: "warn",
       message: `sign-in failed with ${status}`,
