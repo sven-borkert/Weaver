@@ -621,7 +621,9 @@ Public access requires a TLS reverse proxy and `AUTH_URL` set to its public
 HTTPS origin; the example's localhost URL is only for local access.
 Set `WEAVER_AUTH_TRUST_PROXY=true` in `web.env` only after confirming the
 proxy overwrites `X-Real-IP` on every request and clients cannot reach the web
-port directly. Copy `deploy/examples/docker-compose.yml`,
+port directly. The MCP server has its own switch, `WEAVER_MCP_TRUST_PROXY=true`,
+for a proxy that appends the client address to `X-Forwarded-For` while the MCP
+port stays private. Copy `deploy/examples/docker-compose.yml`,
 [`chromium-seccomp.json`](../deploy/examples/chromium-seccomp.json) and
 `deploy/examples/web.env.example` (as `web.env`) from the repository into
 an empty directory, then:

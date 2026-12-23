@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 function mappingBlock(source, key, indent) {
@@ -353,4 +353,40 @@ test("the quick start builds locally and publishes only on loopback", () => {
     "the root-served quick start must not inherit the /weaver build default",
   );
   assert.match(readFileSync(".gitignore", "utf8"), /^\.env\.quickstart$/m);
+});
+
+// A proxy switch set on the wrong service is silently ignored.
+test("compose sets only proxy variables that the service reads", () => {
+  const appOf = { web: "apps/web", "mcp-server": "apps/mcp-server" };
+  const reads = (app) =>
+    new Set(
+      readdirSync(`${app}/src`, { recursive: true })
+        .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
+        .flatMap((file) =>
+          [
+            ...readFileSync(`${app}/src/${file}`, "utf8").matchAll(
+              /env\.(WEAVER_\w*TRUST_PROXY)/g,
+            ),
+          ].map((match) => match[1]),
+        ),
+    );
+  for (const file of [
+    "docker-compose.yml",
+    "deploy/examples/docker-compose.yml",
+  ]) {
+    const services = mappingBlock(readFileSync(file, "utf8"), "services", 0);
+    for (const [, service] of services.matchAll(/^  ([\w-]+):$/gm)) {
+      const set = [
+        ...mappingBlock(services, service, 2).matchAll(
+          /^\s+(WEAVER_\w*TRUST_PROXY):/gm,
+        ),
+      ].map((match) => match[1]);
+      const read = appOf[service] ? reads(appOf[service]) : new Set();
+      for (const name of set)
+        assert.ok(
+          read.has(name),
+          `${file}: ${service} does not read ${name}; it reads ${[...read]}`,
+        );
+    }
+  }
 });

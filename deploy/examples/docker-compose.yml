@@ -140,8 +140,8 @@ services:
     environment:
       NODE_ENV: production
       NODE_OPTIONS: "--disable-warning=ExperimentalWarning"
-      # Opt in only behind a proxy that replaces client-supplied X-Real-IP.
-      WEAVER_AUTH_TRUST_PROXY: ${WEAVER_AUTH_TRUST_PROXY:-false}
+      # Opt in only behind a proxy that appends the client address to X-Forwarded-For.
+      WEAVER_MCP_TRUST_PROXY: ${WEAVER_MCP_TRUST_PROXY:-false}
       NEXT_PUBLIC_BASE_PATH: ${WEAVER_BASE_PATH:-/weaver}
       WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX: ${WEAVER_PROJECT_API_OPERATION_LOCK_POOL_MAX:-2}
       WEAVER_DATA_DIR: /data
