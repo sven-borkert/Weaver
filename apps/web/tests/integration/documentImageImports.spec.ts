@@ -656,3 +656,91 @@ describe("importing images from Word files", () => {
     ]);
   });
 });
+
+describe("the total size of one document's images", () => {
+  beforeAll(() => {
+    vi.stubEnv("WEAVER_INGESTION_MAX_FILE_BYTES", "16777216");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+  });
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  const total = {
+    code: "BAD_REQUEST",
+    details: { field: "markdown" },
+    message:
+      "the images of this document exceed 64 MiB in total; use fewer or smaller pictures",
+  };
+  const body = (sources: string[]) =>
+    parseDocumentBody(sources.map((src) => `![x](${src})\n`).join("\n"));
+
+  async function member(suffix: string) {
+    const user = await makeUser("User", `image-total-${suffix}`);
+    const project = await makeProject(`Image total ${suffix}`);
+    await addMembership(project.id, user.id, "Editor");
+    return { db: getPrisma(), user, project, actor: writer(user) };
+  }
+
+  it("is 64 MiB unless the caller sets less", async () => {
+    const { db, user, project, actor } = await member("default");
+    const large = Buffer.alloc(9 * 1024 ** 2);
+    png(3).copy(large);
+    const sources: string[] = [];
+    for (let index = 0; index < 8; index += 1)
+      sources.push(
+        imageReference(
+          (await upload(project.id, user, `large-${index}.png`, large)).id,
+        ),
+      );
+    const input = { projectId: project.id, contentJson: body(sources) };
+    await expect(checkImageReferences(db, actor, input)).rejects.toMatchObject(
+      total,
+    );
+    await expect(
+      resolveImageReferences(db, actor, {
+        ...input,
+        assetsSlug: "doc",
+        takenNames: new Set(),
+      }),
+    ).rejects.toMatchObject(total);
+    await expect(
+      checkImageReferences(db, actor, {
+        projectId: project.id,
+        contentJson: body(sources.slice(0, 7)),
+      }),
+    ).resolves.toEqual({ images: 7 });
+  });
+
+  it("is named when a caller's remainder is too small for a picture", async () => {
+    const { db, user, project, actor } = await member("remainder");
+    const file = await upload(project.id, user, "one.png", fileImage);
+    const shot = Buffer.concat([PNG_SIGNATURE, Buffer.from("word-total")]);
+    const word = await upload(
+      project.id,
+      user,
+      "one.docx",
+      Buffer.from(
+        await buildDocx({
+          images: { rId1: { target: "media/image1.png", bytes: shot } },
+        }),
+      ),
+    );
+    const shotId = createHash("sha256").update(shot).digest("hex");
+    for (const source of [
+      imageReference(file.id),
+      imageReference(word.id, shotId),
+    ])
+      await expect(
+        resolveImageReferences(db, actor, {
+          projectId: project.id,
+          contentJson: body([source]),
+          assetsSlug: "doc",
+          takenNames: new Set(),
+          maxTotalBytes: 5,
+        }),
+      ).rejects.toMatchObject(total);
+  });
+});

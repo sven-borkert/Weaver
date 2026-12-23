@@ -582,8 +582,8 @@ pins `archive.ts`'s own imports to `node:zlib` and `./errors` (and
   page kept, so an image can repeat on the next page; images cut by
   `imagesTruncated` cannot be fetched by cursor.
 - A write holds the pictures it copies in memory until the commit (at most
-  100 × `WEAVER_DOCUMENT_IMAGE_MAX_BYTES`), and one Word file at a time while
-  it is scanned (at most 64 MiB); nothing else of a Word file is retained.
+  64 MiB in total), and one Word file at a time while it is scanned (at most
+  64 MiB); nothing else of a Word file is retained.
 - Word/Excel/PDF/JSON/text/Markdown/CSV/YAML reads re-parse on every call;
   OneNote uses the cache described below.
 - Two silent caps stack on a dropdown list: the reader's own `maxControls`

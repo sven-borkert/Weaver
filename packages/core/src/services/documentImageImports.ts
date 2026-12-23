@@ -21,7 +21,10 @@ import {
   imageExtension,
   sniffImageType,
 } from "../documents/images";
-import { MAX_IMPORTED_IMAGES } from "../documents/limits";
+import {
+  MAX_IMPORT_IMAGE_BYTES,
+  MAX_IMPORTED_IMAGES,
+} from "../documents/limits";
 import { CoreError, isCoreError } from "../errors";
 import { readBlob } from "../ingestion/blobStore";
 import {
@@ -37,20 +40,31 @@ const invalid = (src: string, reason: string) =>
     field: "markdown",
   });
 
+const totalExceeded = () =>
+  new CoreError(
+    "BAD_REQUEST",
+    `the images of this document exceed ${MAX_IMPORT_IMAGE_BYTES / 1024 ** 2} MiB in total; use fewer or smaller pictures`,
+    { field: "markdown" },
+  );
+
 type Source = { src: string; reference: ImageReference };
 type Limits = {
   dataDir: string;
   maxBytes: number;
+  maxTotalBytes: number;
+  /** Bytes of the pictures the Word lookups hold. */
+  wordBytes: number;
   /** Image ids the write references, per artifact id. */
   wanted: Map<string, Set<string>>;
   /** One lookup per Word file, by artifact id and content digest. */
   wordLookups: Map<string, Promise<WordImageLookup>>;
 };
 
-type Located =
+type Located = { byteSize: number } & (
   | { kind: "notebook"; artifactId: string; contentDigest: string }
   | { kind: "word"; bytes: Uint8Array }
-  | { kind: "file"; contentDigest: string };
+  | { kind: "file"; contentDigest: string }
+);
 
 function notebookAssetError(src: string, error: unknown): never {
   if (!isCoreError(error)) throw error;
@@ -93,6 +107,7 @@ async function locateWordImage(
     throw invalid(src, "is in a Word file too large to copy images from");
   const key = `${reference.artifactId}/${artifact.contentDigest}`;
   let lookup = limits.wordLookups.get(key);
+  const first = !lookup;
   if (!lookup) {
     lookup = lookUpWordImages(
       projectId,
@@ -105,8 +120,14 @@ async function locateWordImage(
   const found = await lookup.catch(() => {
     throw invalid(src, "is no longer stored");
   });
+  if (first) {
+    // Every picture held is referenced, so their sum is part of the total.
+    for (const image of found.images.values())
+      limits.wordBytes += image.byteLength;
+    if (limits.wordBytes > limits.maxTotalBytes) throw totalExceeded();
+  }
   const bytes = found.images.get(reference.assetId);
-  if (bytes) return { kind: "word", bytes };
+  if (bytes) return { kind: "word", bytes, byteSize: bytes.byteLength };
   if (!found.complete)
     throw invalid(
       src,
@@ -158,6 +179,7 @@ async function locateImage(
       kind: "notebook",
       artifactId: artifact.id,
       contentDigest: artifact.contentDigest,
+      byteSize: asset.byteSize,
     };
   }
   if (
@@ -166,7 +188,11 @@ async function locateImage(
     throw invalid(src, "is not a PNG, JPEG, WebP or GIF image file");
   if (artifact.byteSize > limits.maxBytes)
     throw invalid(src, "exceeds the document image size limit");
-  return { kind: "file", contentDigest: artifact.contentDigest };
+  return {
+    kind: "file",
+    contentDigest: artifact.contentDigest,
+    byteSize: artifact.byteSize,
+  };
 }
 
 async function loadImage(
@@ -176,6 +202,7 @@ async function loadImage(
   src: string,
   reference: ImageReference,
   limits: Limits,
+  remaining: number,
 ): Promise<Uint8Array> {
   const located = await locateImage(
     db,
@@ -185,6 +212,7 @@ async function loadImage(
     reference,
     limits,
   );
+  if (located.byteSize > remaining) throw totalExceeded();
   if (located.kind === "word") return located.bytes;
   if (located.kind === "notebook") {
     return (
@@ -211,7 +239,10 @@ async function loadImage(
   return bytes;
 }
 
-function imageLimits(sources: readonly Source[]): Limits {
+function imageLimits(
+  sources: readonly Source[],
+  maxTotalBytes = MAX_IMPORT_IMAGE_BYTES,
+): Limits {
   const env = parseServerEnv(process.env);
   const wanted = new Map<string, Set<string>>();
   for (const { reference } of sources) {
@@ -222,6 +253,8 @@ function imageLimits(sources: readonly Source[]): Limits {
   return {
     dataDir: env.WEAVER_DATA_DIR,
     maxBytes: env.WEAVER_DOCUMENT_IMAGE_MAX_BYTES,
+    maxTotalBytes,
+    wordBytes: 0,
     wanted,
     wordLookups: new Map(),
   };
@@ -257,8 +290,19 @@ export async function checkImageReferences(
   const sources = imageSources(input.contentJson);
   if (!sources.length) return { images: 0 };
   const limits = imageLimits(sources);
-  for (const { src, reference } of sources)
-    await locateImage(db, actor, input.projectId, src, reference, limits);
+  let total = 0;
+  for (const { src, reference } of sources) {
+    const located = await locateImage(
+      db,
+      actor,
+      input.projectId,
+      src,
+      reference,
+      limits,
+    );
+    total += located.byteSize;
+    if (total > limits.maxTotalBytes) throw totalExceeded();
+  }
   return { images: sources.length };
 }
 
@@ -276,20 +320,24 @@ export async function resolveImageReferences(
 ): Promise<{ contentJson: JSONContent; assets: DocumentAssetFile[] }> {
   const sources = imageSources(input.contentJson);
   if (!sources.length) return { contentJson: input.contentJson, assets: [] };
-  const limits = imageLimits(sources);
+  const limits = imageLimits(sources, input.maxTotalBytes);
   const taken = new Set(input.takenNames);
   const targets = new Map<string, string>();
   const assets: DocumentAssetFile[] = [];
-  let remaining = input.maxTotalBytes ?? Infinity;
+  let remaining = limits.maxTotalBytes;
   for (const { src, reference } of sources) {
-    const maxBytes = Math.min(limits.maxBytes, remaining);
-    const bytes = await loadImage(db, actor, input.projectId, src, reference, {
-      ...limits,
-      maxBytes,
-    });
+    const bytes = await loadImage(
+      db,
+      actor,
+      input.projectId,
+      src,
+      reference,
+      limits,
+      remaining,
+    );
     const type = sniffImageType(bytes.subarray(0, 16));
     if (!type) throw invalid(src, "is not a PNG, JPEG, WebP or GIF image");
-    if (bytes.byteLength > maxBytes)
+    if (bytes.byteLength > limits.maxBytes)
       throw invalid(src, "exceeds the document image size limit");
     remaining -= bytes.byteLength;
     const name = allocateImageFileName("image", imageExtension(type), taken);

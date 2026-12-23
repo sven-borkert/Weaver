@@ -381,13 +381,14 @@ id>` for an image of a prepared OneNote notebook (`read_onenote` renders page
   Word file for all the pictures a write references; Word reads render
   pictures this way). `resolveImageReferences` (`services/documentImageImports.ts`,
   called by `createImages`/`updateImages` in `contentOperations.ts`) reads each
-  source with the writer's own access, enforces `WEAVER_DOCUMENT_IMAGE_MAX_BYTES`
-  and at most 100 images per write, stores them as `image.png`, `image-2.png`, …
+  source with the writer's own access, enforces `WEAVER_DOCUMENT_IMAGE_MAX_BYTES`,
+  at most 100 images and 64 MiB of images per write
+  (`MAX_IMPORT_IMAGE_BYTES`; a caller may only pass less), stores them as `image.png`, `image-2.png`, …
   beside existing assets and rewrites the links, all in the document's own
   commit (update requests carry `assets` like creates). A bad reference is
   `BAD_REQUEST` on `markdown` naming it. Proposals check references at proposal
   time with `checkImageReferences` (metadata only: the file exists here, is an
-  image, fits the limit — except that a referenced Word file is read to find
+  image, fits both limits — except that a referenced Word file is read to find
   its pictures; its failure reasons are listed in `weaver-artifacts` "Word
   images") for the preview line "Images: N copied into the
   document" and copy the bytes at acceptance. The Markdown file import
