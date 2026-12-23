@@ -202,7 +202,8 @@ Shared storage primitives use `weaver-git-store`; machine HTTP grants/publishing
   rows, not distinct arrays; `groupAndAggregate`'s group-by explodes a
   `multiselect` column into one candidate per option id it holds (cartesian
   with any other group-by column), so a row with two selected options can
-  land in two buckets.
+  land in two buckets. Grouping stops with `BAD_REQUEST` past `MAX_GROUPS`
+  (10,000) or `MAX_GROUP_ASSIGNMENTS` (100,000 row-to-group assignments).
 
 Run `pnpm test:integration apps/web/tests/integration/tables.spec.ts` after changing the
 core write service/router, and the focused `tableHistory.spec.ts` after changing

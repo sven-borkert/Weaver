@@ -43,6 +43,11 @@ export type AggregateResult = {
 // its group unreachable, since no filter could even name it.
 export const MAX_GROUP_KEY_CHARS = 2_000;
 
+// The largest table's row count, so a grouping without multiselect always fits.
+export const MAX_GROUPS = 10_000;
+// Multiselect columns put one row into many groups: ten per row of the largest table.
+export const MAX_GROUP_ASSIGNMENTS = 100_000;
+
 export type GroupKeyPart = {
   columnId: string;
   /** null is the absent bucket, distinct from "", false and 0. */
@@ -363,6 +368,14 @@ function keyPart(column: TableColumn, value: CellValue | null): GroupKeyPart {
   };
 }
 
+function tooMuchGrouping(issue: string): CoreError {
+  return new CoreError(
+    "BAD_REQUEST",
+    `${issue}; group by one column, or add filters first`,
+    { field: "groupBy" },
+  );
+}
+
 export function groupAndAggregate(
   byId: Map<string, TableColumn>,
   rows: readonly TableRow[],
@@ -374,6 +387,7 @@ export function groupAndAggregate(
     string,
     { key: GroupKeyPart[]; values: (CellValue | null)[]; rows: TableRow[] }
   >();
+  let assignments = 0;
   for (const row of rows) {
     // Each group-by column contributes one or more candidates per row (a
     // multiselect column contributes one per option it holds); the
@@ -382,6 +396,12 @@ export function groupAndAggregate(
     const candidateLists = groupColumns.map((column) =>
       groupCandidates(column, row.cells[column.id]),
     );
+    // Checked before the product is built.
+    assignments += candidateLists.reduce((n, list) => n * list.length, 1);
+    if (assignments > MAX_GROUP_ASSIGNMENTS)
+      throw tooMuchGrouping(
+        `this grouping counts rows more than ${MAX_GROUP_ASSIGNMENTS} times`,
+      );
     for (const rawValues of cartesian(candidateLists)) {
       const id = bucketId(
         rawValues.map((value, index) =>
@@ -392,6 +412,10 @@ export function groupAndAggregate(
       );
       let bucket = buckets.get(id);
       if (!bucket) {
+        if (buckets.size >= MAX_GROUPS)
+          throw tooMuchGrouping(
+            `this grouping gives more than ${MAX_GROUPS} groups`,
+          );
         // keyPart's select-label lookup only needs to run once per bucket,
         // not once per row — so it happens here, the first time this
         // combination of values is seen, not in the per-row loop above.

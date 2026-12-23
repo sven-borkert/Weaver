@@ -9,7 +9,9 @@ import {
   assertGroupBy,
   groupAndAggregate,
   groupBySchema,
+  MAX_GROUP_ASSIGNMENTS,
   MAX_GROUP_KEY_CHARS,
+  MAX_GROUPS,
 } from "./aggregate";
 
 const columns: TableColumn[] = [
@@ -528,6 +530,58 @@ describe("groupAndAggregate", () => {
       [{ fn: "count" }],
     );
     expect(groups[0]!.key).toEqual([{ columnId: "t", value: exact }]);
+  });
+});
+
+describe("groupAndAggregate limits", () => {
+  const ids = (prefix: string) =>
+    Array.from({ length: 100 }, (_, index) => `${prefix}${index}`);
+  const tagColumns = columnsById(
+    ["x", "y"].map((id) => ({
+      id,
+      name: id,
+      type: "multiselect" as const,
+      options: ids(id).map((option) => ({ id: option, label: option })),
+    })),
+  );
+  const tagged = (count: number, x: string[], y: string[]): TableRow[] =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `r${index}`,
+      cells: { x, y },
+    }));
+  const group = (rows: TableRow[], by: string[]) =>
+    groupAndAggregate(tagColumns, rows, by, [{ fn: "count" }]);
+
+  it("stops when two multiselect columns give too many groups", () => {
+    const x = ids("x");
+    const rows = [
+      ...tagged(1, x, ids("y")),
+      { id: "extra", cells: { x: ["x0"] } },
+    ];
+    expect(() => group(rows, ["x", "y"])).toThrow(
+      expect.objectContaining({
+        code: "BAD_REQUEST",
+        message: `this grouping gives more than ${MAX_GROUPS} groups; group by one column, or add filters first`,
+      }),
+    );
+    expect(group(rows.slice(0, 1), ["x", "y"])).toHaveLength(MAX_GROUPS);
+  });
+
+  it("stops when rows fall into the same groups too many times", () => {
+    const rows = tagged(5_000, ids("x"), ids("y"));
+    expect(() => group(rows, ["x", "y"])).toThrow(
+      `this grouping counts rows more than ${MAX_GROUP_ASSIGNMENTS} times; group by one column, or add filters first`,
+    );
+  });
+
+  it("groups the largest table by any column without multiselect", () => {
+    const rows: TableRow[] = Array.from({ length: 10_000 }, (_, index) => ({
+      id: `r${index}`,
+      cells: { n: index, t: `t${index}` },
+    }));
+    expect(
+      groupAndAggregate(byId, rows, ["n", "t"], [{ fn: "count" }]),
+    ).toHaveLength(10_000);
   });
 });
 
