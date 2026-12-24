@@ -77,7 +77,8 @@ export default defineConfig({
       // workspace root cwd (playwright defaults to the config directory).
       command: "pnpm build && pnpm --dir apps/web start",
       cwd: workspaceRoot,
-      url: baseURL,
+      // With a base path the bare origin answers 404, which never counts as ready.
+      url: `${baseURL}${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}`,
       reuseExistingServer: false,
       timeout: 300_000,
       // Forward the DATABASE_URL chosen by `pnpm e2e` (which loads .env.e2e via
