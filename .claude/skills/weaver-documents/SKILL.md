@@ -938,7 +938,8 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   compare through it. After a pull whose database transaction was lost,
   `runProjectGitProjectionRepair` calls `followPulledTree` again on HEAD; keep it
   idempotent. It finds the id of a folder missing at HEAD in the Git history
-  (`readFormerFolderMetadata`). Every write that can
+  (`readFormerFolderMetadata`), but only if its metadata file went in the same
+  commit as the folder. Every write that can
   change the header's review calls `syncUntrackedReviewers`: the review queue,
   its count and Recently reviewed merge both stores. Inside `withUntrackedWrite`
   use `tx` only, never the root client. A write that takes a slug or a folder path

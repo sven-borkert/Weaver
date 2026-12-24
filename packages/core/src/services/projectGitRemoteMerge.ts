@@ -819,7 +819,7 @@ async function carryUntrackedContentAlong(
   const localMetadata = {
     ...(await readFormerFolderMetadata(
       repo,
-      mergedSha,
+      localHead,
       [...chain].filter((dir) => !localDirs.has(dir)),
     )),
     ...(await readFolderMetadataAt(repo, "documents", localHead, [...chain])),

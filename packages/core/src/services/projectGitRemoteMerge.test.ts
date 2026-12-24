@@ -351,7 +351,7 @@ describe("pulled trees and content kept out of Git", () => {
     // An ordinary pull finds every folder in the local tree, not in the history.
     expect(folders.readFormerFolderMetadata).toHaveBeenCalledWith(
       repo,
-      mergedSha,
+      localHead,
       [],
     );
     expect(state.log).toEqual([

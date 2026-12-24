@@ -261,6 +261,9 @@ export async function readFormerFolderMetadata(
       limit: 5,
       commitish,
     });
+    // Metadata removed before the folder itself belonged to an earlier folder.
+    if (log[0]?.sha !== (await repo.lastCommitForPath(dir, commitish)))
+      continue;
     const versions = await repo.readBlobRevisions(
       log.map(({ sha, pathAtSha }) => ({ commitish: sha, path: pathAtSha })),
     );

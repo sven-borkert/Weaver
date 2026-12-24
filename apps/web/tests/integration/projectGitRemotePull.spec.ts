@@ -2458,6 +2458,71 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("squad"));
   });
 
+  it("does not mistake a folder without metadata for an earlier one of the same name", async () => {
+    const { caller, project, author } = await ownerProject(
+      "pull-untracked-reused",
+      "Untracked Reused Project",
+    );
+    const projectId = project.id;
+    await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+    await caller.folder.rename({ projectId, path: ["team"], name: "Crew" });
+    const looseId = randomUUID();
+    const addFile = (file: string, id: string, title: string) =>
+      remoteFromLocal(projectId, async (worktree) => {
+        await mkdir(path.dirname(path.join(worktree, file)), {
+          recursive: true,
+        });
+        await writeFile(
+          path.join(worktree, file),
+          composeDocumentFile(
+            {
+              id,
+              title,
+              created: T0,
+              createdBy: null,
+              updated: T0,
+              updatedBy: null,
+              review: null,
+            },
+            "Shared\n",
+            "markdown",
+          ),
+        );
+      });
+    await merge(
+      projectId,
+      await addFile("team/loose.md", looseId, "Loose"),
+      author,
+    );
+    await caller.document.rebuildIndex({ projectId });
+    await caller.document.create({
+      projectId,
+      folderPath: ["team"],
+      title: "Idea",
+      contentJson: PARA("Private"),
+      untracked: true,
+    });
+    await caller.document.move({
+      projectId,
+      documentId: looseId,
+      folderPath: [],
+    });
+    const files = await (await openProjectRepo(projectId))!.listTrackedFiles();
+    expect(files.filter((file) => file.startsWith("team/"))).toEqual([]);
+
+    await merge(
+      projectId,
+      await addFile("other.md", randomUUID(), "Other"),
+      author,
+    );
+
+    expect(await untrackedPaths(projectId)).toEqual({
+      documents: ["team/idea.md"],
+      folders: ["team"],
+      files: [],
+    });
+  });
+
   it("repairs untracked content after a pull lost its transaction", async () => {
     const { caller, project, author } = await ownerProject(
       "pull-untracked-repair",
@@ -2841,11 +2906,20 @@ async function requestPull(
 
 describe("pullProjectGitRemote (job)", () => {
   it.each([
-    { lost: "its transaction", recoveryLost: false },
-    { lost: "its transaction and its lease", recoveryLost: true },
+    { lost: "its transaction", outcome: "refused", recoveryLost: false },
+    {
+      lost: "its transaction and its lease",
+      outcome: "refused",
+      recoveryLost: true,
+    },
+    {
+      lost: "its lease within the transaction",
+      outcome: "unmatched",
+      recoveryLost: true,
+    },
   ])(
     "moves untracked content along although the pull lost $lost",
-    async ({ recoveryLost }) => {
+    async ({ outcome, recoveryLost }) => {
       const { owner, projectId } = await teamWithUntrackedContent(
         "pull-job-untracked",
         "Pull Job Untracked Project",
@@ -2863,10 +2937,13 @@ describe("pullProjectGitRemote (job)", () => {
         .spyOn(mergeService, "mergeFetchedBranch")
         .mockImplementation(async (...args) => {
           const result = await merge(...args);
-          vi.spyOn(
-            args[0].projectGitRemote,
-            "updateMany",
-          ).mockRejectedValueOnce(new Error("outcome transaction unavailable"));
+          const record = vi.spyOn(args[0].projectGitRemote, "updateMany");
+          if (outcome === "unmatched")
+            record.mockResolvedValueOnce({ count: 0 });
+          else
+            record.mockRejectedValueOnce(
+              new Error("outcome transaction unavailable"),
+            );
           return result;
         });
       type Update = Parameters<typeof db.projectGitRemote.updateMany>[0];

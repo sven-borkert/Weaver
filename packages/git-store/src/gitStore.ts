@@ -1155,12 +1155,14 @@ function makeRepo(dir: string) {
     async resolveHead() {
       return (await gitFor(dir).revparse(["HEAD"])).trim();
     },
-    async lastCommitForPath(relPath: string) {
+    async lastCommitForPath(relPath: string, commitish = "HEAD") {
+      assertCommitish(commitish);
       const out = await gitFor(dir).raw([
         "--literal-pathspecs",
         "log",
         "-1",
         "--format=%H",
+        commitish,
         "--",
         relPath,
       ]);
