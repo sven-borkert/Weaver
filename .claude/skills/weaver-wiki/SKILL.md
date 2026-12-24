@@ -1,6 +1,6 @@
 ---
 name: weaver-wiki
-description: Use when changing Weaver's wiki agent: page `properties` (type, summary, tags, sources, reviewExempt), the `Document.wiki*` projection, wiki read services and the MCP `wiki` toolset, per-project wiki settings, bootstrap and guide approval, the input queue, runs, the runner, agent tools and budgets, Revert, scheduled and manual lint maintenance, Classify existing pages, Save as page, the Runs tab, source writer and Input page, change kinds, or tracked-link teaching in prompts.
+description: "Use when changing Weaver's wiki agent: page `properties` (type, summary, tags, sources, reviewExempt), the `Document.wiki*` projection, wiki read services and the MCP `wiki` toolset, per-project wiki settings, bootstrap and guide approval, the input queue, runs, the runner, agent tools and budgets, Revert, scheduled and manual lint maintenance, Classify existing pages, Save as page, the Runs tab, source writer and Input page, change kinds, or tracked-link teaching in prompts."
 ---
 
 # Weaver Wiki

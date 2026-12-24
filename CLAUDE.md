@@ -72,14 +72,8 @@ the related specs together.
 `RUN_FULL_TESTS=1`. Hooks in `.claude/settings.json` / `.codex/hooks.json`
 enforce this via `scripts/guard-expensive-tests.mjs`.
 
-| Source you changed                                                | Run this                                                |
-| ----------------------------------------------------------------- | ------------------------------------------------------- |
-| `apps/web/src/server/api/routers/<area>.ts`                       | `apps/web/tests/integration/<area>.spec.ts`             |
-| `packages/core/src/services/<name>.ts`                            | affected `apps/web/tests/integration/<name(s)>.spec.ts` |
-| app/package pure utility                                          | colocated `*.test.ts` via `pnpm test`                   |
-| `packages/db/prisma/schema.prisma`, migrations, or shared runtime | the affected area specs (Tier 2)                        |
-| Documents server foundation                                       | `pnpm test:integration:documents` (Tier 2)              |
-| UI only (`apps/web/src/app/**`, `apps/web/src/components/**`)     | `pnpm check`; browser coverage is Tier 3                |
+Which spec to run for which source file: see "Tier cadence" in the
+`weaver-testing` skill.
 
 ### 5. Bump the application version before pushing
 
@@ -99,38 +93,9 @@ preference; no additional merge or branch-cleanup confirmation is needed.
 
 Area conventions live as skills under `.claude/skills/<name>/SKILL.md`
 (canonical copies; `.codex/skills/` contains symlinks so Codex finds them).
-**Before working in one of these areas, read the matching skill** — if your
-harness has not auto-loaded it, open the file directly:
-
-| Skill                     | Area                                                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `weaver-exams`            | Training roles, exam definitions, timed attempts, reviewed grades, notifications and exam agent tools                    |
-| `weaver-database`         | Prisma schema, migrations, soft delete, seeds, three-DB rules                                                            |
-| `weaver-trpc-routers`     | tRPC procedures, access checks, error mapping                                                                            |
-| `weaver-testing`          | Test harness mechanics, spec recipes, tiered cadence                                                                     |
-| `weaver-ui-pages`         | Route groups, layouts, navigation, shared explorer/appearance, unsaved-change guards, design-token styling               |
-| `weaver-forms-dialogs`    | Create/edit forms, dialogs, delete confirmations, mutation UX                                                            |
-| `weaver-entity-tables`    | List views, tables, filtering, sorting, pagination                                                                       |
-| `weaver-auth`             | Better Auth (`@weaver/auth`), sessions/sign-in-out, `SecurityContext`/capabilities, global vs organization/project roles |
-| `weaver-oidc`             | External OIDC login, Authentik setup, discovery/callbacks, verified-email linking, first-login provisioning              |
-| `weaver-projects`         | Project creation/deletion, personal workspaces, landing selection, membership and project.json synchronization           |
-| `weaver-project-api`      | Project-owned machine keys/grants, /api/v1/projects contracts, publishing, revision/idempotency guards and recovery      |
-| `weaver-git-store`        | Shared Git readers/writers, advisory locks, snapshots, recovery, attribution and SSH transport primitives                |
-| `weaver-dashboard`        | Dashboard/recent-content read models, project overview/activity, pins, report shortcuts and audience-bound pagination    |
-| `weaver-remote-instances` | Peer registry, per-user OAuth callback/refresh/disconnect and document/table send/receive                                |
-| `weaver-env-deploy`       | env vars, three DBs, docker-compose, base path, health                                                                   |
-| `weaver-documents`        | Git-backed documents, raw/rich editor, review/reviewer groups, references, history, Git push/pull                        |
-| `weaver-tables`           | Git-backed typed tables, folders, grid editor                                                                            |
-| `weaver-knowledge-graph`  | Knowledge indexing, entities, relations, search, graph APIs/UI                                                           |
-| `weaver-assistant`        | Assistant runs, proposals, citations, tool contracts, inbound MCP and personal external MCP review/approval/dispatch     |
-| `weaver-ingestion`        | Uploads, native/Docling/OCR parsing, durable ingestion stages/drafts, reviewed acceptance and external feeds             |
-| `weaver-jobs`             | Publisher/worker ownership, pg-boss claims/recovery, work visibility/receipts and durable Git push/pull jobs             |
-| `weaver-admin`            | Admin area, LLM providers/models/routing, outbound MCP transport/catalog, diagnostics and operational tools              |
-| `weaver-diagnostics`      | Diagnostic log, level/retention, runtime hooks, and admin MCP tools                                                      |
-| `weaver-scheduled-tasks`  | Scheduled AI tasks: model, tick, runner, run history, Tasks UI                                                           |
-| `weaver-wiki`             | Wiki-agent foundations: page properties, wiki reads, MCP `wiki` toolset, change kinds, tracked-link teaching             |
-| `weaver-log`              | Project Log: settings, day-page identity, append pipeline, AI correction, compose page and sidebar gating                |
-| `weaver-artifacts`        | Artifact storage/routes, Word/Excel/PDF/JSON/text/Markdown/CSV/YAML readers and OneNote cache/preparation                |
+**Before working in an area, read the matching skill** (`weaver-<area>`) — if your
+harness has not auto-loaded it, open the file directly. Each skill's frontmatter
+`description` names the area it covers.
 
 When a convention a skill documents changes, update the skill in the same
 commit. A new skill gets a directory under `.claude/skills/` plus a matching
@@ -139,16 +104,7 @@ copy skills elsewhere.
 
 ## Local setup
 
-Full walkthrough: `docs/setup.md`. Short version:
-
-1. Node 22+, pnpm 12 (corepack 0.34+; `corepack enable && corepack prepare pnpm@12.14.0 --activate`), Docker (or local PostgreSQL 17).
-2. `cp .env.example .env` — fill the DB password placeholder, generate `AUTH_SECRET` (`openssl rand -base64 32`). Create `.env.test`/`.env.e2e` as copies pointing at `weaver_test`/`weaver_e2e` with their own `AUTH_SECRET`s.
-3. Database provisioning: with a host PostgreSQL run `./scripts/provision-databases.sh`; without a local Postgres run `./start-database.sh` first — note the container only creates the `weaver` DB, so create `weaver_test`/`weaver_e2e` inside it per docs/setup.md.
-4. `pnpm install` (runs `prisma generate` via postinstall).
-5. `pnpm db:migrate && pnpm db:test:migrate && pnpm db:e2e:migrate`
-6. `pnpm db:seed` — creates `admin@weaver.local` + demo users (password `admin1234567`) and the Demo Project.
-7. `pnpm dev` → http://localhost:3000.
-8. One-time for e2e: `pnpm exec playwright install chromium`.
+Every step from a fresh clone to a running app: `docs/setup.md`.
 
 To wipe and re-seed the dev DB: `prisma migrate reset` equivalent is manual —
 drop/recreate the `weaver` DB, re-run `pnpm db:migrate && pnpm db:seed`.

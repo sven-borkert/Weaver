@@ -1,8 +1,7 @@
 # Weaver — Local setup
 
-Clean-machine walkthrough for developing Weaver. The short version lives in
-CLAUDE.md §Local setup; this doc spells out each step and the
-troubleshooting that goes with it.
+Clean-machine walkthrough for developing Weaver, with the troubleshooting that
+goes with each step.
 
 ## Prerequisites
 
