@@ -31,6 +31,36 @@ function addressAt(text: string): { length: number; href: string } | undefined {
   return { length: address.length, href };
 }
 
+export type FoundAddress = {
+  start: number;
+  end: number;
+  href: string;
+  /** What stands around it without a space, from the first possible address on. */
+  word: string;
+  wordEnd: number;
+};
+
+/** The web and mail addresses that the reader finds in the plain `text`. */
+export function* addressesIn(text: string): Generator<FoundAddress> {
+  const starts = new RegExp(START_RE);
+  let word = "";
+  let wordEnd = 0;
+  let searched = 0;
+  for (let match; searched < MAX_SEARCHED && (match = starts.exec(text));) {
+    const start = match.index;
+    if (start >= wordEnd) {
+      word = /^\S*/.exec(text.slice(start))![0];
+      wordEnd = start + word.length;
+    }
+    searched += wordEnd - start;
+    const address = addressAt(text.slice(start, wordEnd));
+    const end = start + (address?.length ?? 1);
+    starts.lastIndex = end;
+    if (address && !isInTagText(text, start))
+      yield { start, end, href: address.href, word, wordEnd };
+  }
+}
+
 /** The text `node` in parts, with a link on each address that would not be read as it is
  *  written; `goesOn` when something stands right behind it. */
 function linkAddresses(node: JSONContent, goesOn: boolean): JSONContent[] {
@@ -38,30 +68,21 @@ function linkAddresses(node: JSONContent, goesOn: boolean): JSONContent[] {
   if (marks.some(({ type }) => type === "link" || type === "code"))
     return [node];
   const parts: JSONContent[] = [];
-  const starts = new RegExp(START_RE);
   let done = 0;
-  let wordEnd = 0;
-  let unsafeEnd = 0;
-  let searched = 0;
-  for (let match; searched < MAX_SEARCHED && (match = starts.exec(text));) {
-    const at = match.index;
-    if (at >= wordEnd) {
-      const [word] = /^\S*/.exec(text.slice(at))!;
-      wordEnd = at + word.length;
-      const isUnsafe =
-        UNSAFE_RE.test(word) || (goesOn && wordEnd === text.length);
-      unsafeEnd = isUnsafe ? wordEnd : 0;
+  let checkedEnd = 0;
+  let isUnsafe = false;
+  for (const { start, end, href, word, wordEnd } of addressesIn(text)) {
+    if (checkedEnd !== wordEnd) {
+      checkedEnd = wordEnd;
+      isUnsafe = UNSAFE_RE.test(word) || (goesOn && wordEnd === text.length);
     }
-    searched += wordEnd - at;
-    const address = addressAt(text.slice(at, wordEnd));
-    starts.lastIndex = at + (address?.length ?? 1);
-    if (!address || at >= unsafeEnd || isInTagText(text, at)) continue;
-    if (at > done) parts.push({ ...node, text: text.slice(done, at) });
-    done = starts.lastIndex;
-    const link = { type: "link", attrs: { href: address.href } };
+    if (!isUnsafe) continue;
+    if (start > done) parts.push({ ...node, text: text.slice(done, start) });
+    done = end;
+    const link = { type: "link", attrs: { href } };
     parts.push({
       ...node,
-      text: text.slice(at, done),
+      text: text.slice(start, done),
       marks: [link, ...marks],
     });
   }

@@ -2,6 +2,27 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.262] - 2026-12-24
+
+### Security
+
+- If Weaver stops in the middle of a pull that needs your review, automatic pushes stay off until an Owner enables them again. Before, the merged content could be pushed without review.
+- Marking a document as reviewed can no longer combine an old role with a new group membership, or the other way round.
+- An address with too many failed API keys no longer causes a database check for every further request. Valid keys from the same address keep working; under a very large flood they may have to try again.
+- Refused single sign-on attempts, for example too many in a short time, appear in the diagnostic log.
+
+### Fixed
+
+- After a pull, content outside Git follows its own folder even if another folder now has the old name, or if two folders swapped names. If its folder was deleted, the content stays in a folder outside Git.
+- "Replace" in a ZIP import stops if the document outside Git was moved since the preview.
+- E-mail and web addresses with characters such as `_` in a Word file are linked as a whole.
+- Rows of tables nested three levels deep in a Word file stay on separate lines.
+- Changing your password no longer changes the time of your last sign-in.
+
+### Upgrade notes
+
+- This version adds three columns to the database. `weaver-upgrade` applies the change.
+
 ## [0.1.261] - 2026-12-24
 
 ### Fixed

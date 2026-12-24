@@ -74,28 +74,37 @@ async function projectMembers(db: Db, projectId: string) {
   return project;
 }
 
+/** Members and groups come from one statement, so they always existed together. */
 export async function committedReviewerCheck(
   db: Db,
   projectId: string,
   userId: string,
 ): Promise<(review: DocumentReview | null) => boolean> {
-  const project = await projectMembers(db, projectId);
+  const [state] = await db.$queryRaw<
+    Array<{
+      members: Array<{ userId: string; role: string }>;
+      groupMembers: Array<{ groupId: string; userId: string }>;
+    }>
+  >`
+    SELECT
+      (SELECT COALESCE(json_agg(json_build_object('userId', m."userId", 'role', m."role")), '[]')
+        FROM "Member" m WHERE m."organizationId" = p."organizationId") AS "members",
+      (SELECT COALESCE(json_agg(json_build_object('groupId', gm."groupId", 'userId', gm."userId")), '[]')
+        FROM "ReviewerGroupMember" gm JOIN "ReviewerGroup" g ON g."id" = gm."groupId"
+        WHERE g."projectId" = p."id") AS "groupMembers"
+    FROM "Project" p
+    WHERE p."id" = ${projectId}::uuid AND p."deletedAt" IS NULL`;
+  if (!state) throw new CoreError("NOT_FOUND");
   const members = new Map(
-    project.organization.members.map((member) => [member.userId, member.role]),
+    state.members.map((member) => [member.userId, member.role]),
   );
   const actorRole = members.get(userId);
   if (!actorRole) return () => false;
-  const groups = await db.reviewerGroup.findMany({
-    where: { projectId },
-    select: { id: true, members: { select: { userId: true } } },
-  });
   const effectiveGroups = new Set<string>();
   const actorGroups = new Set<string>();
-  for (const group of groups) {
-    if (group.members.some((member) => members.has(member.userId)))
-      effectiveGroups.add(group.id);
-    if (group.members.some((member) => member.userId === userId))
-      actorGroups.add(group.id);
+  for (const member of state.groupMembers) {
+    if (members.has(member.userId)) effectiveGroups.add(member.groupId);
+    if (member.userId === userId) actorGroups.add(member.groupId);
   }
   return (review) => {
     const refs = review?.reviewers ?? [];
@@ -279,9 +288,12 @@ export async function deleteReviewerGroup(
   input: { projectId: string; groupId: string },
   actor: ProjectActor,
 ): Promise<void> {
-  await assertProjectRole(db, input.projectId, actor, "Owner");
-  await loadGroupOrThrow(db, input.projectId, input.groupId);
-  await db.reviewerGroup.delete({ where: { id: input.groupId } });
+  await db.$transaction(async (tx) => {
+    await lockProjectMembershipWrites(tx, input.projectId);
+    await assertProjectRole(tx, input.projectId, actor, "Owner");
+    await loadGroupOrThrow(tx, input.projectId, input.groupId);
+    await tx.reviewerGroup.delete({ where: { id: input.groupId } });
+  });
   await syncProjectMetadataQuietly(db, input.projectId, actor);
 }
 

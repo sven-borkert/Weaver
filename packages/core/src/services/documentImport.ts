@@ -567,6 +567,8 @@ export async function importDocumentArchiveEntry(
       projectId: input.projectId,
       documentId: untracked.id,
       baseCommitSha: target.expectedHeadCommitSha,
+      // The preview named the folder, so a moved document needs a new preview.
+      exactRevision: true,
       title,
       ...(properties && { properties }),
     };

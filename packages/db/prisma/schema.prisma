@@ -403,6 +403,10 @@ model Project {
   /// Pending post-pull rebuild tokens indexed by the migration's live-project partial index.
   gitDocumentRepairToken String? @db.Uuid
   gitTableRepairToken String? @db.Uuid
+  /// HEAD before a pull whose outcome is not recorded yet; no push starts meanwhile.
+  gitPullBaseSha String? @db.VarChar(40)
+  gitPullMergeSha String? @db.VarChar(40)
+  gitPullNeedsReview Boolean @default(false)
 
   organization                 Organization                  @relation(fields: [organizationId], references: [id])
   personalOwner                User?                         @relation("PersonalWorkspaceOwner", fields: [personalOwnerId], references: [id], onDelete: SetNull)

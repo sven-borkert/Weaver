@@ -30,6 +30,16 @@ import {
   listDocumentsToReview,
   listRecentlyReviewed,
 } from "@weaver/core/services/documentReview";
+import {
+  lockProjectMembershipWrites,
+  updateMemberRole,
+} from "@weaver/core/services/projectMembers";
+import {
+  committedReviewerCheck,
+  createReviewerGroup,
+  deleteReviewerGroup,
+  setReviewerGroupMembers,
+} from "@weaver/core/services/reviewerGroups";
 import { toOrganizationRole } from "@weaver/core/roles";
 import * as gitStore from "@weaver/git-store";
 import { openProjectRepo } from "@weaver/git-store";
@@ -1198,13 +1208,16 @@ describe("content in Git and outside Git changed at the same moment", () => {
     setJobQueueForTests(null);
   });
 
-  async function someoneWaitsForTheProject() {
+  async function waitingForTheProject() {
     const [row] = await getPrisma().$queryRaw<Array<{ waiting: number }>>`
       SELECT count(*)::int AS waiting FROM pg_locks
       WHERE locktype = 'advisory' AND NOT granted
         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
-    return row!.waiting > 0;
+    return row!.waiting;
   }
+
+  const someoneWaitsForTheProject = async () =>
+    (await waitingForTheProject()) > 0;
 
   /** Starts `other` when the Git write has made its checks and is about to commit. */
   async function beforeCommitOf<T>(
@@ -1372,6 +1385,202 @@ describe("content in Git and outside Git changed at the same moment", () => {
     expect(await reviewing).toMatchObject([
       { status: "rejected", reason: { code: "FORBIDDEN" } },
     ]);
+  });
+
+  /** A document that only the one member of a group may review, and an Owner outside that group. */
+  async function reviewedByGroup(suffix: string, untracked: boolean) {
+    const { owner, caller, projectId } = await setup(suffix);
+    const outsider = await makeUser("User", `${suffix}-outsider`);
+    const reviewer = await makeUser("User", `${suffix}-reviewer`);
+    await addMembership(projectId, outsider.id, "Owner");
+    await addMembership(projectId, reviewer.id, "Editor");
+    const ownerContext = securityContextFor(owner);
+    const group = await createReviewerGroup(
+      getPrisma(),
+      { projectId, name: "Reviewers", memberIds: [reviewer.id] },
+      ownerContext,
+    );
+    const notes = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Notes",
+      contentJson: EMPTY,
+      untracked,
+    });
+    const { headCommitSha } = await caller.document.setReview({
+      projectId,
+      documentId: notes.id,
+      expectedHeadCommitSha: notes.headCommitSha,
+      reviewers: [{ type: "group", id: group.id }],
+    });
+    const review = () =>
+      callerFor(outsider).document.markReviewed({
+        projectId,
+        documentId: notes.id,
+        expectedHeadCommitSha: headCommitSha,
+      });
+    const demote = () =>
+      updateMemberRole(
+        getPrisma(),
+        { projectId, userId: outsider.id, role: "Viewer" },
+        ownerContext,
+      );
+    const emptyGroup = () =>
+      setReviewerGroupMembers(
+        getPrisma(),
+        { projectId, groupId: group.id, memberIds: [] },
+        ownerContext,
+      );
+    const stored = () =>
+      caller.document.get({ projectId, documentId: notes.id });
+    return {
+      projectId,
+      headCommitSha,
+      outsiderId: outsider.id,
+      groupId: group.id,
+      review,
+      demote,
+      emptyGroup,
+      stored,
+    };
+  }
+
+  it("never joins a role and a group that did not exist together", async () => {
+    const f = await reviewedByGroup("race-mixed", true);
+    const db = getPrisma();
+    const { organizationId } = await db.project.findUniqueOrThrow({
+      where: { id: f.projectId },
+    });
+    /** The Owner loses the role and the group its member between two reads. */
+    const changing = new Proxy(db, {
+      get: (client, key) =>
+        key === "reviewerGroup"
+          ? new Proxy(client.reviewerGroup, {
+              get: (model, method) =>
+                method === "findMany"
+                  ? async (args: never) => {
+                      await db.member.updateMany({
+                        where: { organizationId, userId: f.outsiderId },
+                        data: { role: toOrganizationRole("Viewer") },
+                      });
+                      await db.reviewerGroupMember.deleteMany({
+                        where: { groupId: f.groupId },
+                      });
+                      return model.findMany(args);
+                    }
+                  : (Reflect.get(model, method) as unknown),
+            })
+          : (Reflect.get(client, key) as unknown),
+    });
+
+    const isReviewer = await committedReviewerCheck(
+      changing,
+      f.projectId,
+      f.outsiderId,
+    );
+
+    expect(
+      isReviewer({
+        reviewers: [{ type: "group", id: f.groupId, name: "Reviewers" }],
+        everyMonths: 12,
+        since: new Date().toISOString(),
+        lastReviewed: null,
+        reviewedBy: null,
+      }),
+    ).toBe(false);
+  });
+
+  it.each(["before", "after"] as const)(
+    "lets membership changes run %s a review outside Git, never during it",
+    async (order) => {
+      const f = await reviewedByGroup(`race-order-${order}`, true);
+      const change = async () => {
+        await f.demote();
+        await f.emptyGroup();
+      };
+      const settle = (run: () => Promise<unknown>) =>
+        Promise.allSettled([run()]).then(([result]) => result);
+      const waiting = (count: number) =>
+        vi.waitFor(
+          async () => expect(await waitingForTheProject()).toBe(count),
+          {
+            timeout: 8000,
+            interval: 20,
+          },
+        );
+
+      let review: Promise<PromiseSettledResult<unknown>> | undefined;
+      let changes: Promise<PromiseSettledResult<unknown>> | undefined;
+      await getPrisma().$transaction(
+        async (tx) => {
+          if (order === "before") {
+            await lockProjectMembershipWrites(tx, f.projectId);
+            review = settle(f.review);
+            await waiting(1);
+            return;
+          }
+          await lockUntracked(tx, f.projectId);
+          review = settle(f.review);
+          await waiting(1);
+          // The review holds the members, so nothing changes under its check.
+          changes = settle(change);
+          await waiting(2);
+        },
+        { timeout: 20_000 },
+      );
+      changes ??= settle(change);
+
+      expect(await review).toMatchObject({
+        status: "rejected",
+        reason: { code: "FORBIDDEN" },
+      });
+      expect(await changes).toMatchObject({ status: "fulfilled" });
+      const stored = await f.stored();
+      expect(stored.review?.lastReviewedAt ?? null).toBeNull();
+      expect(stored.baseCommitSha).toBe(f.headCommitSha);
+    },
+  );
+
+  it("deletes a reviewer group only while no review is being checked", async () => {
+    const f = await reviewedByGroup("race-group-delete", true);
+    const group = await getPrisma().reviewerGroup.findFirstOrThrow({
+      where: { projectId: f.projectId },
+    });
+    const { organization } = await getPrisma().project.findUniqueOrThrow({
+      where: { id: f.projectId },
+      select: {
+        organization: {
+          select: { members: { where: { role: toOrganizationRole("Owner") } } },
+        },
+      },
+    });
+    const owner = await getPrisma().user.findUniqueOrThrow({
+      where: { id: organization.members[0]!.userId },
+    });
+
+    let deleted = false;
+    let deleting: Promise<void> | undefined;
+    await getPrisma().$transaction(
+      async (tx) => {
+        await lockProjectMembershipWrites(tx, f.projectId);
+        deleting = deleteReviewerGroup(
+          getPrisma(),
+          { projectId: f.projectId, groupId: group.id },
+          securityContextFor(owner),
+        ).then(() => {
+          deleted = true;
+        });
+        await vi.waitFor(
+          async () =>
+            expect(deleted || (await someoneWaitsForTheProject())).toBe(true),
+          { timeout: 8000, interval: 20 },
+        );
+        expect(deleted).toBe(false);
+      },
+      { timeout: 15_000 },
+    );
+    await deleting;
+    expect(deleted).toBe(true);
   });
 
   it.each(["create", "move", "createFolder", "moveFolder"] as const)(

@@ -1107,7 +1107,8 @@ The diagnostic log records every sign-in (`auth.signin.succeeded` and
 `auth.signin.failed`) with the method, the account and the client address. A
 failed attempt names the account only when the typed address belongs to one, or
 when the single sign-on provider confirmed it and Weaver refused it, such as a
-banned account. The typed address itself is never stored. The client address is
+banned account. Single sign-on attempts that Weaver refuses before or after the
+provider's page count as failed too. The typed address itself is never stored. The client address is
 `direct` unless `WEAVER_AUTH_TRUST_PROXY=true`. These events are kept as long as
 other diagnostic events (Administration › Diagnostics, 7 days by default).
 

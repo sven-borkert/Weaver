@@ -41,7 +41,9 @@ export const auth = createWeaverAuth({
     consentPage: withBasePath("/consent"),
   },
   onSignIn: async (userId, signIn) => {
-    if (signIn) recordSignIn(userId, signIn);
+    // A session that only replaces another, as after a password change, is no sign-in.
+    if (!signIn) return;
+    recordSignIn(userId, signIn);
     await db.user.update({
       where: { id: userId },
       data: { lastLoginAt: new Date() },

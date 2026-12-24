@@ -184,7 +184,9 @@ shows the key name/fingerprint, last pushed commit, failures and next retry.
 holds configuration, encrypted credentials, first-use SSH host trust, revisions,
 queue tickets and attempt leases, plus `pullQueueToken`, `pullRequestedAt`,
 `pullRequestedById`, `lastPullSha`, `lastPullAt` and `lastPullErrorCode` for
-pulling. Private keys have no read/download API and use the existing versioned
+pulling. `Project.gitPullBaseSha`, `gitPullMergeSha` and `gitPullNeedsReview` record a
+pull from just before Git publishes it until its outcome is stored; no push starts
+meanwhile (`services/projectGitProjectionRepairs.ts`). Private keys have no read/download API and use the existing versioned
 encryption ring with remote-id-bound AAD; all three runtime startup checks and
 `pnpm secrets:rotate` include them.
 

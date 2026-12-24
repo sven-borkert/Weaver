@@ -11,7 +11,10 @@ import {
   composeDocumentFile,
   parseDocumentFile,
 } from "@weaver/core/documents/frontmatter";
-import { composeFolderMetadata } from "@weaver/core/documents/folderMetadata";
+import {
+  composeFolderMetadata,
+  type FolderMetadata,
+} from "@weaver/core/documents/folderMetadata";
 import {
   assertSafeSegments,
   docPath,
@@ -48,17 +51,14 @@ import {
   tableSlugWithSuffix,
 } from "@weaver/core/tables/paths";
 import { documentSlugFromPath } from "./documents";
-import {
-  listScopeDirsAt,
-  readFolderMetadataAt,
-  readFormerFolderMetadata,
-} from "./folders";
+import { listScopeDirsAt, readFolderMetadataAt } from "./folders";
 import {
   composeProjectMetadataFor,
   PROJECT_METADATA_PATH,
 } from "./projectMetadata";
 import {
   lockUntracked,
+  mergeUntrackedPrefix,
   moveUntrackedPrefix,
   reslugUntrackedDocument,
   untrackedSlugTaken,
@@ -82,6 +82,13 @@ export function hasCaseCollidingPaths(paths: Iterable<string>): boolean {
 
 /** Temporary ref the fetched remote branch is fetched into for the merge. */
 const PULL_REF = "refs/weaver/pull";
+
+/** Records a merge durably; runs right before Git publishes it, and stops it by throwing. */
+export type BeforePublish = (pull: {
+  baseSha: string;
+  mergeSha: string;
+  needsReview: boolean;
+}) => Promise<void>;
 
 export type MergeOutcome = {
   mergedSha: string;
@@ -772,18 +779,30 @@ async function moveUntrackedFoldersOffPulledContent(
   }
 }
 
-/** Untracked rows hang below tracked folders by path alone. For each
- * tracked folder that holds untracked content and is gone from the pulled
- * tree, the content follows the folder's id (kept in `.folder.json`) to its
- * new path. A folder the remote deleted, or one without an id, is kept as a
- * folder outside Git at its resolved path: the untracked content was never
- * shared, so it stays reachable instead of hanging below a folder that no
- * longer exists, and nothing is committed back over the remote's delete. */
+/** Folder ids by path. An id that more than one folder holds names none of them. */
+function folderIds(metadata: Record<string, FolderMetadata>) {
+  const byPath = new Map<string, string>();
+  const byId = new Map<string, string | null>();
+  for (const [dir, { id }] of Object.entries(metadata)) {
+    if (!id) continue;
+    byPath.set(dir, id);
+    byId.set(id, byId.has(id) ? null : dir);
+  }
+  return { byPath, byId };
+}
+
+/** Untracked rows hang below tracked folders by path alone. The content of
+ * each tracked folder follows the folder's id (kept in `.folder.json`) to its
+ * path in the pulled tree, before a path counts: the remote may have given
+ * the old name to another folder. A folder the remote deleted, or one whose
+ * identity is unknown and whose path is gone, is kept as a folder outside
+ * Git: the untracked content was never shared, so it stays reachable, and
+ * nothing is committed back over the remote's delete. */
 async function carryUntrackedContentAlong(
   db: PrismaClient | Prisma.TransactionClient,
   repo: ProjectRepoReader,
   projectId: string,
-  localHead: string,
+  baseSha: string,
   mergedSha: string,
   mergedDirs: ReadonlySet<string>,
 ): Promise<void> {
@@ -806,67 +825,93 @@ async function carryUntrackedContentAlong(
     // The deepest tracked folder above the content; untracked folders move with it.
     let anchor = container;
     while (anchor && untrackedFolders.has(anchor)) anchor = parentDir(anchor);
-    if (anchor && !mergedDirs.has(anchor)) anchors.add(anchor);
+    if (anchor) anchors.add(anchor);
   }
-  if (anchors.size === 0) return;
+  const allPresent = [...anchors].every((anchor) => mergedDirs.has(anchor));
+  if (allPresent && (anchors.size === 0 || baseSha === mergedSha)) return;
 
-  const chain = new Set<string>();
-  for (const anchor of anchors)
-    for (let dir = anchor; dir; dir = parentDir(dir)) chain.add(dir);
-  // A folder already gone at `localHead` is left over from a pull whose
-  // database transaction was lost, so only the history still knows its id.
-  const localDirs = collectDirPrefixes(await repo.listTrackedFiles(localHead));
-  const localMetadata = {
-    ...(await readFormerFolderMetadata(
+  const metadataAt = async (sha: string) =>
+    readFolderMetadataAt(
       repo,
-      localHead,
-      [...chain].filter((dir) => !localDirs.has(dir)),
-    )),
-    ...(await readFolderMetadataAt(repo, "documents", localHead, [...chain])),
-  };
-  const mergedMetadata = await readFolderMetadataAt(
-    repo,
-    "documents",
-    mergedSha,
-    await listScopeDirsAt(repo, "documents", mergedSha),
-  );
-  const pulledById = new Map<string, string>();
-  for (const [dir, meta] of Object.entries(mergedMetadata))
-    if (meta.id && !pulledById.has(meta.id)) pulledById.set(meta.id, dir);
+      "documents",
+      sha,
+      await listScopeDirsAt(repo, "documents", sha),
+    );
+  const baseDirs = collectDirPrefixes(await repo.listTrackedFiles(baseSha));
+  const baseMetadata = await metadataAt(baseSha);
+  const base = folderIds(baseMetadata);
+  const merged = folderIds(await metadataAt(mergedSha));
 
+  /** Whether the pulled folder at `path` is certainly not the former `dir`. */
+  const isOtherFolder = (path: string, dir: string): boolean => {
+    const mergedId = merged.byPath.get(path);
+    const baseId = base.byPath.get(dir);
+    if (!mergedId || mergedId === baseId) return false;
+    return baseId !== undefined || base.byId.has(mergedId);
+  };
+  const isTaken = (path: string) =>
+    mergedDirs.has(path) ||
+    untrackedFolders.has(path) ||
+    anchors.has(path) ||
+    keptOutside.has(path) ||
+    documents.some((document) => document.path.startsWith(`${path}.`));
   const resolved = new Map<string, string>();
+  /** Folders to keep outside Git, by target path, with their former path. */
   const keptOutside = new Map<string, string>();
   const resolve = (dir: string): string => {
-    if (!dir || mergedDirs.has(dir)) return dir;
+    if (!dir) return dir;
+    // Newer than the tree before the pull, so it already is where it belongs.
+    if (!baseDirs.has(dir) && mergedDirs.has(dir)) return dir;
     const known = resolved.get(dir);
     if (known !== undefined) return known;
-    const id = localMetadata[dir]?.id;
-    let target = id ? pulledById.get(id) : undefined;
+    const id = base.byPath.get(dir);
+    const isUnique = id !== undefined && base.byId.get(id) === dir;
+    let target = isUnique ? (merged.byId.get(id) ?? undefined) : undefined;
     if (target === undefined) {
       const parent = resolve(parentDir(dir));
       const name = dir.slice(dir.lastIndexOf("/") + 1);
-      target = parent ? `${parent}/${name}` : name;
-      if (!mergedDirs.has(target)) keptOutside.set(target, dir);
+      const candidate = parent ? `${parent}/${name}` : name;
+      target = [candidate, dir].find(
+        (path) => mergedDirs.has(path) && !isOtherFolder(path, dir),
+      );
+      if (target === undefined) {
+        target =
+          mergedDirs.has(candidate) || keptOutside.has(candidate)
+            ? freeSiblingDir(candidate, isTaken)
+            : candidate;
+        keptOutside.set(target, dir);
+      }
     }
     resolved.set(dir, target);
     return target;
   };
-  // Deepest first: a subfolder the remote moved elsewhere must not travel
-  // with its parent's prefix.
-  const ordered = [...anchors].sort(
-    (a, b) => b.split("/").length - a.split("/").length,
-  );
-  for (const anchor of ordered) {
-    const target = resolve(anchor);
-    if (target !== anchor)
-      await moveUntrackedPrefix(db, projectId, anchor, target);
-  }
-  const created = [...keptOutside].sort(
-    ([a], [b]) => a.split("/").length - b.split("/").length,
-  );
-  for (const [path, source] of created) {
+
+  const depth = (path: string) => path.split("/").length;
+  const moves = [...anchors]
+    .sort((a, b) => depth(b) - depth(a))
+    .map((from) => ({ from, to: resolve(from) }));
+  const leaving = moves.filter(({ from, to }) => from !== to);
+  // Aside first and deepest first: folders can swap names, and a subfolder
+  // must not travel with its parent's prefix.
+  const parked = moves
+    .filter(
+      ({ from, to }) =>
+        from !== to ||
+        leaving.some((parent) => from.startsWith(`${parent.from}/`)),
+    )
+    .map((move, index) => ({ ...move, aside: `.weaver-pull/${index}` }));
+  for (const { from, aside } of parked)
+    await moveUntrackedPrefix(db, projectId, from, aside);
+  for (const { aside, to } of parked)
+    await mergeUntrackedPrefix(db, projectId, aside, to);
+
+  const needed = new Set<string>();
+  for (const { to } of moves)
+    for (let dir = to; dir; dir = parentDir(dir))
+      if (keptOutside.has(dir)) needed.add(dir);
+  for (const path of [...needed].sort((a, b) => depth(a) - depth(b))) {
     const metadata = composeFolderMetadata(
-      localMetadata[source] ?? {
+      baseMetadata[keptOutside.get(path)!] ?? {
         name: path.slice(path.lastIndexOf("/") + 1),
         created: null,
         createdBy: null,
@@ -933,18 +978,18 @@ async function reslugUntrackedDocumentsOffPulledSlugs(
 }
 
 /**
- * Brings content kept out of Git in line with the tree a pull is about to
- * publish (`mergedSha`, not yet HEAD), so a failure leaves both unchanged.
- * Runs in the caller's transaction; the untracked write lock held from here
- * to its commit keeps untracked writes from validating against the old tree
- * and writing old paths back. Changes nothing when the content already fits,
- * so the repair after a lost transaction runs it on HEAD (both SHAs) again.
+ * Brings content kept out of Git from the tree before a pull (`baseSha`) to
+ * the pulled one (`mergedSha`), either before that is published or, after a
+ * lost transaction, from the pending pull. Runs in the caller's transaction;
+ * the untracked write lock held from here to its commit keeps untracked
+ * writes from validating against the old tree and writing old paths back.
+ * With the same SHA twice it only settles content whose folder is gone.
  */
 export async function followPulledTree(
   db: PrismaClient | Prisma.TransactionClient,
   repo: ProjectRepoReader,
   projectId: string,
-  localHead: string,
+  baseSha: string,
   mergedSha: string,
 ): Promise<void> {
   await lockUntracked(db, projectId);
@@ -962,7 +1007,7 @@ export async function followPulledTree(
     db,
     repo,
     projectId,
-    localHead,
+    baseSha,
     mergedSha,
     mergedDirs,
   );
@@ -995,27 +1040,29 @@ export async function mergeFetchedBranch(
     branch: string;
     remoteHead: string;
     author: CommitAuthor;
+    beforePublish?: BeforePublish;
   },
 ): Promise<MergeOutcome> {
   const localHead = await repo.resolveHead();
   const publish = async (
     message: string,
     parents: string[],
-    preparedParent?: string,
+    options: {
+      fastForward: boolean;
+      preparedParent?: string;
+      /** The tree took remote content, so content outside Git follows it first. */
+      pulled?: boolean;
+    },
   ) => {
     const sha = await repo.createTreeCommit(message, input.author, parents);
-    await repo.publishTreeCommit(sha, localHead, preparedParent);
-    return sha;
-  };
-  /** Publishes a tree that took remote content, after untracked content followed it. */
-  const publishPulled = async (
-    message: string,
-    parents: string[],
-    preparedParent?: string,
-  ) => {
-    const sha = await repo.createTreeCommit(message, input.author, parents);
-    await followPulledTree(db, repo, input.projectId, localHead, sha);
-    await repo.publishTreeCommit(sha, localHead, preparedParent);
+    if (options.pulled)
+      await followPulledTree(db, repo, input.projectId, localHead, sha);
+    await input.beforePublish?.({
+      baseSha: localHead,
+      mergeSha: sha,
+      needsReview: !options.fastForward,
+    });
+    await repo.publishTreeCommit(sha, localHead, options.preparedParent);
     return sha;
   };
   try {
@@ -1054,9 +1101,11 @@ export async function mergeFetchedBranch(
         };
       }
       await repo.writeFileAtomic(PROJECT_METADATA_PATH, file);
-      const sha = await publish(`pull: ${input.branch} (up to date)`, [
-        localHead,
-      ]);
+      const sha = await publish(
+        `pull: ${input.branch} (up to date)`,
+        [localHead],
+        { fastForward: false },
+      );
       return {
         mergedSha: sha,
         remoteHead: input.remoteHead,
@@ -1092,9 +1141,10 @@ export async function mergeFetchedBranch(
       // any kind, even for local-only content the remote later deleted.
       await repo.resetWorktreeTo(PULL_REF);
       await writeMetadata(db, repo, input.projectId);
-      const sha = await publishPulled(`pull: ${input.branch}`, [
-        input.remoteHead,
-      ]);
+      const sha = await publish(`pull: ${input.branch}`, [input.remoteHead], {
+        fastForward: true,
+        pulled: true,
+      });
       return {
         mergedSha: sha,
         remoteHead: input.remoteHead,
@@ -1145,10 +1195,16 @@ export async function mergeFetchedBranch(
       await repo.checkoutPathsFrom(prepared.baseHead, restorePaths);
     }
     await writeMetadata(db, repo, input.projectId);
-    const sha = await publishPulled(
+    const sha = await publish(
       `pull: merge ${input.branch}`,
       [input.remoteHead, prepared.baseHead],
-      prepared.preparedHead ?? undefined,
+      {
+        fastForward: false,
+        pulled: true,
+        ...(prepared.preparedHead
+          ? { preparedParent: prepared.preparedHead }
+          : {}),
+      },
     );
     return {
       mergedSha: sha,

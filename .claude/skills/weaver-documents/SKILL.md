@@ -935,11 +935,12 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   the slug alone keeps the first 24 characters and renews the rest
   (`movedDocumentRevision`, `moveUntrackedPrefix`); `assertRevision` compares only
   those 24, so a draft opened before the move still saves, as in Git. Always
-  compare through it. After a pull whose database transaction was lost,
-  `runProjectGitProjectionRepair` calls `followPulledTree` again on HEAD; keep it
-  idempotent. It finds the id of a folder missing at HEAD in the Git history
-  (`readFormerFolderMetadata`), but only if its metadata file went in the same
-  commit as the folder. Every write that can
+  compare through it. After a pull, `followPulledTree` moves the content from the
+  tree before the pull to the pulled one: a folder's unique id counts before its
+  path, an unknown or ambiguous one never adopts another folder, and content whose
+  folder is gone (or whose name went to another folder) stays in a folder outside
+  Git. After a lost database transaction `settlePendingGitPull` runs it with the
+  recorded base SHA (see `weaver-jobs`); keep it idempotent. Every write that can
   change the header's review calls `syncUntrackedReviewers`: the review queue,
   its count and Recently reviewed merge both stores. Inside `withUntrackedWrite`
   use `tx` only, never the root client. A write that takes a slug or a folder path
@@ -950,7 +951,11 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   `Document` and `UntrackedDocument`, carry untracked paths in tracked folder
   moves, refuse deleting a tracked folder that holds untracked content, and refuse
   moving Git content into an untracked folder. Depth checks count untracked
-  subfolders. Untracked documents have no
+  subfolders. `lockProjectMembershipWrites` comes before `lockUntracked`: marking
+  reviewed takes it, so roles and reviewer groups cannot change between the check
+  (`committedReviewerCheck`, one statement) and the write. ZIP Replace passes
+  `exactRevision` and compares the whole revision, because a move since the preview
+  must stop it. Untracked documents have no
   history, change summaries, index, graph or remote send; hide those controls
   (`document.untracked`). Folder-wide review covers Git content only; a ZIP
   imported into an untracked folder stays untracked.

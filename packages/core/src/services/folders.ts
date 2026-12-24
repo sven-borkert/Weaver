@@ -247,36 +247,6 @@ export async function readFolderMetadataAt(
   return metadata;
 }
 
-/** What document folders missing at `commitish` last had as metadata in its history. */
-export async function readFormerFolderMetadata(
-  repo: ProjectRepoReader,
-  commitish: string,
-  dirs: string[],
-): Promise<Record<string, FolderMetadata>> {
-  const metadata: Record<string, FolderMetadata> = {};
-  for (const dir of dirs) {
-    // Newest first: the commit that removed the file, then its last versions.
-    const log = await repo.logForPath(folderMetadataPath(dir), {
-      skip: 0,
-      limit: 5,
-      commitish,
-    });
-    // Metadata removed before the folder itself belonged to an earlier folder.
-    if (log[0]?.sha !== (await repo.lastCommitForPath(dir, commitish)))
-      continue;
-    const versions = await repo.readBlobRevisions(
-      log.map(({ sha, pathAtSha }) => ({ commitish: sha, path: pathAtSha })),
-    );
-    for (const text of versions) {
-      const parsed = text === null ? null : parseFolderMetadata(text);
-      if (!parsed) continue;
-      metadata[dir] = parsed;
-      break;
-    }
-  }
-  return metadata;
-}
-
 /** Nameless document-root settings at the same captured revision as the folder tree. */
 export async function readRootFolderMetadataAt(
   repo: ProjectRepoReader,

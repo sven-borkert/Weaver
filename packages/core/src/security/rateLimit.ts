@@ -3,6 +3,8 @@ export type RateLimitDecision =
 
 export type RateLimiter = {
   check(key: string, now?: number): RateLimitDecision;
+  /** What `check` would answer, without counting. */
+  peek(key: string, now?: number): RateLimitDecision;
 };
 
 /** In-process sliding window; single-instance is the documented deployment (spec §26.2 item 9). */
@@ -14,7 +16,21 @@ export function createSlidingWindowLimiter(options: {
   const maxKeys = options.maxKeys ?? 10_000;
   // Insertion order doubles as recency: a key is deleted and re-set on every hit.
   const hits = new Map<string, number[]>();
+  const refusal = (oldest: number, now: number): RateLimitDecision => ({
+    allowed: false,
+    retryAfterSeconds: Math.max(
+      1,
+      Math.ceil((oldest + options.windowMs - now) / 1_000),
+    ),
+  });
   return {
+    peek(key, now = Date.now()) {
+      const floor = now - options.windowMs;
+      const live = (hits.get(key) ?? []).filter((stamp) => stamp > floor);
+      return live.length >= options.limit
+        ? refusal(live[0]!, now)
+        : { allowed: true };
+    },
     check(key, now = Date.now()) {
       const floor = now - options.windowMs;
       let stamps = hits.get(key);
@@ -28,11 +44,7 @@ export function createSlidingWindowLimiter(options: {
       }
       if (stamps.length >= options.limit) {
         hits.set(key, stamps);
-        const retryAfterMs = stamps[0]! + options.windowMs - now;
-        return {
-          allowed: false,
-          retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1_000)),
-        };
+        return refusal(stamps[0]!, now);
       }
       stamps.push(now);
       hits.set(key, stamps);

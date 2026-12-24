@@ -124,7 +124,8 @@ The external feed (`POST /api/ingestion/external`) authenticates a personal API
 key only, requires `ingest:external` plus Editor membership
 (`authorizeIngestionUpload(…, "external")`), checks the per-key sliding window
 after the key (only failed authentication counts against the address: 120 a
-minute, then 429 without events),
+minute, then 429 without events; `security/credentialGate.ts` bounds the checks
+as for the project API, see `weaver-project-api`),
 and then accepts exactly one file as multipart (same streaming parser,
 `maxFiles: 1`) or as JSON with base64 content bounded by the smaller of
 `MAX_EXTERNAL_JSON_FILE_BYTES` and the file cap. It never reads cookies, needs
@@ -275,7 +276,11 @@ SQL.
 stores each cell's Markdown once, and the table rule reads only its own rows. A table
 inside a cell becomes lines of text in that cell. Never convert a cell's `innerHTML`
 again (the work doubles per nesting level), and escape only `|` and line breaks there,
-because turndown has escaped the rest.
+because turndown has escaped the rest. Rows of an inner table are kept apart by the
+`ROW_BREAK` mark until the outermost table turns it into `<br>`. Escaping would cut a
+plain address such as `user_name@example.org` in two, so the `escape` override marks
+addresses it changes (`addressesIn` in `core/editor/addresses.ts`) and they become
+`[label](target)` at the end; the marks start with NUL, which no input keeps.
 
 Spreadsheets (Excel/CSV) become **table** drafts; everything else (Word, PDF,
 images) becomes a **document** draft. A table draft is rejected by

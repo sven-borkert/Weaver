@@ -320,10 +320,17 @@ a lost outcome acknowledgement. After releasing the remote lease, the worker
 attempts both repairs independently as the project's earliest Owner.
 `project.git-rebuild` retries by project, resource kind and token, and the minute
 Git discovery pass republishes pending tokens after a missed dispatch or
-exhausted queue retry. Each repair rebuilds from current Git HEAD, requests
+exhausted queue retry. Right before Git publishes a merge, `recordPendingGitPull`
+commits the SHA before the pull, the merge SHA and whether it needs review to the
+Project (`gitPull*`) on its own connection; without that record nothing is
+published. The outcome transaction clears it. While it is set, no push is
+discovered, dispatched or admitted (`eligible`). `settlePendingGitPull` resolves it
+under the repository lock, before the Document repair and before the next pull: if
+HEAD contains the merge, content outside Git follows it and a pull that needs review
+pauses pushes, with or without the lease; otherwise only the record goes.
+Its lock order is repository, membership, Project, remote, untracked. Each repair rebuilds from current Git HEAD, requests
 knowledge reconciliation through the existing rebuild service and clears only
-its matching token. The Document repair then moves content outside Git to where
-HEAD has its folders (`followPulledTree`). Once Git has advanced, the pull always
+its matching token. Once Git has advanced, the pull always
 goes on to the repairs, even if it can no longer record its outcome. A failed push attempt or fetch still completes its
 job, so it captures `git.remote.push_failed`/`git.remote.pull_failed` (error,
 `details.code` and operator-only `details.cause`) besides the stored error code. `lastPushedSha` is cleared only when the pull

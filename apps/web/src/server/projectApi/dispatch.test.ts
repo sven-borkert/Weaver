@@ -82,5 +82,37 @@ describe("machine API admission", () => {
 
     expect((await send("good")).status).toBe(200);
     expect((await send("fake", "192.0.2.41")).status).toBe(401);
+
+    // Over the limit, a known bad key costs nothing and new ones wait in line.
+    const verify = vi.mocked(resolveProjectMachineContext);
+    verify.mockClear();
+    for (let i = 0; i < 50; i++)
+      expect((await send("fake-7")).status).toBe(429);
+    expect(verify).not.toHaveBeenCalled();
+
+    let running = 0;
+    let most = 0;
+    verify.mockImplementation(async (_db, authorization) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running--;
+      if (authorization !== "Bearer also-good")
+        throw new CoreError("UNAUTHORIZED");
+      return {
+        kind: "projectMachine",
+        projectId,
+        keyId: "key",
+        name: "Key",
+        policyVersion: 1,
+      };
+    });
+    const flood = Array.from({ length: 100 }, (_, i) => send(`flood-${i}`));
+    const valid = send("also-good");
+    await vi.runAllTimersAsync();
+    expect((await valid).status).toBe(200);
+    expect(most).toBeLessThanOrEqual(4);
+    for (const response of await Promise.all(flood))
+      expect(response.status).toBe(429);
+    expect(rejections()).toBe(241);
   });
 });

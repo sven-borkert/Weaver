@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
 import { clientAddressKey } from "@weaver/core/security/clientAddressKey";
 import { CoreError } from "@weaver/core/errors";
+import { CredentialLimitError } from "@weaver/core/security/credentialGate";
 import { resolveProjectMachineContext } from "@weaver/core/security/projectMachine";
 import { admitProjectMachineRequest } from "@weaver/core/projectApi/rateLimit";
 import { recordProjectApiAudit } from "@weaver/core/projectApi/audit";
@@ -26,7 +27,7 @@ import {
   readProjectApiJson,
 } from "./body";
 import { projectApiErrorResponse, projectApiHeaders } from "./respond";
-import { projectApiFailures } from "./admission";
+import { projectApiCredentials } from "./admission";
 import { requestClientAddress } from "~/server/clientAddress";
 import { env } from "~/env";
 
@@ -46,14 +47,23 @@ export async function handleProjectApiRequest(
   let commitSha: string | null = null;
   let resourceId = params.documentId ?? params.tableId ?? null;
   try {
-    checkProjectApiDeclaredSize(req);
-    for (const value of Object.values(params))
-      if (!machineUuid.safeParse(value).success)
-        throw new CoreError("BAD_REQUEST");
-    const context = await resolveProjectMachineContext(
-      db,
-      req.headers.get("authorization"),
-      params.projectId,
+    const authorization = req.headers.get("authorization");
+    const context = await projectApiCredentials.run(
+      clientAddressKey(
+        requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
+      ),
+      `${params.projectId}\n${authorization ?? ""}`,
+      async () => {
+        checkProjectApiDeclaredSize(req);
+        for (const value of Object.values(params))
+          if (!machineUuid.safeParse(value).success)
+            throw new CoreError("BAD_REQUEST");
+        return resolveProjectMachineContext(
+          db,
+          authorization,
+          params.projectId,
+        );
+      },
     );
     authenticated = context;
     await admitProjectMachineRequest(db, context);
@@ -129,24 +139,7 @@ export async function handleProjectApiRequest(
       headers,
     });
   } catch (error) {
-    let response = projectApiErrorResponse(error, requestId);
-    let refused = false;
-    if (!authenticated && response.status < 500) {
-      const decision = projectApiFailures.check(
-        clientAddressKey(
-          requestClientAddress(req.headers, env.WEAVER_AUTH_TRUST_PROXY),
-        ),
-      );
-      if (!decision.allowed) {
-        refused = true;
-        response = projectApiErrorResponse(
-          new CoreError("TOO_MANY_REQUESTS", "Rate limit exceeded", {
-            retryAfterSeconds: decision.retryAfterSeconds,
-          }),
-          requestId,
-        );
-      }
-    }
+    const response = projectApiErrorResponse(error, requestId);
     status = response.status;
     const details = error instanceof CoreError ? error.details : undefined;
     if (details?.reason === "RECEIPT_PENDING") {
@@ -175,7 +168,7 @@ export async function handleProjectApiRequest(
               : null,
         },
       });
-    if (!authenticated && !refused)
+    if (!authenticated && !(error instanceof CredentialLimitError))
       // An unverified token's key UUID is never recorded as an identity.
       emitDiagnostic({
         event: "project_api.request.rejected",

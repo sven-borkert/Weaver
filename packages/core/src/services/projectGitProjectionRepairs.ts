@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@weaver/db/client";
+import type { ProjectRepoReader } from "@weaver/git-store";
 import { captureError } from "../diagnostics/writer";
 import { requestKnowledgeJob, type JobQueue } from "../jobs/queue";
 import {
@@ -10,7 +11,8 @@ import { createSessionSecurityContext } from "../security/context";
 import { rebuildIndex } from "./documents";
 import { rebuildTableIndex } from "./tables";
 import { notDeleted } from "./projectAccess";
-import { followPulledTree } from "./projectGitRemoteMerge";
+import { followPulledTree, type BeforePublish } from "./projectGitRemoteMerge";
+import { lockProjectMembershipWrites } from "./projectMembers";
 import { withExistingProjectRepoReader } from "./projectRepo";
 
 const JOB = "project.git-rebuild";
@@ -41,15 +43,101 @@ export async function markProjectGitProjectionRepairs(
   return updated === 1;
 }
 
-/** Moves content kept out of Git after a pull that advanced Git but lost its database transaction. */
-async function followHead(db: PrismaClient, projectId: string): Promise<void> {
-  await withExistingProjectRepoReader(projectId, async (repo) => {
-    const head = await repo.resolveHead();
-    await db.$transaction(
-      (tx) => followPulledTree(tx, repo, projectId, head, head),
-      { maxWait: 10_000, timeout: 180_000 },
-    );
+/** Longest wait for the project row; its holder may itself wait for the pull. */
+const PENDING_LOCK_MS = 5_000;
+
+/** Commits what a pull is about to publish, apart from its outcome transaction:
+ * whatever happens to that one, no push starts until the pull is settled. */
+export async function recordPendingGitPull(
+  db: PrismaClient,
+  projectId: string,
+  leaseToken: string,
+  pull: Parameters<BeforePublish>[0],
+): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('lock_timeout', ${String(PENDING_LOCK_MS)}, true)`;
+    const recorded = await tx.$executeRaw`
+      UPDATE "Project"
+      SET "gitPullBaseSha" = ${pull.baseSha},
+          "gitPullMergeSha" = ${pull.mergeSha},
+          "gitPullNeedsReview" = ${pull.needsReview}
+      WHERE "id" = ${projectId}::uuid AND "deletedAt" IS NULL
+        AND "gitDocumentRepairToken" = ${leaseToken}::uuid
+    `;
+    if (recorded !== 1) throw new Error("The pull could not be recorded");
   });
+}
+
+export async function clearPendingGitPull(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE "Project"
+    SET "gitPullBaseSha" = NULL, "gitPullMergeSha" = NULL, "gitPullNeedsReview" = false
+    WHERE "id" = ${projectId}::uuid
+  `;
+}
+
+/**
+ * Finishes a pull that lost its outcome transaction: if Git has its commit,
+ * content outside Git follows it and pushes pause as after any pull that
+ * needs review. Needs the project's repository lock. Returns whether it
+ * paused pushes, which raises the settings revision.
+ */
+export async function settlePendingGitPull(
+  db: PrismaClient,
+  repo: ProjectRepoReader,
+  projectId: string,
+): Promise<boolean> {
+  const head = await repo.resolveHead();
+  return db.$transaction(
+    async (tx) => {
+      await lockProjectMembershipWrites(tx, projectId);
+      await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
+      const pending = await tx.project.findUnique({
+        where: { id: projectId },
+        select: {
+          gitPullBaseSha: true,
+          gitPullMergeSha: true,
+          gitPullNeedsReview: true,
+        },
+      });
+      const mergeSha = pending?.gitPullMergeSha;
+      if (!mergeSha) {
+        await followPulledTree(tx, repo, projectId, head, head);
+        return false;
+      }
+      const isPublished = await repo.isAncestor(mergeSha, head);
+      const needsReview = isPublished && pending.gitPullNeedsReview;
+      if (isPublished) {
+        await followPulledTree(
+          tx,
+          repo,
+          projectId,
+          pending.gitPullBaseSha ?? head,
+          head,
+        );
+        const now = new Date();
+        await tx.projectGitRemote.updateMany({
+          where: { projectId },
+          data: {
+            lastPullSha: mergeSha,
+            lastPullAt: now,
+            lastPullErrorCode: null,
+            lastPushedSha: null,
+            nextAttemptAt: now,
+            ...(needsReview
+              ? { enabled: false, revision: { increment: 1 } }
+              : {}),
+          },
+        });
+      }
+      await clearPendingGitPull(tx, projectId);
+      return needsReview;
+    },
+    { maxWait: 10_000, timeout: 180_000 },
+  );
 }
 
 export async function runProjectGitProjectionRepair(
@@ -78,6 +166,12 @@ export async function runProjectGitProjectionRepair(
   if (!owner)
     throw new Error("No project Owner available to rebuild after Git pull");
   signal?.throwIfAborted();
+  // First: the rebuild below must read a HEAD that no running pull replaces.
+  if (kind === "document")
+    await withExistingProjectRepoReader(projectId, (repo) =>
+      settlePendingGitPull(db, repo, projectId),
+    );
+  signal?.throwIfAborted();
   const rebuild = kind === "document" ? rebuildIndex : rebuildTableIndex;
   await rebuild(
     db,
@@ -88,8 +182,6 @@ export async function runProjectGitProjectionRepair(
       sessionId: "git-pull",
     }),
   );
-  signal?.throwIfAborted();
-  if (kind === "document") await followHead(db, projectId);
   signal?.throwIfAborted();
   const column =
     kind === "document"

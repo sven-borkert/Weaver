@@ -63,8 +63,14 @@ import {
   PROJECT_GIT_QUEUE_TTL_MS,
   pullProjectGitRemote,
   discoverProjectGitRemotes,
+  dispatchProjectGitRemote,
+  pushProjectGitRemote,
 } from "@weaver/core/services/projectGitRemoteJobs";
-import { runProjectGitProjectionRepair } from "@weaver/core/services/projectGitProjectionRepairs";
+import {
+  recordPendingGitPull,
+  runProjectGitProjectionRepair,
+  settlePendingGitPull,
+} from "@weaver/core/services/projectGitProjectionRepairs";
 import {
   getProjectGitRemote,
   requestProjectGitRemotePull,
@@ -2412,13 +2418,18 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     expect(moved.baseCommitSha).not.toBe(notes.headCommitSha);
   });
 
-  /** Publishes the merge in Git and loses its database transaction. */
+  /** Publishes the merge in Git and loses its database transaction. Returns the repair token. */
   const mergeWithRollback = async (
     projectId: string,
     remote: { bareDirectory: string; remoteHead: string },
     author: { name: string; email: string; userId: string },
   ) => {
     const before = await (await openProjectRepo(projectId))!.resolveHead();
+    const token = randomUUID();
+    await getPrisma().project.update({
+      where: { id: projectId },
+      data: { gitDocumentRepairToken: token },
+    });
     await expect(
       withExistingProjectRepo(projectId, (repo) =>
         getPrisma().$transaction(async (tx) => {
@@ -2426,6 +2437,8 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
             projectId,
             branch: "main",
             author,
+            beforePublish: (pull) =>
+              recordPendingGitPull(getPrisma(), projectId, token, pull),
             ...remote,
           });
           throw new Error("outcome transaction unavailable");
@@ -2435,6 +2448,7 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     expect(await (await openProjectRepo(projectId))!.resolveHead()).not.toBe(
       before,
     );
+    return token;
   };
 
   it("finds the folder of untracked content again when an earlier pull lost its transaction", async () => {
@@ -2449,6 +2463,10 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     );
     expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("team"));
 
+    // As the next pull does before it merges.
+    await withExistingProjectRepo(projectId, (repo) =>
+      settlePendingGitPull(getPrisma(), repo, projectId),
+    );
     await merge(
       projectId,
       await remoteFromLocal(projectId, (_, git) => git("mv", "crew", "squad")),
@@ -2549,7 +2567,7 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
       title: "Meeting",
       contentJson: PARA("Mine"),
     });
-    await mergeWithRollback(
+    const token = await mergeWithRollback(
       projectId,
       await remoteFromLocal(projectId, async (worktree, git) => {
         await git("rm", "-r", "-q", "old-work");
@@ -2573,12 +2591,6 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
       }),
       author,
     );
-    const token = randomUUID();
-    await getPrisma().project.update({
-      where: { id: projectId },
-      data: { gitDocumentRepairToken: token },
-    });
-
     await runProjectGitProjectionRepair(getPrisma(), {
       projectId,
       kind: "document",
@@ -4337,6 +4349,403 @@ describe("three-way pull regressions", () => {
         expect(copy.meta.id).not.toBe(id);
         expect(copy.body).toContain("local edit");
       } else expect(outcome.reslugged).toEqual([]);
+    },
+  );
+});
+
+/** Runs the pull job. A worker that dies has published in Git, but records and repairs nothing. */
+async function runPull(
+  projectId: string,
+  owner: Awaited<ReturnType<typeof makeUser>>,
+  remote: { bareDirectory: string; remoteHead: string },
+  workerDies: boolean,
+) {
+  const db = getPrisma();
+  const queue = new FakeJobQueue();
+  const payload = await requestPull(projectId, owner, queue);
+  const worker = new AbortController();
+  const merge = mergeService.mergeFetchedBranch;
+  const mergeSpy = vi
+    .spyOn(mergeService, "mergeFetchedBranch")
+    .mockImplementation(async (...args) => {
+      const result = await merge(...args);
+      if (!workerDies) return result;
+      worker.abort();
+      throw new Error("the worker is gone");
+    });
+  type Update = Parameters<typeof db.projectGitRemote.updateMany>[0];
+  const dying = new Proxy(db, {
+    get: (client, key) =>
+      key === "projectGitRemote"
+        ? new Proxy(client.projectGitRemote, {
+            get: (model, method) =>
+              method === "updateMany"
+                ? async (args: Update) =>
+                    worker.signal.aborted
+                      ? { count: 0 }
+                      : model.updateMany(args)
+                : (Reflect.get(model, method) as unknown),
+          })
+        : (Reflect.get(client, key) as unknown),
+  });
+  setJobQueueForTests(queue);
+  try {
+    await pullProjectGitRemote({
+      db: dying,
+      payload,
+      ring: testEncryptionKeys(),
+      signal: worker.signal,
+      fetch: async () => ({
+        ...remote,
+        knownHosts: null,
+        dispose: async () => undefined,
+      }),
+    });
+  } finally {
+    mergeSpy.mockRestore();
+    setJobQueueForTests(null);
+  }
+  // The dead worker's lease has run out.
+  if (workerDies)
+    await db.projectGitRemote.update({
+      where: { projectId },
+      data: { leaseExpiresAt: new Date(0) },
+    });
+}
+
+/** What the next minute's discovery pass does for a pull that was cut off. */
+async function runPendingRepairs(now = new Date()) {
+  const queue = new FakeJobQueue();
+  setJobQueueForTests(queue);
+  try {
+    const pushes = await discoverProjectGitRemotes({
+      db: getPrisma(),
+      queue,
+      now,
+    });
+    for (const job of queue.jobs)
+      if (job.name === "project.git-rebuild")
+        await runProjectGitProjectionRepair(getPrisma(), job.data);
+    return pushes;
+  } finally {
+    setJobQueueForTests(null);
+  }
+}
+
+describe("a pull whose worker died after publishing in Git", () => {
+  const documentFile = (title: string) =>
+    composeDocumentFile(
+      {
+        id: randomUUID(),
+        title,
+        created: T0,
+        createdBy: null,
+        updated: T0,
+        updatedBy: null,
+        review: null,
+      },
+      "Shared\n",
+      "markdown",
+    );
+  const newTeam = async (worktree: string) => {
+    await mkdir(path.join(worktree, "team"), { recursive: true });
+    await writeFile(
+      path.join(worktree, "team/.folder.json"),
+      JSON.stringify({ id: randomUUID(), name: "New team" }),
+    );
+    await writeFile(path.join(worktree, "team/plan.md"), documentFile("Plan"));
+  };
+
+  it("keeps every push back until an Owner enables them again", async () => {
+    const { owner, caller, project } = await ownerProject(
+      "pull-crash-push",
+      "Pull Crash Push Project",
+    );
+    const projectId = project.id;
+    const remote = await remoteFromLocal(projectId, (worktree) =>
+      writeFile(path.join(worktree, "remote.md"), documentFile("Remote")),
+    );
+    await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Local",
+      contentJson: PARA("Not reviewed"),
+    });
+    await pullFixture(projectId);
+    const db = getPrisma();
+    await runPull(projectId, owner, remote, true);
+    const head = await (await openProjectRepo(projectId))!.resolveHead();
+    expect(await parentsOf(projectId, head)).toHaveLength(2);
+
+    // A restarted worker, long after the lease has expired.
+    const later = new Date(Date.now() + 10 * PROJECT_GIT_LEASE_MS);
+    const queue = new FakeJobQueue();
+    expect(await discoverProjectGitRemotes({ db, queue, now: later })).toBe(0);
+    expect(
+      await dispatchProjectGitRemote({ db, queue, projectId, now: later }),
+    ).toBe(false);
+    const queueToken = randomUUID();
+    await db.projectGitRemote.update({
+      where: { projectId },
+      data: { queueToken, queuedAt: later },
+    });
+    const transport = vi.fn();
+    await pushProjectGitRemote({
+      db,
+      payload: { projectId, queueToken },
+      ring: testEncryptionKeys(),
+      now: later,
+      transport,
+    });
+    expect(transport).not.toHaveBeenCalled();
+    await db.projectGitRemote.update({
+      where: { projectId },
+      data: { queueToken: null, queuedAt: null },
+    });
+
+    await runPendingRepairs(later);
+    const row = await db.projectGitRemote.findUniqueOrThrow({
+      where: { projectId },
+    });
+    expect(row).toMatchObject({
+      enabled: false,
+      lastPullSha: head,
+      lastPullErrorCode: null,
+      lastPushedSha: null,
+    });
+    expect(await runPendingRepairs(later)).toBe(0);
+
+    setJobQueueForTests(queue);
+    try {
+      await saveProjectGitRemote(db, securityContextFor(owner), {
+        projectId,
+        remoteUrl: row.remoteUrl,
+        branch: row.branch,
+        enabled: true,
+        expectedRevision: row.revision,
+      });
+    } finally {
+      setJobQueueForTests(null);
+    }
+    expect(
+      queue.jobs.filter((job) => job.name === "project.git-push"),
+    ).toHaveLength(1);
+  });
+
+  it("forgets a pull that never reached Git", async () => {
+    const { owner, project } = await ownerProject(
+      "pull-crash-unpublished",
+      "Pull Crash Unpublished Project",
+    );
+    const projectId = project.id;
+    await pullFixture(projectId);
+    const db = getPrisma();
+    const token = randomUUID();
+    await db.project.update({
+      where: { id: projectId },
+      data: { gitDocumentRepairToken: token },
+    });
+    const pull = {
+      baseSha: await (await openProjectRepo(projectId))!.resolveHead(),
+      mergeSha: "a".repeat(40),
+      needsReview: true,
+    };
+    await expect(
+      recordPendingGitPull(db, projectId, randomUUID(), pull),
+    ).rejects.toThrow("could not be recorded");
+    await recordPendingGitPull(db, projectId, token, pull);
+    expect(await runPendingRepairs()).toBe(0);
+    expect(await runPendingRepairs()).toBe(1);
+    expect(
+      (await getProjectGitRemote(db, securityContextFor(owner), projectId))!
+        .enabled,
+    ).toBe(true);
+  });
+
+  it("does not pause pushes for a pull that only moved forward", async () => {
+    const { owner, project } = await ownerProject(
+      "pull-crash-forward",
+      "Pull Crash Forward Project",
+    );
+    await pullFixture(project.id);
+    await runPull(
+      project.id,
+      owner,
+      await remoteFromLocal(project.id, (worktree) =>
+        writeFile(path.join(worktree, "remote.md"), documentFile("Remote")),
+      ),
+      true,
+    );
+    await runPendingRepairs();
+    expect(
+      await getPrisma().projectGitRemote.findUniqueOrThrow({
+        where: { projectId: project.id },
+      }),
+    ).toMatchObject({
+      enabled: true,
+      lastPullSha: await (await openProjectRepo(project.id))!.resolveHead(),
+    });
+    expect(await runPendingRepairs()).toBe(1);
+  });
+
+  const histories: Array<{
+    name: string;
+    change: Parameters<typeof remoteFromLocal>[1];
+    expected: Awaited<ReturnType<typeof untrackedPaths>>;
+  }> = [
+    {
+      name: "moved in one commit",
+      change: (_, git) => git("mv", "team", "crew"),
+      expected: untrackedTeamIn("crew"),
+    },
+    {
+      name: "moved after its metadata",
+      change: async (worktree, git) => {
+        await mkdir(path.join(worktree, "crew"));
+        await git("mv", "team/.folder.json", "crew/.folder.json");
+        await git("commit", "-m", "metadata first");
+        await git("mv", "team/runbook.md", "crew/runbook.md");
+      },
+      expected: untrackedTeamIn("crew"),
+    },
+    {
+      name: "moved, and its name taken by another folder",
+      change: async (worktree, git) => {
+        await git("mv", "team", "crew");
+        await newTeam(worktree);
+      },
+      expected: untrackedTeamIn("crew"),
+    },
+    {
+      name: "deleted, and its name taken by another folder",
+      change: async (worktree, git) => {
+        await git("rm", "-r", "-q", "team");
+        await newTeam(worktree);
+      },
+      expected: {
+        ...untrackedTeamIn("team-2"),
+        folders: ["team-2", "team-2/scratch"],
+      },
+    },
+  ];
+  it.each(
+    histories.flatMap((history) =>
+      [false, true].map((workerDies) => ({ ...history, workerDies })),
+    ),
+  )(
+    "finds a folder that was $name (worker died: $workerDies)",
+    async ({ change, expected, workerDies }) => {
+      const { owner, projectId } = await teamWithUntrackedContent(
+        "pull-crash-folder",
+        "Pull Crash Folder Project",
+      );
+      await pullFixture(projectId);
+      await runPull(
+        projectId,
+        owner,
+        await remoteFromLocal(projectId, change),
+        workerDies,
+      );
+      if (workerDies)
+        expect(await untrackedPaths(projectId)).toEqual(
+          untrackedTeamIn("team"),
+        );
+      await runPendingRepairs();
+      expect(await untrackedPaths(projectId)).toEqual(expected);
+
+      const token = randomUUID();
+      await getPrisma().project.update({
+        where: { id: projectId },
+        data: { gitDocumentRepairToken: token },
+      });
+      await runProjectGitProjectionRepair(getPrisma(), {
+        projectId,
+        kind: "document",
+        token,
+      });
+      expect(await untrackedPaths(projectId)).toEqual(expected);
+    },
+  );
+
+  it.each([false, true])(
+    "keeps content of a reused name apart from the first folder (worker died: %s)",
+    async (workerDies) => {
+      const { owner, caller, project, author } = await ownerProject(
+        "pull-crash-reused",
+        "Pull Crash Reused Project",
+      );
+      const projectId = project.id;
+      await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+      await caller.folder.rename({ projectId, path: ["team"], name: "Crew" });
+      const reused = await remoteFromLocal(projectId, async (worktree) => {
+        await newTeam(worktree);
+        await writeFile(path.join(worktree, "team/.folder.json"), "{}");
+      });
+      await withExistingProjectRepo(projectId, (repo) =>
+        mergeFetchedBranch(getPrisma(), repo, {
+          projectId,
+          branch: "main",
+          author,
+          ...reused,
+        }),
+      );
+      await caller.document.create({
+        projectId,
+        folderPath: ["team"],
+        title: "Idea",
+        contentJson: PARA("Private"),
+        untracked: true,
+      });
+      await pullFixture(projectId);
+      await runPull(
+        projectId,
+        owner,
+        await remoteFromLocal(projectId, (_, git) =>
+          git("rm", "-r", "-q", "team"),
+        ),
+        workerDies,
+      );
+      await runPendingRepairs();
+      expect(await untrackedPaths(projectId)).toEqual({
+        documents: ["team/idea.md"],
+        folders: ["team"],
+        files: [],
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "follows two folders that swapped their names (worker died: %s)",
+    async (workerDies) => {
+      const { owner, caller, projectId } = await teamWithUntrackedContent(
+        "pull-crash-swap",
+        "Pull Crash Swap Project",
+      );
+      await caller.folder.create({ projectId, parentPath: [], name: "Crew" });
+      await caller.document.create({
+        projectId,
+        folderPath: ["crew"],
+        title: "Roster",
+        contentJson: PARA("Private"),
+        untracked: true,
+      });
+      await pullFixture(projectId);
+      await runPull(
+        projectId,
+        owner,
+        await remoteFromLocal(projectId, async (_, git) => {
+          await git("mv", "team", "other");
+          await git("mv", "crew", "team");
+          await git("mv", "other", "crew");
+        }),
+        workerDies,
+      );
+      await runPendingRepairs();
+      const team = untrackedTeamIn("crew");
+      expect(await untrackedPaths(projectId)).toEqual({
+        ...team,
+        documents: [...team.documents, "team/roster.md"],
+      });
     },
   );
 });

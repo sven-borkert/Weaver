@@ -65,7 +65,8 @@ See `weaver-admin` for the operational insight services and shared paging contra
 - Category `auth` has `auth.signin.succeeded` and `auth.signin.failed`
   (`apps/web/src/server/auth/signInEvents.ts`; details: `method` as
   `password`/`oidc`, the client `address`, and for a failed single sign-on a
-  short error `code`). A session that only replaces one (password change) is not
+  short error `code`, `refused` when Weaver answered with an error instead of a
+  redirect). A session that only replaces one (password change) is not
   a sign-in. Never record the typed e-mail address: people type passwords there.
   The account of a failure comes from the address Better Auth parsed
   (`onSignInRefused`, only after a 401/403 from the password check) and its

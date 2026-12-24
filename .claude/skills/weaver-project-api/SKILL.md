@@ -106,7 +106,11 @@ Rate-limit upserts only advance the stored time window. Delayed requests from an
 
 Every request is authenticated first and then charges the durable key limit.
 Only requests that fail before authentication count against their source address
-(`admission.ts`, 240 a minute); past that they get 429 and write no event, and a
-valid key is never refused because of them. Source addresses use `x-real-ip` only
+(`admission.ts`, 240 a minute); past that they get 429 and write no event. The
+shared `security/credentialGate.ts` also bounds their cost: once an address is over
+its limit, a credential refused in the last minute is answered without a lookup, and
+unknown ones are checked four at a time in a queue of 1,000, so a valid key behind
+the same address still gets in. It keeps salted digests only, never credentials, and
+no successful check is reused. Source addresses use `x-real-ip` only
 with `WEAVER_AUTH_TRUST_PROXY`; without a trusted proxy, requests share the
 `direct` bucket. Never bucket unverified key IDs.

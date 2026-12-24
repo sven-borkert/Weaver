@@ -76,6 +76,11 @@ describe("sign-in audit events", () => {
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
     await flushDiagnostics(true);
     await getPrisma().diagnosticEvent.deleteMany();
+    const lastLogin = async () =>
+      (await getPrisma().user.findUniqueOrThrow({ where: { id: user.id } }))
+        .lastLoginAt;
+    const signedInAt = await lastLogin();
+    expect(signedInAt).toBeInstanceOf(Date);
 
     await createPasswordChanger(auth).change({
       headers: new Headers({ cookie }),
@@ -84,6 +89,7 @@ describe("sign-in audit events", () => {
     });
 
     expect(await events("auth.signin.succeeded")).toEqual([]);
+    expect(await lastLogin()).toEqual(signedInAt);
   });
 
   it("names the account of a failed password sign-in, never the typed address", async () => {
@@ -190,6 +196,59 @@ describe("sign-in audit events", () => {
         outcome: "denied",
         userId: null,
         details: { method: "oidc", address: "direct", code },
+      }),
+    ]);
+  });
+
+  it("records a single sign-on that was refused before it began", async () => {
+    const response = await POST(
+      new Request(`${AUTH_URL}/sign-in/social`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: new URL(AUTH_URL).origin,
+        },
+        body: JSON.stringify({
+          provider: "oidc",
+          idToken: { token: "never-stored-token" },
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    const rows = await events("auth.signin.failed");
+    expect(rows).toEqual([
+      expect.objectContaining({
+        outcome: "denied",
+        statusCode: 400,
+        userId: null,
+        details: { method: "oidc", address: "direct", code: "refused" },
+      }),
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("never-stored-token");
+  });
+
+  it("records a single sign-on that the session check refused at the callback", async () => {
+    const user = await makeUser("User", "audit-gate");
+    const login = await signIn(user.email, TEST_PASSWORD);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    await getPrisma().user.update({
+      where: { id: user.id },
+      data: { banned: true },
+    });
+
+    const response = await GET(
+      new Request(`${AUTH_URL}/callback/oidc?code=abc&state=def`, {
+        headers: { cookie },
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await events("auth.signin.failed")).toEqual([
+      expect.objectContaining({
+        statusCode: 403,
+        userId: null,
+        details: { method: "oidc", address: "direct", code: "refused" },
       }),
     ]);
   });

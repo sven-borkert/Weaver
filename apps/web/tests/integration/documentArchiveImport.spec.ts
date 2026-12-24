@@ -25,6 +25,7 @@ import {
   getDocument,
   restoreDocument,
   saveDocument,
+  moveDocument,
 } from "@weaver/core/services/documents";
 import { applyMcpOperation } from "@weaver/core/services/mcpOperations";
 import { createDocumentArchive } from "@weaver/core/services/documentDownload";
@@ -1851,6 +1852,75 @@ describe("importing into a folder kept out of Git", () => {
       ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
+
+  it.each(["markdown", "python"] as const)(
+    "does not replace a %s document that moved after the preview",
+    async (kind) => {
+      const db = getPrisma();
+      const { project, actor } = await fixture(`untracked-moved-${kind}`);
+      for (const name of ["Team", "Archive"])
+        await createFolder(
+          db,
+          { projectId: project.id, parentPath: [], name, untracked: true },
+          actor,
+        );
+      const entry = {
+        projectId: project.id,
+        folderPath: ["team"],
+        folderNames: {},
+        kind,
+        fileName: kind === "python" ? "notes.py" : "notes.md",
+        text: kind === "python" ? "x = 1\n" : MARKDOWN,
+        images:
+          kind === "python" ? [] : [{ name: "pixel.png", bytes: PNG_1X1 }],
+      };
+      const created = await importDocumentArchiveEntry(
+        db,
+        { ...entry, target: { mode: "create" } },
+        actor,
+      );
+      const previewed = (
+        await getTree(db, { projectId: project.id }, actor)
+      ).documents.find((document) => document.id === created.id)!;
+      await moveDocument(
+        db,
+        {
+          projectId: project.id,
+          documentId: created.id,
+          folderPath: ["archive"],
+        },
+        actor,
+      );
+      const stored = () =>
+        Promise.all([
+          db.untrackedDocument.findUniqueOrThrow({
+            where: { id: created.id },
+          }),
+          db.untrackedFile.findMany({ where: { projectId: project.id } }),
+        ]);
+      const before = await stored();
+      expect(before[0].path).toMatch(/^archive\//);
+
+      await expect(
+        importDocumentArchiveEntry(
+          db,
+          {
+            ...entry,
+            text: kind === "python" ? "x = 2\n" : "# Trip Report\n\nLater.\n",
+            images: [],
+            target: {
+              mode: "replace",
+              documentId: created.id,
+              expectedHeadCommitSha: previewed.headCommitSha,
+            },
+          },
+          actor,
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      expect(await stored()).toEqual(before);
+    },
+  );
 
   it("refuses archive folder metadata that would put a Git folder inside a folder kept out of Git", async () => {
     const db = getPrisma();

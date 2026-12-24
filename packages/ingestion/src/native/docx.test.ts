@@ -58,6 +58,16 @@ describe("parseDocx", () => {
     });
   });
 
+  it("links the whole of a mail address in a cell", async () => {
+    const outcome = await parseDocx(
+      docxFixture({ table: [["Contact"], ["user_name@example.org"]] }),
+    );
+    expect(outcome).toMatchObject({
+      markdown:
+        "| Contact |\n| --- |\n| [user\\_name@example.org](mailto:user_name@example.org) |\n",
+    });
+  });
+
   it("warns about dropped embedded images", async () => {
     const outcome = await parseDocx(
       docxFixture({ paragraphs: ["Text"], images: 2 }),

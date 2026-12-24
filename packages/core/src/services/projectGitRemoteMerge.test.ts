@@ -5,6 +5,7 @@ import type { FolderMetadata } from "../documents/folderMetadata";
 vi.mock("../diagnostics/writer", () => ({ captureError: vi.fn() }));
 vi.mock("./untrackedDocuments", () => ({
   lockUntracked: vi.fn(),
+  mergeUntrackedPrefix: vi.fn(),
   moveUntrackedPrefix: vi.fn(),
   reslugUntrackedDocument: vi.fn(),
   untrackedSlugTaken: vi.fn(async () => false),
@@ -12,7 +13,6 @@ vi.mock("./untrackedDocuments", () => ({
 vi.mock("./folders", () => ({
   listScopeDirsAt: vi.fn(async () => []),
   readFolderMetadataAt: vi.fn(async () => ({})),
-  readFormerFolderMetadata: vi.fn(async () => ({})),
 }));
 vi.mock("./projectMetadata", () => ({
   PROJECT_METADATA_PATH: "project.json",
@@ -256,14 +256,16 @@ describe("pulled trees and content kept out of Git", () => {
     vi.mocked(untracked.lockUntracked).mockImplementation(async () => {
       state.log.push("lock");
     });
-    vi.mocked(untracked.moveUntrackedPrefix).mockImplementation(
-      async (_db, _projectId, from, to) => {
+    for (const move of [
+      untracked.moveUntrackedPrefix,
+      untracked.mergeUntrackedPrefix,
+    ])
+      vi.mocked(move).mockImplementation(async (_db, _projectId, from, to) => {
         state.log.push(`prefix ${from} -> ${to}`);
         state.folders = state.folders.map(shift(from, to));
         for (const document of state.documents)
           document.path = shift(from, to)(document.path);
-      },
-    );
+      });
     vi.mocked(untracked.reslugUntrackedDocument).mockImplementation(
       async (_db, _projectId, documentId, slug) => {
         state.log.push(`reslug ${documentId} -> ${slug}`);
@@ -348,19 +350,14 @@ describe("pulled trees and content kept out of Git", () => {
     });
 
     expect(result).toMatchObject({ mergedSha, fastForward: true });
-    // An ordinary pull finds every folder in the local tree, not in the history.
-    expect(folders.readFormerFolderMetadata).toHaveBeenCalledWith(
-      repo,
-      localHead,
-      [],
-    );
     expect(state.log).toEqual([
       "lock",
       // Pulled content landed in the untracked folder: it moves aside first.
       "folder notes -> notes-2",
       "prefix notes -> notes-2",
       // The renamed tracked folder takes its untracked content along.
-      "prefix team -> crew",
+      "prefix team -> .weaver-pull/0",
+      "prefix .weaver-pull/0 -> crew",
       // The deleted one stays as a folder outside Git.
       "keep old",
       // A pulled document took the slug.

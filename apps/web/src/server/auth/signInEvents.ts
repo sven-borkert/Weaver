@@ -69,32 +69,49 @@ export function recordFailedPasswordSignIn(
   );
 }
 
-/** `request` is the one Better Auth answered. */
-export function recordFailedSingleSignOn(
+function recordSingleSignOnFailure(
   request: Request,
-  response: Response,
+  status: number,
+  code: string,
 ): void {
-  const location = response.headers.get("location");
-  const signedIn = response.headers
-    .getSetCookie()
-    .some((cookie) =>
-      new RegExp(`${AUTH_COOKIE_PREFIX}\\.session_token=[^;]`).test(cookie),
-    );
-  if (!location || signedIn) return;
-  const error = new URL(location, request.url).searchParams.get("error");
-  if (error === null) return;
   emitDiagnostic({
     event: "auth.signin.failed",
     severity: "warn",
     message: "single sign-on failed",
     outcome: "denied",
-    statusCode: response.status,
+    statusCode: status,
     userId: confirmedAccounts.get(request),
-    details: {
-      method: "oidc",
-      address: address(request.headers),
-      // The provider chooses this text, so only something shaped like a code is kept.
-      code: /^[\w-]{1,64}$/.test(error) ? error : "unrecognized",
-    },
+    details: { method: "oidc", address: address(request.headers), code },
   });
+}
+
+/** A step of single sign-on that Weaver answered with an error instead of a redirect. */
+export function recordRefusedSingleSignOn(
+  request: Request,
+  response: Response,
+): void {
+  if (response.status >= 400)
+    recordSingleSignOnFailure(request, response.status, "refused");
+}
+
+/** `request` is the callback Better Auth answered. */
+export function recordFailedSingleSignOn(
+  request: Request,
+  response: Response,
+): void {
+  const location = response.headers.get("location");
+  if (!location) return recordRefusedSingleSignOn(request, response);
+  const signedIn = response.headers
+    .getSetCookie()
+    .some((cookie) =>
+      new RegExp(`${AUTH_COOKIE_PREFIX}\\.session_token=[^;]`).test(cookie),
+    );
+  const error = new URL(location, request.url).searchParams.get("error");
+  if (signedIn || error === null) return;
+  recordSingleSignOnFailure(
+    request,
+    response.status,
+    // The provider chooses this text, so only something shaped like a code is kept.
+    /^[\w-]{1,64}$/.test(error) ? error : "unrecognized",
+  );
 }

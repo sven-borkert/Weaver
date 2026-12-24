@@ -786,6 +786,10 @@ it("never refuses a valid key because of requests without one", async () => {
   expect(recorded).toBeLessThanOrEqual(120);
   expect((await send(`Bearer wvr_${"a".repeat(64)}`)).status).toBe(429);
   expect(rejections()).toBe(recorded);
+  verify.mockClear();
+  for (let index = 0; index < 20; index++)
+    expect((await send(`Bearer wvr_${"a".repeat(64)}`)).status).toBe(429);
+  expect(verify).not.toHaveBeenCalled();
 
   const accepted = await externalRoute(
     multipartRequest(key.secret, feedForm(project.id, markdownFile())),

@@ -1,8 +1,8 @@
 import { checkUploadRateLimit } from "@weaver/core/ingestion/rateLimit";
 import {
-  createSlidingWindowLimiter,
-  type RateLimitDecision,
-} from "@weaver/core/security/rateLimit";
+  createCredentialGate,
+  CredentialLimitError,
+} from "@weaver/core/security/credentialGate";
 import { randomUUID } from "node:crypto";
 import { db } from "@weaver/db";
 import { emitDiagnostic } from "@weaver/core/diagnostics/writer";
@@ -39,8 +39,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-// Only failed authentication counts here, so it can never refuse a valid key.
-const failures = createSlidingWindowLimiter({ limit: 120, windowMs: 60_000 });
+// Only failed authentication counts here, so a valid key keeps working.
+const credentials = createCredentialGate({ limit: 120, windowMs: 60_000 });
 
 type Submission = { projectId: string; label?: string; staged: StagedUpload[] };
 
@@ -63,28 +63,21 @@ export async function POST(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
   const started = Date.now();
   let actor: UserSecurityContext;
-  let failure: RateLimitDecision | undefined;
   try {
-    actor = await resolveApiKeySecurityContext(
-      db,
-      getBearerVerifiers(),
-      req.headers.get("authorization"),
-      {
-        recordRejection: (reason) => {
-          // A key over its own limit is a valid key, not a failed attempt.
-          if (reason === "rate_limited") return true;
-          failure = failures.check(address);
-          return failure.allowed;
-        },
-      },
+    const authorization = req.headers.get("authorization");
+    actor = await credentials.run(address, authorization ?? "", () =>
+      resolveApiKeySecurityContext(db, getBearerVerifiers(), authorization, {
+        recordRejection: (reason) =>
+          reason === "rate_limited" || credentials.peek(address).allowed,
+      }),
     );
   } catch (error) {
-    if (failure && !failure.allowed)
+    if (error instanceof CredentialLimitError)
       return problem(
         429,
         "rate limit exceeded",
         {},
-        { "retry-after": String(failure.retryAfterSeconds) },
+        { "retry-after": String(error.details?.retryAfterSeconds) },
       );
     const response = credentialErrorResponse(error);
     if (response) return response;

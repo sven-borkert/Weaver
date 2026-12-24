@@ -73,6 +73,7 @@ import {
   resolveProjectAccess,
   type ProjectActor,
 } from "./projectAccess";
+import { lockProjectMembershipWrites } from "./projectMembers";
 import { withProjectRepoReader } from "./projectRepo";
 import {
   committedReviewerCheck,
@@ -237,6 +238,19 @@ export async function moveUntrackedPrefix(
   await db.$executeRaw`UPDATE "UntrackedFile" SET path = ${to} || substr(path, char_length(${from}) + 1) WHERE "projectId" = ${projectId}::uuid AND left(path, char_length(${from})) = ${from}`;
 }
 
+/** As moveUntrackedPrefix, into a folder that may hold untracked content already; its own folder rows stay. */
+export async function mergeUntrackedPrefix(
+  db: Db,
+  projectId: string,
+  fromRel: string,
+  toRel: string,
+): Promise<void> {
+  const from = `${fromRel}/`;
+  const to = `${toRel}/`;
+  await db.$executeRaw`DELETE FROM "UntrackedFolder" f WHERE f."projectId" = ${projectId}::uuid AND left(f.path, char_length(${from})) = ${from} AND EXISTS (SELECT 1 FROM "UntrackedFolder" t WHERE t."projectId" = f."projectId" AND t.path = ${to} || substr(f.path, char_length(${from}) + 1))`;
+  await moveUntrackedPrefix(db, projectId, fromRel, toRel);
+}
+
 /** Serializes every write to a project's untracked content. */
 export async function lockUntracked(tx: Tx, projectId: string): Promise<void> {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`weaver:untracked:${projectId.toLowerCase()}`}, 0))::text`;
@@ -273,6 +287,9 @@ async function withUntrackedWrite<T>(
 ): Promise<T> {
   await assertProjectRole(db, projectId, actor, role);
   return db.$transaction(async (tx) => {
+    // Members and groups stay as they are from the reviewer check to the commit.
+    // Before the untracked lock, as in the pull job.
+    if (role === "Viewer") await lockProjectMembershipWrites(tx, projectId);
     await lockUntracked(tx, projectId);
     await assertProjectRole(tx, projectId, actor, role);
     return write(tx);
@@ -704,6 +721,8 @@ export async function saveUntrackedDocument(
     title?: string;
     content: DocumentContentInput;
     properties?: WikiPagePropertiesInput;
+    /** Refuses a document that moved since the given revision, which a draft may ignore. */
+    exactRevision?: boolean;
     /** Replaces the stored images (archive import); without it they are left as they are. */
     assets?: Array<{ name: string; bytes: Uint8Array }>;
   },
@@ -728,11 +747,10 @@ export async function saveUntrackedDocument(
         `this is a ${DOCUMENT_KINDS[row.kind].label}; send ${row.kind} content`,
         { field: "content" },
       );
-    assertRevision(
-      row,
-      input.baseCommitSha,
-      "Document changed since you loaded it",
-    );
+    const changed = "Document changed since you loaded it";
+    if (input.exactRevision && row.revision !== input.baseCommitSha)
+      throw new CoreError("CONFLICT", changed, { headCommitSha: row.revision });
+    assertRevision(row, input.baseCommitSha, changed);
     const { meta: old } = parseRow(row);
     const title = input.title ?? old.title;
     let slug = row.slug;

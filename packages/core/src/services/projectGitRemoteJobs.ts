@@ -21,9 +21,12 @@ import { mergeFetchedBranch } from "./projectGitRemoteMerge";
 import { withExistingProjectRepo } from "./projectRepo";
 import { lockProjectMembershipWrites } from "./projectMembers";
 import {
+  clearPendingGitPull,
   discoverProjectGitProjectionRepairs,
   markProjectGitProjectionRepairs,
+  recordPendingGitPull,
   repairProjectAfterGitPull,
+  settlePendingGitPull,
 } from "./projectGitProjectionRepairs";
 
 /** A zero-uuid sentinel for the "Weaver-User-Id" commit trailer when neither
@@ -68,13 +71,14 @@ function availableLease(now: Date): Prisma.ProjectGitRemoteWhereInput {
   return { OR: [{ leaseToken: null }, { leaseExpiresAt: { lte: now } }] };
 }
 
+/** An unsettled pull may still have to pause pushes, so none starts before that. */
 const eligible: Prisma.ProjectGitRemoteWhereInput = {
   enabled: true,
   credentialCiphertext: { not: null },
   credentialNonce: { not: null },
   credentialTag: { not: null },
   credentialKeyVersion: { not: null },
-  project: { deletedAt: null },
+  project: { deletedAt: null, gitPullMergeSha: null },
 };
 
 /** A pull needs a decryptable key and a live project, but never the `enabled`
@@ -504,6 +508,9 @@ export async function pullProjectGitRemote(input: {
       let durableMergeSha: string | null = null;
       try {
         merged = await withExistingProjectRepo(row.projectId, async (repo) => {
+          // An earlier pull that was cut off comes first; this one replaces its record.
+          if (await settlePendingGitPull(input.db, repo, row.projectId))
+            fence.revision += 1;
           if (
             !(await markProjectGitProjectionRepairs(
               input.db,
@@ -529,6 +536,13 @@ export async function pullProjectGitRemote(input: {
                 branch: row.branch,
                 remoteHead: fetched.remoteHead,
                 author,
+                beforePublish: (pull) =>
+                  recordPendingGitPull(
+                    input.db,
+                    row.projectId,
+                    leaseToken,
+                    pull,
+                  ),
               });
               durableMergeSha = outcome.mergedSha;
               const noOp = outcome.mergedSha === localHeadBefore;
@@ -553,6 +567,7 @@ export async function pullProjectGitRemote(input: {
               });
               if (!recorded.count)
                 throw new Error("the pull lost its lease after the Git commit");
+              await clearPendingGitPull(tx, row.projectId);
               if (needsReview) fence.revision += 1;
               dispatchAfterRelease = noOp || outcome.fastForward;
               return { mergedSha: outcome.mergedSha };
@@ -568,19 +583,8 @@ export async function pullProjectGitRemote(input: {
             error,
             projectId: row.projectId,
           });
-          // Git cannot roll back with PostgreSQL; retain the outcome and pause
-          // safely. Without the lease only the repair below is left to do.
-          await input.db.projectGitRemote.updateMany({
-            where: { id: row.id, leaseToken },
-            data: {
-              enabled: false,
-              revision: { increment: 1 },
-              lastPullSha: durableMergeSha,
-              lastPullAt: input.now ?? new Date(),
-              lastPullErrorCode: null,
-              lastPushedSha: null,
-            },
-          });
+          // Git cannot roll back with PostgreSQL: the repair below settles the
+          // pending pull, and no push starts before it has.
           dispatchAfterRelease = false;
           merged = { mergedSha: durableMergeSha };
         } else {
