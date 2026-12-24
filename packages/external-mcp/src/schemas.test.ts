@@ -554,8 +554,10 @@ it("checks a list of costly schemas in short steps", async () => {
   const tools = [...Object.values(costly), ...Object.values(costly)].map(
     (schema, i) => ({ name: `tool_${i}`, inputSchema: schema() }),
   );
+  const started = performance.now();
   const pause = await longestPause(() => checkToolDefinitions(tools));
-  expect(pause).toBeLessThan(1_000);
+  // The costliest schema alone takes about a sixth of the time, on any machine.
+  expect(pause).toBeLessThan((performance.now() - started) / 4);
 }, 60_000);
 it("gives up on a list that takes too long to check", async () => {
   const tools = ["a", "b", "c"].map((name) => ({

@@ -32,6 +32,8 @@ RUN DATABASE_URL=$BUILD_ONLY_DATABASE_URL pnpm db:generate
 
 FROM base AS runtime
 ENV NODE_ENV=production
+# The image holds only part of the workspace: pnpm must not try to reinstall before start.
+ENV pnpm_config_verify_deps_before_run=false
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/agent-worker/package.json apps/agent-worker/package.json
 COPY apps/mcp-server/package.json apps/mcp-server/package.json

@@ -39,6 +39,8 @@ RUN DATABASE_URL=$BUILD_ONLY_DATABASE_URL pnpm db:generate
 
 FROM base AS runtime
 ENV NODE_ENV=production
+# The image holds only part of the workspace: pnpm must not try to reinstall before start.
+ENV pnpm_config_verify_deps_before_run=false
 ENV WEAVER_ONENOTE_READER_PATH=/usr/local/bin/weaver-onenote-reader
 COPY --from=notebook-build /reader/target/release/weaver-onenote-reader /usr/local/bin/weaver-onenote-reader
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./

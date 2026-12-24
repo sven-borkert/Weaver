@@ -2,6 +2,12 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.261] - 2026-12-24
+
+### Fixed
+
+- The worker and MCP containers no longer try to reinstall their packages when they start. The attempt always failed and wrote an error to the log.
+
 ## [0.1.260] - 2026-12-24
 
 ### Security

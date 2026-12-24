@@ -341,8 +341,9 @@ only feeds the standalone build. Every CI smoke test first fails on `.git`,
 `deploy` in the image's working directory, and builds pass
 `--provenance=false` because the attestation records the Git remote. A command
 meant for the `migrations` container must run from `packages/` alone. The
-`tools` stage sets `pnpm_config_verify_deps_before_run=false`, or pnpm tries to
-reinstall the partial workspace before `run`/`exec`. Key rotation on a server is
+`tools` stage and the worker and MCP images set
+`pnpm_config_verify_deps_before_run=false`, or pnpm tries to reinstall the
+partial workspace before `run`/`exec`/`start`. Key rotation on a server is
 `run --rm migrations pnpm --filter @weaver/core exec tsx scripts/rotate-secrets.ts`
 (`docs/setup.md`, "Rotate encryption keys").
 

@@ -416,6 +416,16 @@ test("the documented key rotation runs in the tools image", () => {
   )[1];
   // pnpm would otherwise try to reinstall as the unprivileged user before exec.
   assert.match(tools, /^ENV pnpm_config_verify_deps_before_run=false$/m);
+  for (const file of ["docker/worker.Dockerfile", "docker/mcp.Dockerfile"]) {
+    const runtime = readFileSync(file, "utf8").split(
+      /^FROM base AS runtime$/m,
+    )[1];
+    assert.match(
+      runtime,
+      /^ENV pnpm_config_verify_deps_before_run=false$/m,
+      file,
+    );
+  }
 
   for (const file of [
     "docker-compose.yml",
