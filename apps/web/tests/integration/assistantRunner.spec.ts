@@ -164,6 +164,23 @@ async function waitUntilRunning(
   throw new Error("run never reached the running status");
 }
 
+/** A run is `running` before the provider is called; a step taken then comes too early. */
+async function waitUntilStreaming(model: MockLanguageModelV4): Promise<void> {
+  for (let i = 0; i < 1_000 && !model.doStreamCalls.length; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  expect(model.doStreamCalls).toHaveLength(1);
+}
+
+/** Heartbeats only when asked: a short interval floods a slow database and may miss its moment. */
+function manualHeartbeat() {
+  const heartbeatMs = 60_000;
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  return {
+    heartbeatMs,
+    beat: () => void vi.advanceTimersByTime(heartbeatMs),
+  };
+}
+
 async function createRealProviderMock(): Promise<Server> {
   const moduleUrl = new URL("../e2e/mock-ai-server.mjs", import.meta.url);
   const loaded = (await import(/* @vite-ignore */ moduleUrl.href)) as {
@@ -245,6 +262,7 @@ describe("assistant runner", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await stopDiagnosticWriter();
     invalidateDiagnosticsSettingsCache();
     setJobQueueForTests(null);
@@ -841,6 +859,8 @@ describe("assistant runner", () => {
     vi.spyOn(db.assistantRunAttempt, "updateMany").mockImplementation(
       (args) => {
         const observed = (async () => {
+          // Sent during the answer, but it reaches the database after completion.
+          await usageStarted.promise;
           const result = await updateAttempt(args);
           if (result.count === 0)
             setTimeout(() => heartbeatObserved.resolve(), 0);
@@ -849,14 +869,23 @@ describe("assistant runner", () => {
         return observed as unknown as ReturnType<typeof updateAttempt>;
       },
     );
+    const { heartbeatMs, beat } = manualHeartbeat();
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        beat();
+        return {
+          stream: simulateReadableStream({ chunks: [finish("stop")] }) as never,
+        };
+      },
+    });
 
     const execution = executeAssistantRun(
       {
         db,
         ring: testEncryptionKeys(),
         workerId: "w-heartbeat-terminal",
-        heartbeatMs: 1,
-        modelFactory: () => scriptedModel([[finish("stop")]]),
+        heartbeatMs,
+        modelFactory: () => model,
       },
       run.id,
     );
@@ -989,17 +1018,19 @@ describe("assistant runner", () => {
       },
     );
 
+    const { heartbeatMs, beat } = manualHeartbeat();
     const execution = executeAssistantRun(
       {
         db,
         ring: testEncryptionKeys(),
         workerId: "w-heartbeat-during-retry-dispatch",
-        heartbeatMs: 1,
+        heartbeatMs,
         modelFactory: () => providerFailureModel(true),
       },
       run.id,
     );
     await dispatchStarted.promise;
+    beat();
     await heartbeatObserved.promise;
     releaseDispatch.resolve();
     await execution;
@@ -1169,7 +1200,7 @@ describe("assistant runner", () => {
       },
       run.id,
     );
-    await waitUntilRunning(db, run.id);
+    await waitUntilStreaming(model);
     await requestRunCancel(db, actor, run.id);
     await execution;
     expect(aborted).toBe(true);
@@ -1306,17 +1337,19 @@ describe("assistant runner", () => {
       },
     });
 
+    const { heartbeatMs, beat } = manualHeartbeat();
     const execution = executeAssistantRun(
       {
         db,
         ring: testEncryptionKeys(),
         workerId: "w-heartbeat-during-cancel",
-        heartbeatMs: 1,
+        heartbeatMs,
         modelFactory: () => model,
       },
       run.id,
     );
     await cancellation.reached;
+    beat();
     await heartbeatObserved.promise;
     cancellation.release();
     await execution;
@@ -1339,18 +1372,20 @@ describe("assistant runner", () => {
     const { db, actor, run } = await fixture("stale-cancel");
     await enableRunnerDiagnostics("stale-cancel-admin");
     const shutdown = new AbortController();
+    const { heartbeatMs, beat } = manualHeartbeat();
+    const model = stallingModel();
     const execution = executeAssistantRun(
       {
         db,
         ring: testEncryptionKeys(),
         workerId: "w-stale-cancel",
-        heartbeatMs: 25,
-        modelFactory: () => stallingModel(),
+        heartbeatMs,
+        modelFactory: () => model,
       },
       run.id,
       shutdown.signal,
     );
-    await waitUntilRunning(db, run.id);
+    await waitUntilStreaming(model);
     await requestRunCancel(db, actor, run.id);
     const cancellation = holdTransactionResult(
       db,
@@ -1381,6 +1416,7 @@ describe("assistant runner", () => {
       },
     );
 
+    beat();
     await heartbeatPrepared.promise;
     await cancellation.reached;
     shutdown.abort();
@@ -1647,17 +1683,18 @@ describe("assistant runner", () => {
   it("stops writing when the reconciler abandons the attempt mid-run", async () => {
     await seedTestLlmRouting();
     const { db, actor, run } = await fixture("abandon");
+    const model = stallingModel();
     const execution = executeAssistantRun(
       {
         db,
         ring: testEncryptionKeys(),
         workerId: "w",
-        modelFactory: () => stallingModel(),
+        modelFactory: () => model,
         heartbeatMs: 25,
       },
       run.id,
     );
-    await waitUntilRunning(db, run.id);
+    await waitUntilStreaming(model);
     // What reconcileAssistantRuns does to a stalled worker: abandon the
     // attempt and requeue the run for the next one.
     await db.assistantRunAttempt.updateMany({
