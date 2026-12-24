@@ -551,7 +551,8 @@ export async function pullProjectGitRemote(input: {
                   nextAttemptAt: finishedAt,
                 },
               });
-              if (!recorded.count) return null;
+              if (!recorded.count)
+                throw new Error("the pull lost its lease after the Git commit");
               if (needsReview) fence.revision += 1;
               dispatchAfterRelease = noOp || outcome.fastForward;
               return { mergedSha: outcome.mergedSha };
@@ -561,8 +562,15 @@ export async function pullProjectGitRemote(input: {
         });
       } catch (error) {
         if (durableMergeSha) {
-          // Git cannot roll back with PostgreSQL; retain the outcome and pause safely.
-          const recovered = await input.db.projectGitRemote.updateMany({
+          captureError({
+            event: "git.remote.pull_rebuild_failed",
+            message: "pull outcome transaction failed after Git commit",
+            error,
+            projectId: row.projectId,
+          });
+          // Git cannot roll back with PostgreSQL; retain the outcome and pause
+          // safely. Without the lease only the repair below is left to do.
+          await input.db.projectGitRemote.updateMany({
             where: { id: row.id, leaseToken },
             data: {
               enabled: false,
@@ -573,18 +581,6 @@ export async function pullProjectGitRemote(input: {
               lastPushedSha: null,
             },
           });
-          captureError({
-            event: "git.remote.pull_rebuild_failed",
-            message: "pull outcome transaction failed after Git commit",
-            error,
-            projectId: row.projectId,
-          });
-          if (!recovered.count) return;
-          const recoveredRow = await input.db.projectGitRemote.findUnique({
-            where: { id: row.id },
-          });
-          if (!recoveredRow) return;
-          fence.revision = recoveredRow.revision;
           dispatchAfterRelease = false;
           merged = { mergedSha: durableMergeSha };
         } else {

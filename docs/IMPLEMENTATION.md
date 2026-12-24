@@ -1243,7 +1243,8 @@ document screens. The creation dialogs' **Keep out of Git** passes `untracked`
 to `document.create`/`folder.create`; everything below an untracked folder is
 untracked too. [`untrackedDocuments.ts`](../packages/core/src/services/untrackedDocuments.ts)
 stores them in `UntrackedDocument` (the same header + body file text as Git, an
-opaque `revision`, new on every write, standing in for the commit SHA, and
+opaque `revision` standing in for the commit SHA, new on every write, of which a
+move renews only the last 16 characters so that open drafts can still be saved, and
 explorer and review projection columns), `UntrackedDocumentReviewer` (the header's
 reviewers, for the review queue), `UntrackedFolder` (`.folder.json` text) and `UntrackedFile` (images,
 icons). The public document, folder, review, properties, appearance, image and
@@ -1251,7 +1252,8 @@ download services dispatch to it, so `folder.tree` merges untracked documents
 (`untracked: true`, `index: null`) and folders (`untrackedFolders`), and
 `document.get` returns the same shape with `untracked: true`. Slugs stay unique
 across both stores (a write that takes a slug or folder path holds the shared
-project lock before its own); tracked folder moves carry untracked content along, deleting
+project lock before its own); tracked folder moves and pulls carry untracked content along
+(`project.git-rebuild` repeats that for a pull that lost its transaction), deleting
 a tracked folder with untracked content is refused, and Git content cannot move
 into an untracked folder. History/diff/restore, change summaries, knowledge
 indexing, graph and remote send stay Git-only: the History and Index tabs and

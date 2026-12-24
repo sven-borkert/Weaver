@@ -10,6 +10,8 @@ import { createSessionSecurityContext } from "../security/context";
 import { rebuildIndex } from "./documents";
 import { rebuildTableIndex } from "./tables";
 import { notDeleted } from "./projectAccess";
+import { followPulledTree } from "./projectGitRemoteMerge";
+import { withExistingProjectRepoReader } from "./projectRepo";
 
 const JOB = "project.git-rebuild";
 type Repair = KnowledgeJobPayloads[typeof JOB];
@@ -37,6 +39,17 @@ export async function markProjectGitProjectionRepairs(
       )
   `;
   return updated === 1;
+}
+
+/** Moves content kept out of Git after a pull that advanced Git but lost its database transaction. */
+async function followHead(db: PrismaClient, projectId: string): Promise<void> {
+  await withExistingProjectRepoReader(projectId, async (repo) => {
+    const head = await repo.resolveHead();
+    await db.$transaction(
+      (tx) => followPulledTree(tx, repo, projectId, head, head),
+      { maxWait: 10_000, timeout: 180_000 },
+    );
+  });
 }
 
 export async function runProjectGitProjectionRepair(
@@ -75,6 +88,8 @@ export async function runProjectGitProjectionRepair(
       sessionId: "git-pull",
     }),
   );
+  signal?.throwIfAborted();
+  if (kind === "document") await followHead(db, projectId);
   signal?.throwIfAborted();
   const column =
     kind === "document"

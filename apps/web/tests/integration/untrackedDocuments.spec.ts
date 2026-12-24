@@ -22,6 +22,7 @@ import {
 } from "@weaver/core/services/projectReviewerLinks";
 import {
   createUntrackedDocument,
+  lockUntracked,
   saveUntrackedDocument,
   writeUntrackedAppearance,
 } from "@weaver/core/services/untrackedDocuments";
@@ -29,6 +30,7 @@ import {
   listDocumentsToReview,
   listRecentlyReviewed,
 } from "@weaver/core/services/documentReview";
+import { toOrganizationRole } from "@weaver/core/roles";
 import * as gitStore from "@weaver/git-store";
 import { openProjectRepo } from "@weaver/git-store";
 import { createPrismaClient } from "../../../../packages/db/src/factory";
@@ -977,6 +979,78 @@ describe("folders and downloads of content kept out of Git", () => {
     ).toBe(3);
   });
 
+  type Caller = ReturnType<typeof callerFor>;
+  it.each<{
+    what: string;
+    move: (caller: Caller, projectId: string, id: string) => Promise<unknown>;
+    path: string;
+  }>([
+    {
+      what: "the document itself",
+      move: (caller, projectId, documentId) =>
+        caller.document.move({ projectId, documentId, folderPath: ["other"] }),
+      path: "other/draft.md",
+    },
+    {
+      what: "its folder outside Git",
+      move: (caller, projectId) =>
+        caller.folder.rename({
+          projectId,
+          path: ["team", "vault"],
+          name: "Safe",
+        }),
+      path: "team/safe/draft.md",
+    },
+    {
+      what: "a folder in Git above it",
+      move: (caller, projectId) =>
+        caller.folder.rename({ projectId, path: ["team"], name: "Crew" }),
+      path: "crew/vault/draft.md",
+    },
+  ])(
+    "gives a moved document a new revision and still accepts an open draft ($what)",
+    async ({ move, path }) => {
+      const { caller, projectId } = await setup("moved-revision");
+      await caller.folder.create({ projectId, parentPath: [], name: "Other" });
+      await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+      await caller.folder.create({
+        projectId,
+        parentPath: ["team"],
+        name: "Vault",
+        untracked: true,
+      });
+      const created = await caller.document.create({
+        projectId,
+        folderPath: ["team", "vault"],
+        title: "Draft",
+        contentJson: BODY("first"),
+        untracked: true,
+      });
+
+      await move(caller, projectId, created.id);
+
+      const input = { projectId, documentId: created.id };
+      const moved = await caller.document.get(input);
+      expect(moved.path).toBe(path);
+      // An open editor takes over a document only when its revision is new.
+      expect(moved.baseCommitSha).toMatch(/^[0-9a-f]{40}$/);
+      expect(moved.baseCommitSha).not.toBe(created.headCommitSha);
+
+      const save = (baseCommitSha: string, text: string) =>
+        caller.document.update({
+          ...input,
+          baseCommitSha,
+          content: { kind: "markdown", contentJson: BODY(text) },
+        });
+      expect((await save(created.headCommitSha, "from the draft")).path).toBe(
+        path,
+      );
+      await expect(save(moved.baseCommitSha, "too late")).rejects.toMatchObject(
+        { code: "CONFLICT" },
+      );
+    },
+  );
+
   it("renames a document with cross-references on a single database connection", async () => {
     const { caller, projectId, actor } = await setup("one-connection");
     const target = await caller.document.create({
@@ -1242,6 +1316,62 @@ describe("content in Git and outside Git changed at the same moment", () => {
     );
 
     expect(saved.slug).toBe("notes");
+  });
+
+  it("checks who may review once the write has its turn", async () => {
+    const db = getPrisma();
+    const { caller, projectId } = await setup("race-reviewer");
+    const second = await makeUser("User", "untracked-second-owner");
+    const former = await makeUser("User", "untracked-former-reviewer");
+    await addMembership(projectId, second.id, "Owner");
+    await addMembership(projectId, former.id, "Viewer");
+    const notes = await caller.document.create({
+      projectId,
+      folderPath: [],
+      title: "Notes",
+      contentJson: EMPTY,
+      untracked: true,
+    });
+    const { headCommitSha } = await caller.document.setReview({
+      projectId,
+      documentId: notes.id,
+      expectedHeadCommitSha: notes.headCommitSha,
+      reviewers: [{ type: "user", id: former.id }],
+    });
+    // No named reviewer is left, so every Owner may review.
+    const { organizationId } = await db.project.findUniqueOrThrow({
+      where: { id: projectId },
+    });
+    await db.member.deleteMany({
+      where: { organizationId, userId: former.id },
+    });
+
+    let reviewing: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    await db.$transaction(
+      async (tx) => {
+        await lockUntracked(tx, projectId);
+        reviewing = Promise.allSettled([
+          callerFor(second).document.markReviewed({
+            projectId,
+            documentId: notes.id,
+            expectedHeadCommitSha: headCommitSha,
+          }),
+        ]);
+        await vi.waitFor(
+          async () => expect(await someoneWaitsForTheProject()).toBe(true),
+          { timeout: 8000, interval: 20 },
+        );
+        await db.member.updateMany({
+          where: { organizationId, userId: second.id },
+          data: { role: toOrganizationRole("Viewer") },
+        });
+      },
+      { timeout: 15_000 },
+    );
+
+    expect(await reviewing).toMatchObject([
+      { status: "rejected", reason: { code: "FORBIDDEN" } },
+    ]);
   });
 
   it.each(["create", "move", "createFolder", "moveFolder"] as const)(

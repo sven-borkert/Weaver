@@ -1,7 +1,11 @@
 import { captureError } from "../diagnostics/writer";
 import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@weaver/db/client";
-import type { CommitAuthor, ProjectRepoWriter } from "@weaver/git-store";
+import type {
+  CommitAuthor,
+  ProjectRepoReader,
+  ProjectRepoWriter,
+} from "@weaver/git-store";
 import { GitRemoteError } from "@weaver/git-store/remote";
 import {
   composeDocumentFile,
@@ -44,7 +48,11 @@ import {
   tableSlugWithSuffix,
 } from "@weaver/core/tables/paths";
 import { documentSlugFromPath } from "./documents";
-import { listScopeDirsAt, readFolderMetadataAt } from "./folders";
+import {
+  listScopeDirsAt,
+  readFolderMetadataAt,
+  readFormerFolderMetadata,
+} from "./folders";
 import {
   composeProjectMetadataFor,
   PROJECT_METADATA_PATH,
@@ -773,7 +781,7 @@ async function moveUntrackedFoldersOffPulledContent(
  * longer exists, and nothing is committed back over the remote's delete. */
 async function carryUntrackedContentAlong(
   db: PrismaClient | Prisma.TransactionClient,
-  repo: ProjectRepoWriter,
+  repo: ProjectRepoReader,
   projectId: string,
   localHead: string,
   mergedSha: string,
@@ -805,12 +813,17 @@ async function carryUntrackedContentAlong(
   const chain = new Set<string>();
   for (const anchor of anchors)
     for (let dir = anchor; dir; dir = parentDir(dir)) chain.add(dir);
-  const localMetadata = await readFolderMetadataAt(
-    repo,
-    "documents",
-    localHead,
-    [...chain],
-  );
+  // A folder already gone at `localHead` is left over from a pull whose
+  // database transaction was lost, so only the history still knows its id.
+  const localDirs = collectDirPrefixes(await repo.listTrackedFiles(localHead));
+  const localMetadata = {
+    ...(await readFormerFolderMetadata(
+      repo,
+      mergedSha,
+      [...chain].filter((dir) => !localDirs.has(dir)),
+    )),
+    ...(await readFolderMetadataAt(repo, "documents", localHead, [...chain])),
+  };
   const mergedMetadata = await readFolderMetadataAt(
     repo,
     "documents",
@@ -924,11 +937,12 @@ async function reslugUntrackedDocumentsOffPulledSlugs(
  * publish (`mergedSha`, not yet HEAD), so a failure leaves both unchanged.
  * Runs in the caller's transaction; the untracked write lock held from here
  * to its commit keeps untracked writes from validating against the old tree
- * and writing old paths back.
+ * and writing old paths back. Changes nothing when the content already fits,
+ * so the repair after a lost transaction runs it on HEAD (both SHAs) again.
  */
-async function followPulledTree(
+export async function followPulledTree(
   db: PrismaClient | Prisma.TransactionClient,
-  repo: ProjectRepoWriter,
+  repo: ProjectRepoReader,
   projectId: string,
   localHead: string,
   mergedSha: string,

@@ -34,6 +34,30 @@ describe("parseDocx", () => {
     });
   });
 
+  it("imports a table inside a table cell once", async () => {
+    const outcome = await parseDocx(
+      docxFixture({
+        table: [
+          ["Server", "Ports"],
+          [
+            "web_01",
+            {
+              text: "Open:",
+              table: [
+                ["80", "http"],
+                ["443", "https"],
+              ],
+            },
+          ],
+        ],
+      }),
+    );
+    expect(outcome).toMatchObject({
+      markdown:
+        "| Server | Ports |\n| --- | --- |\n| web\\_01 | Open:<br><br>80 \\| http<br>443 \\| https |\n",
+    });
+  });
+
   it("warns about dropped embedded images", async () => {
     const outcome = await parseDocx(
       docxFixture({ paragraphs: ["Text"], images: 2 }),

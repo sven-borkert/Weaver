@@ -247,6 +247,33 @@ export async function readFolderMetadataAt(
   return metadata;
 }
 
+/** What document folders missing at `commitish` last had as metadata in its history. */
+export async function readFormerFolderMetadata(
+  repo: ProjectRepoReader,
+  commitish: string,
+  dirs: string[],
+): Promise<Record<string, FolderMetadata>> {
+  const metadata: Record<string, FolderMetadata> = {};
+  for (const dir of dirs) {
+    // Newest first: the commit that removed the file, then its last versions.
+    const log = await repo.logForPath(folderMetadataPath(dir), {
+      skip: 0,
+      limit: 5,
+      commitish,
+    });
+    const versions = await repo.readBlobRevisions(
+      log.map(({ sha, pathAtSha }) => ({ commitish: sha, path: pathAtSha })),
+    );
+    for (const text of versions) {
+      const parsed = text === null ? null : parseFolderMetadata(text);
+      if (!parsed) continue;
+      metadata[dir] = parsed;
+      break;
+    }
+  }
+  return metadata;
+}
+
 /** Nameless document-root settings at the same captured revision as the folder tree. */
 export async function readRootFolderMetadataAt(
   repo: ProjectRepoReader,
@@ -872,8 +899,8 @@ export async function moveFolderToInRepo(
 const UNTRACKED_CARRY_ATTEMPTS = 3;
 
 /**
- * Nothing can rebuild untracked paths from Git, so a carry-along that keeps
- * failing after the commit is reported rather than swallowed.
+ * Until the next pull nothing else moves untracked content after its folder, so
+ * a carry-along that keeps failing after the commit is reported, not swallowed.
  */
 async function carryUntrackedAlong(
   db: PrismaClient,

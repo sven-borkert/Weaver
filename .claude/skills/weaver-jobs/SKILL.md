@@ -322,7 +322,9 @@ attempts both repairs independently as the project's earliest Owner.
 Git discovery pass republishes pending tokens after a missed dispatch or
 exhausted queue retry. Each repair rebuilds from current Git HEAD, requests
 knowledge reconciliation through the existing rebuild service and clears only
-its matching token. A failed push attempt or fetch still completes its
+its matching token. The Document repair then moves content outside Git to where
+HEAD has its folders (`followPulledTree`). Once Git has advanced, the pull always
+goes on to the repairs, even if it can no longer record its outcome. A failed push attempt or fetch still completes its
 job, so it captures `git.remote.push_failed`/`git.remote.pull_failed` (error,
 `details.code` and operator-only `details.cause`) besides the stored error code. `lastPushedSha` is cleared only when the pull
 actually changed HEAD. A follow-up push is dispatched only after the pull's

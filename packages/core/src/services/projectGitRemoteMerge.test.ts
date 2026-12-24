@@ -12,6 +12,7 @@ vi.mock("./untrackedDocuments", () => ({
 vi.mock("./folders", () => ({
   listScopeDirsAt: vi.fn(async () => []),
   readFolderMetadataAt: vi.fn(async () => ({})),
+  readFormerFolderMetadata: vi.fn(async () => ({})),
 }));
 vi.mock("./projectMetadata", () => ({
   PROJECT_METADATA_PATH: "project.json",
@@ -347,6 +348,12 @@ describe("pulled trees and content kept out of Git", () => {
     });
 
     expect(result).toMatchObject({ mergedSha, fastForward: true });
+    // An ordinary pull finds every folder in the local tree, not in the history.
+    expect(folders.readFormerFolderMetadata).toHaveBeenCalledWith(
+      repo,
+      mergedSha,
+      [],
+    );
     expect(state.log).toEqual([
       "lock",
       // Pulled content landed in the untracked folder: it moves aside first.

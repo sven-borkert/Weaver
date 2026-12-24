@@ -2300,32 +2300,79 @@ async function remoteFromLocal(
   return { bareDirectory, remoteHead };
 }
 
-describe("mergeFetchedBranch with content kept out of Git", () => {
-  const untrackedPaths = async (projectId: string) => {
-    const prisma = getPrisma();
-    const [documents, folders, files] = await Promise.all([
-      prisma.untrackedDocument.findMany({
-        where: { projectId },
-        select: { path: true },
-        orderBy: { path: "asc" },
-      }),
-      prisma.untrackedFolder.findMany({
-        where: { projectId },
-        select: { path: true },
-        orderBy: { path: "asc" },
-      }),
-      prisma.untrackedFile.findMany({
-        where: { projectId },
-        select: { path: true },
-        orderBy: { path: "asc" },
-      }),
-    ]);
-    return {
-      documents: documents.map((row) => row.path),
-      folders: folders.map((row) => row.path),
-      files: files.map((row) => row.path),
-    };
+async function untrackedPaths(projectId: string) {
+  const prisma = getPrisma();
+  const [documents, folders, files] = await Promise.all([
+    prisma.untrackedDocument.findMany({
+      where: { projectId },
+      select: { path: true },
+      orderBy: { path: "asc" },
+    }),
+    prisma.untrackedFolder.findMany({
+      where: { projectId },
+      select: { path: true },
+      orderBy: { path: "asc" },
+    }),
+    prisma.untrackedFile.findMany({
+      where: { projectId },
+      select: { path: true },
+      orderBy: { path: "asc" },
+    }),
+  ]);
+  return {
+    documents: documents.map((row) => row.path),
+    folders: folders.map((row) => row.path),
+    files: files.map((row) => row.path),
   };
+}
+
+/** A project whose Git folder "team" also holds a document with an image and a folder kept out of Git. */
+async function teamWithUntrackedContent(suffix: string, name: string) {
+  const fixture = await ownerProject(suffix, name);
+  const { owner, caller } = fixture;
+  const projectId = fixture.project.id;
+  await caller.folder.create({ projectId, parentPath: [], name: "Team" });
+  await caller.document.create({
+    projectId,
+    folderPath: ["team"],
+    title: "Runbook",
+    contentJson: PARA("Shared"),
+  });
+  const notes = await caller.document.create({
+    projectId,
+    folderPath: ["team"],
+    title: "Notes",
+    contentJson: IMAGE_DOC("notes.assets/pic.png"),
+    untracked: true,
+  });
+  await storeDocumentImage(
+    getPrisma(),
+    { projectId, documentId: notes.id, fileName: "pic.png", bytes: PNG_1X1 },
+    { ...securityContextFor(owner), name: "Owner", email: owner.email },
+  );
+  await caller.folder.create({
+    projectId,
+    parentPath: ["team"],
+    name: "Scratch",
+    untracked: true,
+  });
+  await caller.document.create({
+    projectId,
+    folderPath: ["team", "scratch"],
+    title: "Idea",
+    contentJson: PARA("Private"),
+  });
+  return { ...fixture, projectId, notes };
+}
+
+/** Where the content of `teamWithUntrackedContent` is once "team" has another name. */
+const untrackedTeamIn = (folder: string) => ({
+  documents: [`${folder}/notes.md`, `${folder}/scratch/idea.md`],
+  folders: [`${folder}/scratch`],
+  files: [`${folder}/notes.assets/pic.png`],
+});
+
+describe("mergeFetchedBranch with content kept out of Git", () => {
   const merge = (
     projectId: string,
     remote: { bareDirectory: string; remoteHead: string },
@@ -2341,42 +2388,10 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     );
 
   it("carries untracked content along a folder the remote renamed", async () => {
-    const { owner, caller, project, author } = await ownerProject(
+    const { caller, projectId, notes, author } = await teamWithUntrackedContent(
       "pull-untracked-rename",
       "Untracked Rename Project",
     );
-    const projectId = project.id;
-    await caller.folder.create({ projectId, parentPath: [], name: "Team" });
-    await caller.document.create({
-      projectId,
-      folderPath: ["team"],
-      title: "Runbook",
-      contentJson: PARA("Shared"),
-    });
-    const notes = await caller.document.create({
-      projectId,
-      folderPath: ["team"],
-      title: "Notes",
-      contentJson: IMAGE_DOC("notes.assets/pic.png"),
-      untracked: true,
-    });
-    await storeDocumentImage(
-      getPrisma(),
-      { projectId, documentId: notes.id, fileName: "pic.png", bytes: PNG_1X1 },
-      { ...securityContextFor(owner), name: "Owner", email: owner.email },
-    );
-    await caller.folder.create({
-      projectId,
-      parentPath: ["team"],
-      name: "Scratch",
-      untracked: true,
-    });
-    await caller.document.create({
-      projectId,
-      folderPath: ["team", "scratch"],
-      title: "Idea",
-      contentJson: PARA("Private"),
-    });
 
     const outcome = await merge(
       projectId,
@@ -2385,17 +2400,144 @@ describe("mergeFetchedBranch with content kept out of Git", () => {
     );
     expect(outcome).toMatchObject({ fastForward: true });
 
-    expect(await untrackedPaths(projectId)).toEqual({
-      documents: ["crew/notes.md", "crew/scratch/idea.md"],
-      folders: ["crew/scratch"],
-      files: ["crew/notes.assets/pic.png"],
-    });
+    expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("crew"));
     const tree = await caller.folder.tree({ projectId });
     expect(tree.folders).toEqual(["crew", "crew/scratch"]);
     expect(tree.untrackedFolders).toEqual(["crew/scratch"]);
+    const moved = await caller.document.get({
+      projectId,
+      documentId: notes.id,
+    });
+    expect(moved.path).toBe("crew/notes.md");
+    expect(moved.baseCommitSha).not.toBe(notes.headCommitSha);
+  });
+
+  /** Publishes the merge in Git and loses its database transaction. */
+  const mergeWithRollback = async (
+    projectId: string,
+    remote: { bareDirectory: string; remoteHead: string },
+    author: { name: string; email: string; userId: string },
+  ) => {
+    const before = await (await openProjectRepo(projectId))!.resolveHead();
+    await expect(
+      withExistingProjectRepo(projectId, (repo) =>
+        getPrisma().$transaction(async (tx) => {
+          await mergeFetchedBranch(tx, repo, {
+            projectId,
+            branch: "main",
+            author,
+            ...remote,
+          });
+          throw new Error("outcome transaction unavailable");
+        }),
+      ),
+    ).rejects.toThrow("outcome transaction unavailable");
+    expect(await (await openProjectRepo(projectId))!.resolveHead()).not.toBe(
+      before,
+    );
+  };
+
+  it("finds the folder of untracked content again when an earlier pull lost its transaction", async () => {
+    const { projectId, author } = await teamWithUntrackedContent(
+      "pull-untracked-late",
+      "Untracked Late Project",
+    );
+    await mergeWithRollback(
+      projectId,
+      await remoteFromLocal(projectId, (_, git) => git("mv", "team", "crew")),
+      author,
+    );
+    expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("team"));
+
+    await merge(
+      projectId,
+      await remoteFromLocal(projectId, (_, git) => git("mv", "crew", "squad")),
+      author,
+    );
+
+    expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("squad"));
+  });
+
+  it("repairs untracked content after a pull lost its transaction", async () => {
+    const { caller, project, author } = await ownerProject(
+      "pull-untracked-repair",
+      "Untracked Repair Project",
+    );
+    const projectId = project.id;
+    await caller.folder.create({ projectId, parentPath: [], name: "Old Work" });
+    await caller.document.create({
+      projectId,
+      folderPath: ["old-work"],
+      title: "Keep",
+      contentJson: PARA("Private"),
+      untracked: true,
+    });
+    await caller.folder.create({
+      projectId,
+      parentPath: [],
+      name: "Notes",
+      untracked: true,
+    });
+    await caller.document.create({
+      projectId,
+      folderPath: ["notes"],
+      title: "Meeting",
+      contentJson: PARA("Mine"),
+    });
+    await mergeWithRollback(
+      projectId,
+      await remoteFromLocal(projectId, async (worktree, git) => {
+        await git("rm", "-r", "-q", "old-work");
+        await mkdir(path.join(worktree, "notes"), { recursive: true });
+        await writeFile(
+          path.join(worktree, "notes/meeting.md"),
+          composeDocumentFile(
+            {
+              id: randomUUID(),
+              title: "Meeting",
+              created: T0,
+              createdBy: null,
+              updated: T0,
+              updatedBy: null,
+              review: null,
+            },
+            "Shared minutes\n",
+            "markdown",
+          ),
+        );
+      }),
+      author,
+    );
+    const token = randomUUID();
+    await getPrisma().project.update({
+      where: { id: projectId },
+      data: { gitDocumentRepairToken: token },
+    });
+
+    await runProjectGitProjectionRepair(getPrisma(), {
+      projectId,
+      kind: "document",
+      token,
+    });
+
+    // As after a pull that worked: the deleted folder stays outside Git, the
+    // occupied one moves aside and the taken slug changes.
+    expect(await untrackedPaths(projectId)).toEqual({
+      documents: ["notes-2/meeting-2.md", "old-work/keep.md"],
+      folders: ["notes-2", "old-work"],
+      files: [],
+    });
+    const tree = await caller.folder.tree({ projectId });
+    expect(tree.folderNames).toMatchObject({
+      "notes-2": "Notes",
+      "old-work": "Old Work",
+    });
     expect(
-      (await caller.document.get({ projectId, documentId: notes.id })).path,
-    ).toBe("crew/notes.md");
+      await getPrisma().project.findUniqueOrThrow({
+        where: { id: projectId },
+        select: { gitDocumentRepairToken: true },
+      }),
+    ).toEqual({ gitDocumentRepairToken: null });
   });
 
   it("keeps the untracked content of a folder the remote deleted in a folder outside Git", async () => {
@@ -2698,6 +2840,78 @@ async function requestPull(
 }
 
 describe("pullProjectGitRemote (job)", () => {
+  it.each([
+    { lost: "its transaction", recoveryLost: false },
+    { lost: "its transaction and its lease", recoveryLost: true },
+  ])(
+    "moves untracked content along although the pull lost $lost",
+    async ({ recoveryLost }) => {
+      const { owner, projectId } = await teamWithUntrackedContent(
+        "pull-job-untracked",
+        "Pull Job Untracked Project",
+      );
+      const { bareDirectory, remoteHead } = await remoteFromLocal(
+        projectId,
+        (_, git) => git("mv", "team", "crew"),
+      );
+      await pullFixture(projectId);
+      const queue = new FakeJobQueue();
+      const payload = await requestPull(projectId, owner, queue);
+      const db = getPrisma();
+      const merge = mergeService.mergeFetchedBranch;
+      const mergeSpy = vi
+        .spyOn(mergeService, "mergeFetchedBranch")
+        .mockImplementation(async (...args) => {
+          const result = await merge(...args);
+          vi.spyOn(
+            args[0].projectGitRemote,
+            "updateMany",
+          ).mockRejectedValueOnce(new Error("outcome transaction unavailable"));
+          return result;
+        });
+      type Update = Parameters<typeof db.projectGitRemote.updateMany>[0];
+      const withoutRecovery = new Proxy(db, {
+        get: (client, key) =>
+          key === "projectGitRemote"
+            ? new Proxy(client.projectGitRemote, {
+                get: (model, method) =>
+                  method === "updateMany"
+                    ? async (args: Update) =>
+                        args.data.lastPullSha
+                          ? { count: 0 }
+                          : model.updateMany(args)
+                    : (Reflect.get(model, method) as unknown),
+              })
+            : (Reflect.get(client, key) as unknown),
+      });
+      setJobQueueForTests(queue);
+      try {
+        await pullProjectGitRemote({
+          db: recoveryLost ? withoutRecovery : db,
+          payload,
+          ring: testEncryptionKeys(),
+          fetch: async () => ({
+            bareDirectory,
+            remoteHead,
+            knownHosts: null,
+            dispose: async () => undefined,
+          }),
+        });
+      } finally {
+        mergeSpy.mockRestore();
+        setJobQueueForTests(null);
+      }
+
+      expect(await untrackedPaths(projectId)).toEqual(untrackedTeamIn("crew"));
+      expect(
+        await db.project.findUniqueOrThrow({
+          where: { id: projectId },
+          select: { gitDocumentRepairToken: true, gitTableRepairToken: true },
+        }),
+      ).toEqual({ gitDocumentRepairToken: null, gitTableRepairToken: null });
+    },
+  );
+
   it.each([false, true])(
     "pauses divergent pulls until an Owner explicitly re-enables pushes (outcome rollback: %s)",
     async (rollbackOutcome) => {

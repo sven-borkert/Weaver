@@ -1,5 +1,4 @@
 import TurndownService from "turndown";
-import { escapeMarkdownCell } from "../markdown";
 
 const service = new TurndownService({
   headingStyle: "atx",
@@ -11,6 +10,15 @@ service.remove(["style", "script"]);
 service.addRule("dropEmptyImage", {
   filter: (node) => node.nodeName === "IMG" && !node.getAttribute("src"),
   replacement: () => "",
+});
+/** Markdown of each cell, kept for the table around it: turndown converts from the inside out. */
+const cellContents = new WeakMap<Node, string>();
+service.addRule("tableCell", {
+  filter: ["th", "td"],
+  replacement: (content, node) => {
+    cellContents.set(node, content);
+    return "";
+  },
 });
 service.addRule("table", {
   filter: "table",
@@ -33,19 +41,34 @@ service.addRule("listItem", {
   },
 });
 
-function cellText(cell: HTMLElement): string {
-  // Strip the default hard-break padding so <br> collapses to a bare \n for escapeMarkdownCell.
-  const text = service.turndown(cell.innerHTML).trim().replace(/ +\n/g, "\n");
-  return escapeMarkdownCell(text);
+function cellText(cell: Element): string {
+  // Strip the default hard-break padding so <br> collapses to a bare \n.
+  return (cellContents.get(cell) ?? "").trim().replace(/ +\n/g, "\n");
 }
 
-function tableToMarkdown(table: HTMLElement): string {
-  const rows = Array.from(table.querySelectorAll<HTMLElement>("tr")).map(
-    (row) =>
-      Array.from(row.querySelectorAll<HTMLElement>("th, td")).map(cellText),
+/** The cells of a table itself, without those of tables inside its cells. */
+function ownCells(table: Element): string[][] {
+  return Array.from(table.children)
+    .flatMap((child) =>
+      child.nodeName === "TR" ? [child] : Array.from(child.children),
+    )
+    .map((row) => Array.from(row.children).map(cellText))
+    .filter((cells) => cells.length > 0);
+}
+
+function tableToMarkdown(table: Element): string {
+  const cells = ownCells(table);
+  // A Markdown cell cannot hold a table, so an inner one becomes lines of text.
+  if (table.parentElement?.closest("th, td"))
+    return `\n\n${cells
+      .filter((row) => row.some(Boolean))
+      .map((row) => row.map((text) => text.replace(/\n+/g, " ")).join(" | "))
+      .join("\n")}\n\n`;
+  // turndown has escaped the text already; only what ends a cell is left.
+  const [header, ...body] = cells.map((row) =>
+    row.map((text) => text.replace(/\|/g, "\\|").replace(/\n/g, "<br>")),
   );
-  const [header, ...body] = rows;
-  if (!header || header.length === 0) return "";
+  if (!header) return "";
   const width = Math.max(header.length, ...body.map((row) => row.length));
   const pad = (row: string[]) => [
     ...row,

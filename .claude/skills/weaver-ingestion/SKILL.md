@@ -271,6 +271,12 @@ now lives in the shared package. Docling bodies stream through
 `readBoundedResponse`; folder suggestions deduplicate and limit their rows in
 SQL.
 
+`native/htmlToMarkdown.ts` converts a Word table from the inside out: the cell rule
+stores each cell's Markdown once, and the table rule reads only its own rows. A table
+inside a cell becomes lines of text in that cell. Never convert a cell's `innerHTML`
+again (the work doubles per nesting level), and escape only `|` and line breaks there,
+because turndown has escaped the rest.
+
 Spreadsheets (Excel/CSV) become **table** drafts; everything else (Word, PDF,
 images) becomes a **document** draft. A table draft is rejected by
 `draftTableIssue` (`packages/core/src/ingestion/draftTable.ts`) before it can

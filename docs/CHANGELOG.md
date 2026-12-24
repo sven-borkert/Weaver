@@ -2,6 +2,19 @@
 
 All notable changes to Weaver. Format: Keep a Changelog; versions match package.json.
 
+## [0.1.260] - 2026-12-24
+
+### Security
+
+- Marking a document outside Git as reviewed checks your role and reviewer groups at the moment of writing. Before, a role that was taken away at the same time could still count.
+
+### Fixed
+
+- If the database fails while a pull from a Git remote is being finished, documents, folders and pictures outside Git still move with their renamed folder. Before, they stayed at the old location and could no longer be found in the folder list.
+- An open document outside Git shows its new location after it or its folder was moved. A draft that was open during the move can still be saved.
+- Importing a Word file with a table inside a table cell reads each text once, as lines in that cell. Before, the text was repeated, and deeply nested tables made the import fail.
+- Characters such as `_`, `*`, `[` and `\` in the table cells of a Word file no longer get an extra backslash.
+
 ## [0.1.257] - 2026-12-24
 
 ### Security

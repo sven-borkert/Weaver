@@ -931,7 +931,14 @@ The component map and layout description live in `docs/IMPLEMENTATION.md`.
   delegate to `untrackedDocuments.ts`; `*InRepo` writers stay Git-only. The
   untracked `revision` is the `baseCommitSha`/`expectedHeadCommitSha`
   precondition; it is opaque and new on every write (the editor ignores a revision
-  it has already left, so a repeated one would hide an update). Every write that can
+  it has already left, so a repeated one would hide an update). A move that leaves
+  the slug alone keeps the first 24 characters and renews the rest
+  (`movedDocumentRevision`, `moveUntrackedPrefix`); `assertRevision` compares only
+  those 24, so a draft opened before the move still saves, as in Git. Always
+  compare through it. After a pull whose database transaction was lost,
+  `runProjectGitProjectionRepair` calls `followPulledTree` again on HEAD; keep it
+  idempotent. It finds the id of a folder missing at HEAD in the Git history
+  (`readFormerFolderMetadata`). Every write that can
   change the header's review calls `syncUntrackedReviewers`: the review queue,
   its count and Recently reviewed merge both stores. Inside `withUntrackedWrite`
   use `tx` only, never the root client. A write that takes a slug or a folder path

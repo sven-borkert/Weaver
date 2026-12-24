@@ -520,7 +520,7 @@ model UntrackedDocument {
   title          String
   /// Header plus body, composed exactly like the tracked file.
   content        String
-  /// Opaque and new on every write; stands in for the commit SHA as the save precondition.
+  /// Stands in for the commit SHA. New on every write; a move keeps the first 24 characters, which are the save precondition.
   revision       String       @db.Char(40)
   appearance     Json?
   excerpt        String       @default("")

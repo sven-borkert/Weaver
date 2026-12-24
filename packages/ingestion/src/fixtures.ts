@@ -51,10 +51,25 @@ const xmlEscape = (text: string) =>
 const run = (text: string) =>
   `<w:r><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r>`;
 
+type DocxTable = Array<Array<string | { text: string; table: DocxTable }>>;
+
+function docxTable(rows: DocxTable): string {
+  const cell = (content: DocxTable[number][number]) =>
+    typeof content === "string"
+      ? `<w:p>${run(content)}</w:p>`
+      : `<w:p>${run(content.text)}</w:p>${docxTable(content.table)}<w:p/>`;
+  return `<w:tbl>${rows
+    .map(
+      (row) =>
+        `<w:tr>${row.map((content) => `<w:tc>${cell(content)}</w:tc>`).join("")}</w:tr>`,
+    )
+    .join("")}</w:tbl>`;
+}
+
 export function docxFixture(content: {
   heading?: string;
   paragraphs?: string[];
-  table?: string[][];
+  table?: DocxTable;
   images?: number;
 }): Buffer {
   const body = [
@@ -62,14 +77,7 @@ export function docxFixture(content: {
       ? `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run(content.heading)}</w:p>`
       : "",
     ...(content.paragraphs ?? []).map((text) => `<w:p>${run(text)}</w:p>`),
-    content.table
-      ? `<w:tbl>${content.table
-          .map(
-            (row) =>
-              `<w:tr>${row.map((cell) => `<w:tc><w:p>${run(cell)}</w:p></w:tc>`).join("")}</w:tr>`,
-          )
-          .join("")}</w:tbl>`
-      : "",
+    content.table ? docxTable(content.table) : "",
     ...Array.from(
       { length: content.images ?? 0 },
       (_, index) =>

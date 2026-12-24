@@ -92,9 +92,23 @@ export function untrackedRevision(content: string | Uint8Array): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 40);
 }
 
+/** This much of a document's revision names its content, the rest its location. */
+const CONTENT_REVISION_LENGTH = 24;
+
 /** The save precondition of a document. Never repeats, so content that returns to an earlier state is still a new revision, as in Git. */
 function newDocumentRevision(content: string): string {
   return untrackedRevision(`${randomUUID()}\n${content}`);
+}
+
+const contentRevision = (revision: string) =>
+  revision.slice(0, CONTENT_REVISION_LENGTH);
+
+/** New for readers, while a draft opened before the move can still be saved, as in Git. */
+function movedDocumentRevision(revision: string): string {
+  return (
+    contentRevision(revision) +
+    untrackedRevision(randomUUID()).slice(CONTENT_REVISION_LENGTH)
+  );
 }
 
 const rowFields = {
@@ -217,7 +231,8 @@ export async function moveUntrackedPrefix(
 ): Promise<void> {
   const from = `${fromRel}/`;
   const to = `${toRel}/`;
-  await db.$executeRaw`UPDATE "UntrackedDocument" SET path = ${to} || substr(path, char_length(${from}) + 1) WHERE "projectId" = ${projectId}::uuid AND left(path, char_length(${from})) = ${from}`;
+  // The revision changes as in movedDocumentRevision.
+  await db.$executeRaw`UPDATE "UntrackedDocument" SET path = ${to} || substr(path, char_length(${from}) + 1), revision = left(revision, ${CONTENT_REVISION_LENGTH}::int) || right(md5(gen_random_uuid()::text), 40 - ${CONTENT_REVISION_LENGTH}::int) WHERE "projectId" = ${projectId}::uuid AND left(path, char_length(${from})) = ${from}`;
   await db.$executeRaw`UPDATE "UntrackedFolder" SET path = ${to} || substr(path, char_length(${from}) + 1) WHERE "projectId" = ${projectId}::uuid AND left(path, char_length(${from})) = ${from}`;
   await db.$executeRaw`UPDATE "UntrackedFile" SET path = ${to} || substr(path, char_length(${from}) + 1) WHERE "projectId" = ${projectId}::uuid AND left(path, char_length(${from})) = ${from}`;
 }
@@ -609,8 +624,9 @@ async function lockRow(
   return row;
 }
 
+/** A document that only moved since `expected` still passes. */
 function assertRevision(row: UntrackedRow, expected: string, message: string) {
-  if (row.revision !== expected)
+  if (contentRevision(row.revision) !== contentRevision(expected))
     throw new CoreError("CONFLICT", message, { headCommitSha: row.revision });
 }
 
@@ -848,16 +864,16 @@ export async function markUntrackedDocumentReviewed(
     name: actor.name,
     email: actor.email,
   });
-  const isReviewer = await committedReviewerCheck(
-    db,
-    input.projectId,
-    actor.userId,
-  );
   return rewriteHeader(
     db,
     input,
     actor,
     async (meta, row, tx) => {
+      const isReviewer = await committedReviewerCheck(
+        tx,
+        input.projectId,
+        actor.userId,
+      );
       if (!isReviewer(meta.review)) throw new CoreError("FORBIDDEN");
       const now = new Date().toISOString();
       const current =
@@ -1068,7 +1084,7 @@ export async function moveUntrackedDocument(
     await moveAssets(tx, input.projectId, row.path, path);
     const updated = await tx.untrackedDocument.update({
       where: { id: row.id },
-      data: { path },
+      data: { path, revision: movedDocumentRevision(row.revision) },
     });
     return result(updated);
   });
@@ -1131,14 +1147,13 @@ export async function reslugUntrackedDocument(
     data: {
       path,
       slug,
-      ...(content === row.content
-        ? {}
-        : await projectionColumns(
-            tx,
-            meta,
-            content,
-            excerptOf(row.kind, nextBody),
-          )),
+      // Always a new content revision: image links in an open draft name the old slug.
+      ...(await projectionColumns(
+        tx,
+        meta,
+        content,
+        excerptOf(row.kind, nextBody),
+      )),
     },
   });
 }
