@@ -730,8 +730,10 @@ again, so the entry is reviewed or removed.
 `.github/workflows/integration.yml` runs the guarded full integration suite at
 02:23 UTC daily and on manual workflow dispatch. Its isolated pgvector service
 publishes a localhost port, generates `.env.test`, applies test migrations and
-installs Chromium for PDF integration coverage. Ordinary PR pipelines retain
-Tier 1 checks. Local full-suite runs still require the repository consent gate.
+installs Chromium for PDF integration coverage. Chromium's sandbox needs user
+namespaces, which Ubuntu blocks by default, so the workflow allows them on the
+runner. Ordinary PR pipelines retain Tier 1 checks. Local full-suite runs still
+require the repository consent gate.
 
 GitLab image builds require a TLS-enabled Docker executor with a per-job shared
 `/certs/client` volume between the build and dind containers. The job connects

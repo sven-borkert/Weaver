@@ -267,6 +267,11 @@ This is a workflow gate, not proof that human consent was obtained.
   it — a wrong pair can truncate development rows and delete dev Git.
 - Do not change the 30-second integration timeout to hide a slow test; split or
   bound the work.
+- Never use a very short interval to hit a moment: a heartbeat every millisecond
+  floods the connection pool of a slower machine such as the GitHub runner. Send it
+  on request (`manualHeartbeat()` in `assistantRunner.spec.ts`). A run is `running`
+  before the model is called, so wait for that call (`waitUntilStreaming`) before
+  cancelling or abandoning the run.
 
 - `apps/web/tests/integration/ingestion.spec.ts` covers uploads, claims, drafts,
   bounded batch lists, recovery, and accept/reject. It drives all three stage
@@ -417,7 +422,8 @@ Exam coverage: `exams.spec.ts`, `examAttempts.spec.ts`, `examTools.spec.ts`, plu
 `wikiLint.spec.ts` (ancestry range, schedule, claims, failure streak, manual start, scripted lint runs, lint reads) and `wikiClassify.spec.ts` share `_wikiScript.ts` (`scripted` tool-call model, `seedWikiRoute`, `deps`). A tool-less call such as the classify preview needs a `doGenerate` mock, not the scripted `doStream` one. Backdated Git commits need both author and committer dates (`GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`, passed through `execFileSync` with `process.env`), because `git log` orders by committer date. Never run integration specs in two processes, including a command the harness moved to the background: a second run on `weaver_test` makes the first one time out in `resetDb`. Pure Save as page mapping is unit-tested in `lib/assistant/saveAsPage.test.ts`.
 
 The nightly/manual `.github/workflows/integration.yml` runs the full integration
-suite on isolated pgvector with guarded `.env.test` and Chromium. Local Tier 3
-consent is unchanged. Both test guards reject bare `postgres` DNS names; publish
+suite on isolated pgvector with guarded `.env.test` and Chromium. It lifts Ubuntu's
+AppArmor limit on user namespaces, because PDF export never runs Chromium without
+its sandbox. Local Tier 3 consent is unchanged. Both test guards reject bare `postgres` DNS names; publish
 container ports on loopback. The tRPC integration caller is type-checked directly
 against the inferred real context, without an `as never` escape hatch.
